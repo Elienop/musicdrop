@@ -54,6 +54,15 @@ updates:
       interval: "weekly"
     cooldown:
       default-days: 7
+    # TypeScript's MAJOR is skipped, by the owner's choice (2026-09-26, decisions #1). The API
+    # types come from `openapi-typescript`, whose latest release still declares the peer
+    # `typescript: ^5.x`, so a TypeScript 7 bump fails `npm ci` with ERESOLVE and holds every
+    # other frontend update behind it. Minor and patch releases of 5.x still arrive. Delete this
+    # when that peer range admits 7:
+    #   curl -s https://registry.npmjs.org/openapi-typescript | jq '.versions[.["dist-tags"].latest].peerDependencies'
+    ignore:
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
     groups:
       # ORDER MATTERS: Dependabot assigns a dependency to the FIRST group it matches, so
       # this must stay above the catch-all below or it never matches anything.

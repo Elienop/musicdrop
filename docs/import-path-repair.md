@@ -122,8 +122,8 @@ the one command to re-run after the repair:
 ```python
 import sqlite3
 
-DB = "/data/beets/library.db"    # container-side; this script runs in the container
-MUSIC_DIR = b"/music"            # the prefix the rows carry
+DB = "/data/beets/library.db"  # container-side; this script runs in the container
+MUSIC_DIR = b"/music"  # the prefix the rows carry
 
 db = sqlite3.connect("file:" + DB + "?mode=ro", uri=True)
 db.text_factory = bytes
@@ -141,14 +141,18 @@ for album_id, p in items:
         by_album.setdefault(album_id, set()).add(p[:1] == b"/")
 
 print("items.path   ABSOLUTE", len(absolute), "| relative", len(items) - len(absolute))
-print("albums.artpath ABSOLUTE", len([a for a in art if a and a[:1] == b"/"]),
-      "| relative", len([a for a in art if a and a[:1] != b"/"]),
-      "| NULL", len([a for a in art if not a]))
+print(
+    "albums.artpath ABSOLUTE",
+    len([a for a in art if a and a[:1] == b"/"]),
+    "| relative",
+    len([a for a in art if a and a[:1] != b"/"]),
+    "| NULL",
+    len([a for a in art if not a]),
+)
 print("mixed_albums", len([1 for forms in by_album.values() if len(forms) > 1]))
 print("outside_rows", len(outside), "(correctly absolute, stay as they are)")
 print("items_that_will_change", len(absolute) - len(outside))
-print("albums_that_will_change",
-      len([a for a in art if a and a.startswith(prefix)]))
+print("albums_that_will_change", len([a for a in art if a and a.startswith(prefix)]))
 for p in absolute[:3]:
     print("sample absolute path:", p)
 ```
