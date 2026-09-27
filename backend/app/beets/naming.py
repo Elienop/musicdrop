@@ -14,6 +14,7 @@ excluded from the render so paths still preview.
 
 from __future__ import annotations
 
+import os
 import re
 from typing import Any
 
@@ -162,16 +163,19 @@ def _render_one(
 
     Mirrors the tail of ``Item.destination``: evaluate template -> asciify (when
     the user's ``asciify_paths`` is on) -> ``legalize_path`` with the DRAFT
-    replacements. Unicode normalization and ``path_sep_replace`` live INSIDE
-    ``asciify_path``, so with asciify off beets normalizes nothing and neither do
-    we. ``asciify`` is read ONCE in :func:`render_samples` (not per-rule) so a
-    present-but-non-bool ``asciify_paths`` can't make every row error.
+    replacements -> strip leading separators, which empty leading fields leave
+    when the replacements do not remove them (beets 2.14.1,
+    ``beets/library/models.py:1294``). Unicode normalization and
+    ``path_sep_replace`` live INSIDE ``asciify_path``, so with asciify off beets
+    normalizes nothing and neither do we. ``asciify`` is read ONCE in
+    :func:`render_samples` (not per-rule) so a present-but-non-bool
+    ``asciify_paths`` can't make every row error.
     """
     sub = item.evaluate_template(tmpl, for_path=True)
     if asciify:
         sub = util.asciify_path(sub)
     legal, _ = util.legalize_path(sub, replacements, ".flac")
-    return legal
+    return legal.lstrip(os.sep + (os.altsep or ""))
 
 
 def render_samples(

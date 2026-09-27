@@ -61,12 +61,6 @@ const RECOMMENDED_REPLACE_RULES: ReplaceRuleInput[] = [
   { pattern: String.raw`\u2026`, replacement: "..." },
 ];
 
-/** beets' path-separator rule (beets/config_default.yaml, `'[\\/]': _`). Only
- * the warning's wording reads it: without it, an album with no artist tag
- * renders an absolute path and is filed outside the library. beets' rules
- * themselves come from the naming read, never from here. */
-const PATH_SEPARATOR_PATTERN = String.raw`[\\/]`;
-
 /** The rows "Add recommended rules" leaves: the typographic rules, then every
  * other row in its current order, then beets' own rules in beets' order. The
  * order matches the starter config: typographic rules run first so the ASCII
@@ -655,9 +649,6 @@ function ReplaceEditor({
   const missing = keepsBlock
     ? beetsRules.filter((r) => !present.has(r.pattern))
     : [];
-  const separatorMissing = missing.some(
-    (r) => r.pattern === PATH_SEPARATOR_PATTERN,
-  );
 
   return (
     <div className="flex flex-col gap-2">
@@ -718,17 +709,14 @@ function ReplaceEditor({
           </div>
         );
       })}
-      {/* Beside the button it names. The risk clause covers the common case,
-          the separator rule: without it an album with no artist tag is filed
-          outside the library. (An artist tag of exactly ".." also escapes
-          without beets' edge-period rules; the clause does not name that.) */}
+      {/* Beside the button it names. The reason is beets' own, from its
+          `replace` docs: the rules avoid file system errors. */}
       {missing.length > 0 && (
         <StatusBanner tone="warning" icon={Warning}>
           <p>
-            Some of beets&rsquo; own replace rules are missing
-            {separatorMissing &&
-              ", so an album with no artist tag can be filed outside your library"}
-            . <span className="font-medium">Add recommended rules</span>, then
+            Some of beets&rsquo; own replace rules are missing. beets uses them
+            to avoid file system errors.{" "}
+            <span className="font-medium">Add recommended rules</span>, then
             Save.
           </p>
         </StatusBanner>

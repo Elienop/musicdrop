@@ -187,6 +187,45 @@ def test_without_asciify_unicode_form_is_untouched(tmp_path: Path) -> None:
     assert rendered[0].sample_path == f"Björk/Vespertine/01 {decomposed}.flac"
 
 
+#: MusicDrop's typographic rules WITHOUT beets' own, so no rule turns the empty
+#: first field's separator into ``_`` and ``legalize_path`` hands back ``/Album/...``.
+#: Escaped like the starter's single-quoted YAML (``re`` decodes them), because the
+#: literals are indistinguishable from their ASCII twins.
+_TYPOGRAPHIC_ONLY = {
+    r"[\u2010\u2011\u2212]": "-",
+    r"[\u2013\u2014]": "-",
+    r"[\u2018\u2019\u02bc]": "'",
+    r"[\u201c\u201d]": "_",
+    r"\u2026": "...",
+}
+
+
+@pytest.mark.parametrize("template", [_PARITY_TMPL, "$label/$albumartist/$album/$track $title"])
+def test_preview_strips_leading_separators_like_beets_destination(
+    tmp_path: Path, template: str
+) -> None:
+    # beets 2.14.1 strips the separators that empty leading fields leave, after
+    # legalize (library/models.py:1294). The preview must too, or it shows
+    # ``/Album/…`` for a file beets writes to ``Album/…`` inside the library.
+    import beets
+
+    beets.config["replace"] = _TYPOGRAPHIC_ONLY
+    music = tmp_path / "music"
+    lib = build_library(str(tmp_path / "l.db"), str(music), path_format=template)
+    assert len(lib.replacements) == len(_TYPOGRAPHIC_ONLY)
+    item = Item(album="Album", albumartist="", artist="", label="", title="T", track=1, disc=1)
+    item.path = os.fsencode(str(tmp_path / "in" / "x.flac"))
+    lib.add_album([item]).store()
+    rules = [NamingRuleInput(query="default", template=template)]
+
+    rendered, errs = render_samples(lib, rules=rules, replace=_saved_replace_rules())
+
+    assert errs == []
+    assert rendered[0].error is None
+    assert rendered[0].sample_path == _destination(lib, item)
+    assert rendered[0].sample_path == "Album/01 T.flac"
+
+
 def test_compile_replacements_splits_valid_and_bad() -> None:
     valid, errs = compile_replacements(
         [
