@@ -2053,7 +2053,9 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     `Item.destination`). The warning therefore drops its "filed outside your library" clause
     and gives beets' own reason, paraphrasing its `replace` docs ("these replacements are
     used to avoid confusing problems or errors with the filesystem"). The owner chose the
-    wording.
+    wording. The pin `beets==2.14.*` still admits 2.14.0, where the preview's new strip
+    (`naming.py` `_render_one`) would hide the escape. The lock (2.14.1) and `uv sync --frozen`
+    (`Dockerfile:19`) keep 2.14.0 out. The pin names one minor by decisions #71, so it stays.
 
 - **What the Naming rules fix leaves open (2026-09-26).** New mechanisms, not built; from the
   code and UI seats on `fix/naming-beets-path-rules`.

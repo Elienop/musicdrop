@@ -87,10 +87,10 @@ updates:
       # jsdom gets its own PR for the same reason, by the owner's choice (2026-09-27). jsdom
       # 30.1 moved each DOM object's internals into a private field, and vitest's jsdom
       # environment still finds them by scanning a Blob's symbols, so any fetch whose body is
-      # a File throws before it is sent (the playlist-artwork upload tests; vitest 4.1.11 to
-      # 5.0.2 measured). Expect this PR to stay red until vitest ships the fix; merge it once
-      # green (comment `@dependabot rebase` after the fixed vitest lands), then delete this
-      # group:
+      # a File throws before it is sent (the playlist-artwork upload tests; vitest 4.1.11,
+      # 5.0.1 and 5.0.2 measured). Expect this PR to stay red until vitest ships the fix;
+      # merge it once green (comment `@dependabot rebase` after the fixed vitest lands), then
+      # delete this group:
       #   gh issue view 11336 -R vitest-dev/vitest --json state,closedAt
       jsdom-waits-for-vitest:
         patterns:
