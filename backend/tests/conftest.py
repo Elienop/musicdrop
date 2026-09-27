@@ -380,9 +380,9 @@ def build_library(
     ``Library.path_formats`` is now a ``cached_property`` over ``config['paths']``.
     So the format is set in config BEFORE construction (before that property is
     first read), mirroring how the production adapter relies on the loaded config.
-    Replacements fall through to beets' defaults (no test customises them). The
-    autouse ``_clear_beets_globals`` fixture resets config between tests, so this
-    write never leaks. Tests that need a different layout pass ``path_format``.
+    Replacements come from ``config["replace"]``: beets' defaults unless a test
+    sets it first. The autouse ``_clear_beets_globals`` fixture resets config
+    between tests, so neither write leaks. Tests that need a different layout pass ``path_format``.
     """
     from beets import config
     from beets.library import Library

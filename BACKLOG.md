@@ -777,6 +777,25 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
 
 ## Open bugs / hardening
 
+- **Frontend test environment: jsdom waits for vitest, and one upload assertion proves nothing
+  (2026-09-27, from diagnosing Dependabot PR #241).**
+  - **jsdom has its own Dependabot group, `jsdom-waits-for-vitest`** (`.github/dependabot.yml`,
+    owner's choice, 2026-09-27). jsdom 30.1 moved DOM internals into a private field. vitest's
+    jsdom environment still finds them by scanning a Blob's own symbols (vitest 5.0.1
+    `dist/chunks/index.*.js` ~1424/1436), so any `fetch` whose body is a File throws `Cannot
+    read properties of undefined (reading '_buffer')` before it is sent. That is five
+    playlist-artwork upload tests. Measured on vitest 4.1.11, 5.0.1 and 5.0.2. Upstream is
+    vitest issue 11336, open; its fix PR 11353 was closed unmerged on 2026-09-26. jsdom 30.1.0
+    also had a focus regression that closed Radix menus (the `AddToPlaylistMenu` test); 30.1.1
+    fixes that one. **To lift:** when `gh issue view 11336 -R vitest-dev/vitest --json state`
+    shows it closed and a release carries it, let that vitest land through `frontend-deps`,
+    comment `@dependabot rebase` on the jsdom PR, merge it once green, and delete the group.
+  - **`PlaylistDetailPage.test.tsx` ~2615, `expect(bodyLen).toBeGreaterThan(0)`, passes without
+    the image.** On `main` (vitest 4.1.11, jsdom 30.0.1) the test server receives the 9-byte
+    text `"undefined"`, not the PNG (vitest issue 11294). The corrected line is
+    `expect(bodyLen).toBe(8)`, the 8-byte header the helper builds. It fails on vitest 5.0.1
+    (`expected 9 to be 8`) and passes on 5.0.2, so it lands with vitest 5.0.2 or later.
+
 - ~~**Low: two bank-row shapes stop the boot with a traceback that names no file.**~~ — **CLOSED
   on PR #234** (2026-09-24). Security seat, 2026-09-24, on crafted row files: a `banked_at` with
   no timezone beside rows that have one raised `TypeError` at the sort, and deeply nested JSON
@@ -2008,8 +2027,9 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     gate refusal would show "Importing <folder>" with no sentence.
   - Installs since v0.15.0 (PR #85) keep the starter's old five-rule `replace:` block, which
     REPLACES beets' own rules (beets reads one source, `library/library.py` ~64), `'[\\/]'`
-    included: an untagged or artist-less album renders an absolute subpath and files OUTSIDE
-    the library (`//00 .flac`; album "tmp" → `/tmp/01 ….flac`). New installs are fixed (the
+    included: on beets 2.14.0 an untagged or artist-less album rendered an absolute subpath
+    and filed OUTSIDE the library (`//00 .flac`; album "tmp" → `/tmp/01 ….flac`; beets 2.14.1
+    fixed that, see below). New installs are fixed (the
     starter lists beets' rules, 2026-09-26). For existing configs: a migration, an advisory, or
     extending "Add recommended rules", which today APPENDS after beets' rules (the "Wait…"
     fork this line once claimed from that order does not happen: see "NOT open, measured"
@@ -2026,6 +2046,16 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     empty album tag stays inside the library); and an explicit `replace: {}` is safe, because
     beets' `sanitize_path` turns an empty list into its hard-coded `CHAR_REPLACE`
     (`util/__init__.py` ~686), separator rule included. What it leaves open is the next entry.
+    **beets 2.14.1 closed the escape itself (2026-09-27, `fix/beets-2141-naming-warning`):**
+    `Item.destination` now strips leading separators before joining (`library/models.py`
+    ~1294, upstream PR 7009 for bug 4889). An album whose template's first field renders
+    empty stays inside the library even with beets' rules missing (measured through
+    `Item.destination`). The warning therefore drops its "filed outside your library" clause
+    and gives beets' own reason, paraphrasing its `replace` docs ("these replacements are
+    used to avoid confusing problems or errors with the filesystem"). The owner chose the
+    wording. The pin `beets==2.14.*` still admits 2.14.0, where the preview's new strip
+    (`naming.py` `_render_one`) would hide the escape. The lock (2.14.1) and `uv sync --frozen`
+    (`Dockerfile:19`) keep 2.14.0 out. The pin names one minor by decisions #71, so it stays.
 
 - **What the Naming rules fix leaves open (2026-09-26).** New mechanisms, not built; from the
   code and UI seats on `fix/naming-beets-path-rules`.
@@ -2038,13 +2068,13 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   - An `include:` file's `replace:` wins over config.yaml's (`beets/__init__.py` ~33-34 into
     confuse `core.py` ~617-619). The page reads config.yaml only, so the warning can be wrong
     either way. The page had this blind spot before the branch.
-  - The risk clause keys on the separator rule only. Without beets' `^\.`/`\.$` an artist tag
-    of exactly `..` also escapes (`normpath(os.path.join(...))`, `library/models.py` ~1298,
-    one folder above the library). Rare; widening the gate can wait. And "no artist tag" is
-    strictly "the template's FIRST field renders empty": with `$genre/$albumartist/…` a
-    genre-less album escapes and an artist-less one does not (measured through
-    `Item.destination`). True for beets' default and the starter, which start with
-    `$albumartist`.
+  - Without beets' `^\.`/`\.$` rules (either one alone stops it), an artist tag of exactly
+    `..` still lands at least one folder above the library on beets 2.14.1
+    (`normpath(os.path.join(...))` in `Item.destination`; measured 2026-09-27). `..` as artist
+    AND album lands two folders above. With an empty first field (`$label/$albumartist/…`), a
+    `..` in the second field escapes too. Rare, and the warning already asks for those rules back. The
+    empty-first-field escape this item used to describe was fixed by beets 2.14.1 (see the
+    entry above).
   - Feedback on an "Add recommended rules" press, for both outcomes: a press that adds rows is
     not reliably announced (the warning unmounts, and "Unsaved changes. Save, then Apply."
     mounts WITH its text, which a status line does not reliably read out; from an

@@ -176,10 +176,10 @@ test("pre-fills with beets' effective defaults (no-override case)", async () => 
 // ---- beets' own replace rules: the warning and "Add recommended rules" ----
 //
 // A replace: block REPLACES beets' built-in rules, so an install made from the
-// old five-rule starter lacks '[\\/]': _ and files an album with no artist tag
-// outside the library. The read sends beets' own rules (`beets_replace`); the
-// panel warns while Save would keep any of them out, and the button restores
-// them after the typographic rules.
+// old five-rule starter lacks beets' own rules, which beets' `replace` docs say
+// avoid file system errors. The read sends beets' own rules (`beets_replace`);
+// the panel warns while Save would keep any of them out, and the button
+// restores them after the typographic rules.
 
 /** MusicDrop's five typographic rules, in their curated order. Patterns are
  * literal \uXXXX text so they stay legible in the editor. */
@@ -211,10 +211,9 @@ const STARTER: Rule[] = [...TYPOGRAPHIC, ...BEETS];
 const without = (rows: Rule[], gone: Rule) =>
   rows.filter((r) => r.pattern !== gone.pattern);
 
-const WARN_WITH_RISK =
-  "Some of beets’ own replace rules are missing, so an album with no artist tag can be filed outside your library. Add recommended rules, then Save.";
-const WARN_NO_RISK =
-  "Some of beets’ own replace rules are missing. Add recommended rules, then Save.";
+/** The whole warning, the same whichever of beets' rules is missing. */
+const WARN =
+  "Some of beets’ own replace rules are missing. beets uses them to avoid file system errors. Add recommended rules, then Save.";
 
 /** Render the panel on a read whose rows are `replace` and whose beets rules
  * are `beetsReplace`; resolve once the editor is up. */
@@ -263,15 +262,15 @@ const addRecommended = () =>
     screen.getByRole("button", { name: /add recommended rules/i }),
   );
 
-test("the old starter's rows warn, naming the risk: beets' separator rule is missing", async () => {
+test("the old starter's rows (none of beets' rules) warn with beets' reason", async () => {
   await renderRules(TYPOGRAPHIC);
-  expect(rulesWarning()).toBe(WARN_WITH_RISK);
-  expect(screen.getByRole("alert")).toHaveTextContent(WARN_WITH_RISK);
+  expect(rulesWarning()).toBe(WARN);
+  expect(screen.getByRole("alert")).toHaveTextContent(WARN);
 });
 
-test("the warning leaves the risk out while the separator rule is present", async () => {
+test("missing a different beets rule gives the same warning, word for word", async () => {
   await renderRules(without(STARTER, LEADING_DASH));
-  expect(rulesWarning()).toBe(WARN_NO_RISK);
+  expect(rulesWarning()).toBe(WARN);
 });
 
 test("no warning on an install with no replace: block (its rows are beets' rules)", async () => {
@@ -302,7 +301,7 @@ test("deleting the separator row warns; Add recommended rules puts it back and t
     screen.getByRole("button", { name: "Remove replace rule 3" }),
   );
   expect(replaceRows()).toEqual(without(BEETS, SEPARATOR));
-  expect(rulesWarning()).toBe(WARN_WITH_RISK);
+  expect(rulesWarning()).toBe(WARN);
 
   await addRecommended();
   expect(replaceRows()).toEqual(STARTER);
@@ -391,7 +390,7 @@ test("with beets' rules unread, Add recommended rules still puts the typographic
 // no pattern row is missing nothing.
 test("no warning once every row of the old starter is deleted", async () => {
   await renderRules(TYPOGRAPHIC);
-  expect(rulesWarning()).toBe(WARN_WITH_RISK);
+  expect(rulesWarning()).toBe(WARN);
   for (let i = TYPOGRAPHIC.length; i > 0; i--) {
     await userEvent.click(
       screen.getByRole("button", { name: `Remove replace rule ${i}` }),
