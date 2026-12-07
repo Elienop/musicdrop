@@ -39,6 +39,15 @@ travels down, not just its tracks: each target's recorded state carries the
 per-rung tally (``matched_by``) beside the miss count, because "28 ok" and "28
 matched, none of them by path" are the same status and very different news.
 
+What one ACCOUNT may see is not server-global. A Plex share can filter Music
+("allow only label X"), and Plex applies that filter to every read made as the
+user: a hidden track is missing from its metadata reads and from its playlist
+re-reads, and ``addItems`` drops it with a 200. So each target user's copy is
+cut to the tracks Plex says that user may see (``_visible_keys``), and the rest
+are reported as ``not_shared`` misses. Pushing them anyway is what failed every
+update of a restricted copy with "Plex did not apply", since the count checks
+saw rows that would never appear.
+
 Exception contract — raises ONLY:
 - ``PlexNotConfigured`` when no URL/token is set, or
 - ``PlexConnectionError`` on ANY Plex API, network, or unexpected sync failure.
@@ -56,11 +65,17 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from app.models.plex import MISSING_TRACKS_CAP, PlexMissingTrack, PlexTargetState
+from app.models.plex import (
+    MISSING_TRACKS_CAP,
+    PlexMatchCounts,
+    PlexMissingTrack,
+    PlexTargetState,
+)
 from app.plex import client as client  # explicit re-export: the patchable seam (sync.client)
 from app.plex.config import PlexConfig
 from app.plex.errors import PlexConnectionError, PlexNotConfigured
 from app.plex.mapping import (
+    PlexMatch,
     PlexResolution,
     PlexTrackSpec,
     missing_from_spec,
@@ -73,6 +88,14 @@ _ACCOUNT_ERROR = "Couldn't sync to this Plex account."
 _NOT_CONFIGURED_ERROR = "Plex is not configured."
 _SYNC_FAILED_ERROR = "Plex sync failed."
 _MARKER_PREFIX = "MusicDrop-id:"
+
+# How many ratingKeys one visibility lookup names. plexapi joins a key list into
+# ONE path, ``/library/metadata/k1,k2,...`` (``base.py:334-335``), with no bound
+# of its own, so an unchunked 2,000-track playlist would be a 12-16 KB request
+# line (five- to seven-digit keys). 100 is plexapi's own page size (``X_PLEX_CONTAINER_SIZE``,
+# ``__init__.py:23``), so each chunk is answered in one page, and its URL stays
+# under 1 KB for keys up to eight digits.
+_VISIBILITY_CHUNK = 100
 
 
 @dataclass(frozen=True)
@@ -525,18 +548,79 @@ def _reconcile_items(playlist: Any, tracks: list[Any]) -> list[int]:
     return []
 
 
-def _misses(resolution: PlexResolution, collapsed: list[int]) -> list[PlexMissingTrack]:
-    """Every playlist row Plex does not fully hold: the ones that resolved to
-    nothing, then the occurrences it would not hold a second time.
+@dataclass(frozen=True)
+class _TargetPlan:
+    """What ONE account's copy should hold, and what it will be short.
 
-    Both are the same news to a user looking at a row — "this is not on Plex" —
-    and both belong in one count, so a playlist listing a track twice on a
-    server that keeps it once reads ``partial`` and names the row, instead of
-    ``ok`` about a copy that is a row short.
+    ``matches`` are the resolved tracks this account may see, in playlist order,
+    repeats kept. ``missing`` is the matcher's misses, then one ``not_shared``
+    per row this account may not see, in playlist order. ``matched_by`` is the
+    SHARED resolution's tally, unfiltered: it says how the library was matched,
+    which is one fact per sync, and a hidden track was matched like any other.
+    (A collapsed duplicate stays in the tally for the same reason.)
     """
-    return resolution.missing + [
-        missing_from_spec(resolution.matches[index].spec, "duplicate_collapsed")
-        for index in collapsed
+
+    matches: list[PlexMatch]
+    missing: list[PlexMissingTrack]
+    matched_by: PlexMatchCounts
+
+    @property
+    def tracks(self) -> list[Any]:
+        """The Plex Track objects to push, in playlist order."""
+        return [match.track for match in self.matches]
+
+
+def _plan_for(resolution: PlexResolution, visible: set[Any] | None) -> _TargetPlan:
+    """``resolution`` cut to the ratingKeys in ``visible``; ``None`` keeps all.
+
+    A row the matcher gave up on is already in ``resolution.missing`` and never
+    reaches this cut, so every row carries exactly one reason.
+    """
+    if visible is None:
+        return _TargetPlan(resolution.matches, resolution.missing, resolution.matched_by)
+    shown = [match for match in resolution.matches if match.track.ratingKey in visible]
+    hidden = [
+        missing_from_spec(match.spec, "not_shared")
+        for match in resolution.matches
+        if match.track.ratingKey not in visible
+    ]
+    return _TargetPlan(shown, resolution.missing + hidden, resolution.matched_by)
+
+
+def _visible_keys(server: Any, tracks: list[Any]) -> set[Any]:
+    """The ratingKeys among ``tracks`` that ``server``'s account may see.
+
+    Plex answers this itself: read AS a share-restricted user, a batched
+    metadata read (``PlexObject.fetchItems``, ``base.py:243``) leaves out every
+    key the share hides, while the admin's read of the same path returns them
+    all (measured on a live PMS, 2026-12-07). Asking is one GET per
+    ``_VISIBILITY_CHUNK`` distinct keys.
+
+    Any failure propagates, so ``_safe_reconcile`` fails this target. Pushing
+    everything would fail on the count checks anyway; acting on the chunks that
+    did answer would remove the rest from the copy over a network error; and
+    reading the error as "sees nothing" would report every track not shared.
+    """
+    keys = [track.ratingKey for track in _first_occurrences(tracks)]
+    visible: set[Any] = set()
+    for start in range(0, len(keys), _VISIBILITY_CHUNK):
+        found = server.fetchItems(keys[start : start + _VISIBILITY_CHUNK])
+        visible.update(item.ratingKey for item in found)
+    return visible
+
+
+def _misses(plan: _TargetPlan, collapsed: list[int]) -> list[PlexMissingTrack]:
+    """Every playlist row this copy does not fully hold: the ones that resolved
+    to nothing, the ones this account may not see, then the occurrences Plex
+    would not hold a second time.
+
+    All are the same news to a user looking at a row — "this is not on this
+    Plex copy" — and all belong in one count, so a playlist listing a track
+    twice on a server that keeps it once reads ``partial`` and names the row,
+    instead of ``ok`` about a copy that is a row short.
+    """
+    return plan.missing + [
+        missing_from_spec(plan.matches[index].spec, "duplicate_collapsed") for index in collapsed
     ]
 
 
@@ -583,17 +667,17 @@ def _poster_hash_after_update(
 def _create_our_playlist(
     server: Any,
     title: str,
-    resolution: PlexResolution,
+    plan: _TargetPlan,
     *,
     marker: str,
     artwork: PlexArtwork | None,
 ) -> PlexTargetState:
     """The state after creating a FRESH Plex copy — identity matched nothing.
 
-    Plex refuses an empty create, so an empty resolve yields ``empty`` and no
-    key rather than a playlist.
+    Plex refuses an empty create, so an empty resolve — or one this account may
+    see none of — yields ``empty`` and no key rather than a playlist.
     """
-    tracks, missing = resolution.tracks, resolution.missing
+    tracks, missing = plan.tracks, plan.missing
     shown = missing[:MISSING_TRACKS_CAP]
     if not tracks:
         return PlexTargetState(
@@ -601,7 +685,7 @@ def _create_our_playlist(
             status="empty",
             missing=len(missing),
             missing_tracks=shown,
-            matched_by=resolution.matched_by,
+            matched_by=plan.matched_by,
         )
     # Create from the distinct keys, then let the reconcile append the
     # repeats — one create uri must not carry a key twice either. The marker
@@ -616,13 +700,13 @@ def _create_our_playlist(
         pushed_hash = artwork.hash
     # A fresh copy on a server that will not hold a track twice is short those
     # rows from its first minute, and says so exactly as an updated one does.
-    misses = _misses(resolution, collapsed)
+    misses = _misses(plan, collapsed)
     return PlexTargetState(
         rating_key=str(playlist.ratingKey),
         status="ok" if not misses else "partial",
         missing=len(misses),
         missing_tracks=misses[:MISSING_TRACKS_CAP],
-        matched_by=resolution.matched_by,
+        matched_by=plan.matched_by,
         artwork_hash=pushed_hash,
     )
 
@@ -630,7 +714,7 @@ def _create_our_playlist(
 def _update_our_playlist(
     existing: Any,
     title: str,
-    resolution: PlexResolution,
+    plan: _TargetPlan,
     *,
     marker: str,
     prior_hash: str | None,
@@ -640,9 +724,11 @@ def _update_our_playlist(
 
     The ratingKey survives every outcome, including the two that deliberately
     touch nothing: a smart playlist (``failed`` — Plex won't let us edit its
-    rows) and an empty resolve (``empty``).
+    rows) and an empty resolve (``empty``). An account that may see none of the
+    resolved tracks is that second case: its misses say ``not_shared``, and its
+    copy is left as it is rather than emptied.
     """
-    tracks, missing = resolution.tracks, resolution.missing
+    tracks, missing = plan.tracks, plan.missing
     shown = missing[:MISSING_TRACKS_CAP]
     key = str(existing.ratingKey)
     # Deliberately a PLAIN attribute read: on a partial listing object plexapi
@@ -657,7 +743,7 @@ def _update_our_playlist(
             status="failed",
             missing=len(missing),
             missing_tracks=shown,
-            matched_by=resolution.matched_by,
+            matched_by=plan.matched_by,
             artwork_hash=prior_hash,
             error=_SMART_ERROR,
         )
@@ -669,7 +755,7 @@ def _update_our_playlist(
             status="empty",
             missing=len(missing),
             missing_tracks=shown,
-            matched_by=resolution.matched_by,
+            matched_by=plan.matched_by,
             artwork_hash=prior_hash,
         )
     collapsed = _reconcile_items(existing, tracks)
@@ -680,13 +766,13 @@ def _update_our_playlist(
     # Pushes the poster to Plex when the art changed; a statement, not an
     # argument, so the outbound call is visible in the body.
     artwork_hash = _poster_hash_after_update(existing, artwork, prior_hash)
-    misses = _misses(resolution, collapsed)
+    misses = _misses(plan, collapsed)
     return PlexTargetState(
         rating_key=key,
         status="ok" if not misses else "partial",
         missing=len(misses),
         missing_tracks=misses[:MISSING_TRACKS_CAP],
-        matched_by=resolution.matched_by,
+        matched_by=plan.matched_by,
         artwork_hash=artwork_hash,
     )
 
@@ -694,7 +780,7 @@ def _update_our_playlist(
 def _reconcile_on(
     server: Any,
     title: str,
-    resolution: PlexResolution,
+    plan: _TargetPlan,
     *,
     playlist_id: str,
     prior: PlexTargetState | None,
@@ -718,11 +804,11 @@ def _reconcile_on(
 
     existing = _find_our_playlist(server, playlist_id, prior_key)
     if existing is None:
-        return _create_our_playlist(server, title, resolution, marker=marker, artwork=artwork)
+        return _create_our_playlist(server, title, plan, marker=marker, artwork=artwork)
     return _update_our_playlist(
         existing,
         title,
-        resolution,
+        plan,
         marker=marker,
         prior_hash=prior_hash,
         artwork=artwork,
@@ -750,7 +836,7 @@ def sync_playlist(
         return _reconcile_on(
             server,
             title,
-            resolution,
+            _plan_for(resolution, None),
             playlist_id=playlist_id,
             prior=prior,
             artwork=artwork,
@@ -781,6 +867,11 @@ def sync_playlist_to_targets(
     ``failed`` and never aborts the others. Tracks are resolved once (the admin
     library scan) and reused for every target (ratingKeys are library-global).
 
+    Each target USER's copy is cut to what Plex says that account may see
+    (``_visible_keys``); the rest are its ``not_shared`` misses. The admin skips
+    that lookup: its own section listing produced every resolved key, so the
+    answer is known, and asking would only add requests and a way to fail.
+
     ``priors`` maps a state-map key ("admin" or a uid) -> that target's recorded
     state (its ``rating_key`` and ``artwork_hash``), so each target reconciles
     against its OWN copy by identity; a missing entry means create fresh (the
@@ -799,23 +890,31 @@ def sync_playlist_to_targets(
     except Exception as exc:
         raise PlexConnectionError(_SYNC_FAILED_ERROR) from exc
 
-    def _reconcile_for(server: Any, key: str) -> PlexTargetState:
+    def _reconcile_for(server: Any, key: str, plan: _TargetPlan) -> PlexTargetState:
         return _reconcile_on(
             server,
             title,
-            resolution,
+            plan,
             playlist_id=playlist_id,
             prior=priors.get(key),
             artwork=artwork,
         )
 
+    def _reconcile_user(uid: str) -> PlexTargetState:
+        server = admin.switchUser(uid)
+        visible = _visible_keys(server, resolution.tracks)
+        return _reconcile_for(server, uid, _plan_for(resolution, visible))
+
     # Bind each target id through a factory call so the closure captures the
     # current uid per iteration — sidesteps the late-binding-loop-variable trap.
     def _run_for(uid: str) -> Callable[[], PlexTargetState]:
-        return lambda: _reconcile_for(admin.switchUser(uid), uid)
+        return lambda: _reconcile_user(uid)
 
+    admin_plan = _plan_for(resolution, None)
     results: dict[str, PlexTargetState] = {}
-    results["admin"] = _safe_reconcile(lambda: _reconcile_for(admin, "admin"), priors.get("admin"))
+    results["admin"] = _safe_reconcile(
+        lambda: _reconcile_for(admin, "admin", admin_plan), priors.get("admin")
+    )
     for uid in target_user_ids:
         results[uid] = _safe_reconcile(_run_for(uid), priors.get(uid))
     return results

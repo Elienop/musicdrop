@@ -1868,3 +1868,270 @@ def test_a_real_plexapi_listing_row_hides_smart_from_a_dict_read() -> None:
     assert vars(listed)["smart"] is True  # resolved now, so a re-read is free
     assert listed.smart is True
     assert len(server.queries) == 1
+
+
+# -- a share-restricted target account -----------------------------------------
+#
+# A Plex share can filter Music ("allow only label X"). Read AS that user, Plex
+# hides what the filter excludes: the batched metadata read omits the key, a
+# playlist re-read hides the row, and addItems drops it with a 200 (measured on
+# the live install, 2026-12-07; modelled in tests/plex_fakes.py). Pushing the
+# admin's resolution unfiltered therefore failed every update with "Plex did not
+# apply" and let a first create report `ok` over a short copy.
+
+
+def _library(*keys: int, duplicates: DuplicateAdds = "honour") -> FakeServer:
+    return FakeServer([FakeTrack(key, [f"/m/{key}"]) for key in keys], duplicates=duplicates)
+
+
+def _specs(*keys: int) -> list[PlexTrackSpec]:
+    return [_p(f"/m/{key}") for key in keys]
+
+
+def _id(key: int) -> int:
+    return _p(f"/m/{key}").item_id
+
+
+def _fan_out(
+    keys: Sequence[int],
+    *,
+    priors: dict[str, PlexTargetState] | None = None,
+    users: Sequence[str] = ("7",),
+) -> dict[str, PlexTargetState]:
+    return sync.sync_playlist_to_targets(
+        CONFIG, "Mix", _specs(*keys), list(users), playlist_id="p1", priors=priors or {}
+    )
+
+
+def _misses_of(state: PlexTargetState) -> list[tuple[int, str]]:
+    return [(miss.item_id, miss.reason) for miss in state.missing_tracks]
+
+
+def test_a_restricted_user_gets_every_track_it_may_see_on_create(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    server = _library(10, 20, 30)
+    server.switchUser("7").hidden.add(20)
+    _patch(monkeypatch, server)
+    specs = [_p("/m/10"), _p("/m/gone"), _p("/m/20"), _p("/m/30")]
+    states = sync.sync_playlist_to_targets(CONFIG, "Mix", specs, ["7"], playlist_id="p1", priors={})
+    user = states["7"]
+    assert user.status == "partial"
+    assert user.missing == 2
+    # The matcher's verdict first, then what this account may not see.
+    assert _misses_of(user) == [(_p("/m/gone").item_id, "not_found"), (_id(20), "not_shared")]
+    # Never asked to create what it cannot see, and the copy holds the rest.
+    assert server.users["7"].create_calls == [[10, 30]]
+    assert server.users["7"].created[0].live_keys() == [10, 30]
+    # The tally is the shared resolution's, the same on every target.
+    assert user.matched_by == states["admin"].matched_by
+    assert user.matched_by.path == 3
+    assert states["admin"].status == "partial"
+    assert _misses_of(states["admin"]) == [(_p("/m/gone").item_id, "not_found")]
+    assert server.created[0].live_keys() == [10, 20, 30]
+
+
+def test_a_restricted_copy_keeps_syncing_through_adds_removes_and_a_reorder(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The incident's sequence: the first sync creates the copy, every later one
+    # used to fail. Here the second one adds (60), removes (40), reorders, and
+    # names two tracks this account may not see.
+    server = _library(10, 20, 30, 40, 50, 60)
+    server.switchUser("7").hidden.update({20, 50})
+    _patch(monkeypatch, server)
+    first = _fan_out([10, 20, 30, 40])
+    assert first["7"].status == "partial"
+    copy = server.users["7"].created[0]
+    assert copy.live_keys() == [10, 30, 40]
+
+    second = _fan_out([30, 50, 60, 20, 10], priors=first)
+    user = second["7"]
+    assert user.status == "partial"
+    assert user.error is None
+    assert user.rating_key == first["7"].rating_key
+    assert _misses_of(user) == [(_id(50), "not_shared"), (_id(20), "not_shared")]
+    assert copy.live_keys() == [30, 60, 10]
+    assert all(20 not in call and 50 not in call for call in copy.add_calls)
+    assert second["admin"].status == "ok"
+    assert server.created[0].live_keys() == [30, 50, 60, 20, 10]
+
+
+def test_a_share_narrowed_after_the_copy_was_made_still_reconciles(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The copy still STORES the now-hidden row; this account just cannot see
+    # it, so it can neither be counted, moved nor removed — and must not be.
+    server = _library(10, 20, 30)
+    _patch(monkeypatch, server)
+    first = _fan_out([10, 20, 30])
+    assert first["7"].status == "ok"
+    server.switchUser("7").hidden.add(20)
+    second = _fan_out([30, 20, 10], priors=first)
+    assert second["7"].status == "partial"
+    assert _misses_of(second["7"]) == [(_id(20), "not_shared")]
+    copy = server.users["7"].created[0]
+    assert [key for key in copy.live_keys() if key != 20] == [30, 10]
+
+
+@pytest.mark.parametrize("mode", ["honour", "dedupe"])
+def test_a_hidden_track_listed_twice_is_two_not_shared_rows_never_a_collapse(
+    monkeypatch: pytest.MonkeyPatch, mode: DuplicateAdds
+) -> None:
+    server = _library(10, 20, 30, duplicates=mode)
+    server.switchUser("7").hidden.add(20)
+    _patch(monkeypatch, server)
+    user = _fan_out([10, 20, 30, 20, 10])["7"]
+    copy = server.users["7"].created[0]
+    assert user.status == "partial"
+    hidden_rows = [(_id(20), "not_shared")] * 2
+    if mode == "honour":
+        assert copy.live_keys() == [10, 30, 10]
+        assert _misses_of(user) == hidden_rows
+    else:
+        # The visible repeat is still asked for, and still reported when refused.
+        assert copy.live_keys() == [10, 30]
+        assert _misses_of(user) == [*hidden_rows, (_id(10), "duplicate_collapsed")]
+    assert user.missing == len(user.missing_tracks)
+
+
+def test_a_user_who_may_see_none_of_the_tracks_gets_no_new_copy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    server = _library(10, 20)
+    server.switchUser("7").hidden.update({10, 20})
+    _patch(monkeypatch, server)
+    states = _fan_out([10, 20])
+    user = states["7"]
+    assert user.status == "empty"
+    assert user.rating_key is None
+    assert user.missing == 2
+    assert _misses_of(user) == [(_id(10), "not_shared"), (_id(20), "not_shared")]
+    assert server.users["7"].create_calls == []
+    assert states["admin"].status == "ok"
+
+
+def test_an_existing_copy_is_untouched_when_the_user_may_see_none_of_the_tracks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The empty-resolve rule, per account: nothing to push never empties a copy.
+    server = _library(10, 20, 30)
+    _patch(monkeypatch, server)
+    first = _fan_out([10, 30])
+    copy = server.users["7"].created[0]
+    copy.calls.clear()
+    server.switchUser("7").hidden.update({10, 20, 30})
+    second = _fan_out([20, 10], priors=first)
+    user = second["7"]
+    assert user.status == "empty"
+    assert user.rating_key == first["7"].rating_key
+    assert _misses_of(user) == [(_id(20), "not_shared"), (_id(10), "not_shared")]
+    assert copy.calls == []
+    assert copy.add_calls == []
+    assert copy.queries == []
+    assert copy.live_keys() == [10, 30]
+
+
+class _LookupFails(FakeServer):
+    """A user server whose batched metadata read fails on call ``fail_at``."""
+
+    def __init__(self, base: FakeServer, *, fail_at: int) -> None:
+        super().__init__(base._tracks, _library=base.library, _keys=base._keys)
+        self._fail_at = fail_at
+
+    def fetchItems(self, ekey: str | list[int]) -> list[FakeTrack]:
+        from requests.exceptions import ConnectionError as ReqConnErr
+
+        if len(self.fetch_calls) == self._fail_at:
+            raise ReqConnErr("connection reset")
+        return super().fetchItems(ekey)
+
+
+@pytest.mark.parametrize("fail_at", [0, 1])
+def test_a_failed_visibility_lookup_fails_that_user_and_pushes_nothing(
+    monkeypatch: pytest.MonkeyPatch, fail_at: int
+) -> None:
+    # fail_at=1: the first chunk answered, the second did not. Pushing what the
+    # first chunk said would be a guess about the rest.
+    keys = list(range(1000, 1150))
+    server = _library(*keys)
+    stand_in = _LookupFails(server, fail_at=fail_at)
+    server.users["7"] = stand_in
+    copy = _marked(FakePlaylist("Mix", [FakeTrack(1000, ["/m/1000"])], 900))
+    stand_in._playlists.append(copy)
+    _patch(monkeypatch, server)
+    prior = PlexTargetState(rating_key="900", status="ok", artwork_hash="h")
+    states = _fan_out(keys, priors={"7": prior})
+    user = states["7"]
+    assert user.status == "failed"
+    assert user.error == "Couldn't sync to this Plex account."
+    assert (user.rating_key, user.artwork_hash) == ("900", "h")
+    assert user.missing == 0
+    assert copy.calls == []
+    assert copy.live_keys() == [1000]
+    assert stand_in.create_calls == []
+    assert states["admin"].status == "ok"
+
+
+@pytest.mark.parametrize("keys", [[10, 20, 30], [10, 20, 30, 10]], ids=["unique", "duplicate"])
+def test_a_visible_row_plex_drops_still_fails_a_restricted_user(
+    monkeypatch: pytest.MonkeyPatch, keys: list[int]
+) -> None:
+    # The count checks now compare against what this account may see. A row it
+    # MAY see that Plex still did not add is a real "did not apply".
+    server = _library(10, 20, 30)
+    user_server = server.switchUser("7")
+    user_server.hidden.add(20)
+    copy = _marked(_SwallowsAdds("Mix", [FakeTrack(10, ["/m/10"])], 900))
+    user_server._playlists.append(copy)
+    _patch(monkeypatch, server)
+    states = _fan_out(keys)
+    assert states["7"].status == "failed"
+    assert states["7"].error == "Plex did not apply the playlist changes."
+    assert copy.live_keys() == [10]
+    assert copy.add_calls == []  # _SwallowsAdds records nothing; the call happened
+    assert "addItems" in copy.calls
+
+
+def test_the_admin_copy_skips_the_lookup_and_an_open_share_syncs_whole(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    server = _library(10, 20, 30)
+    server.switchUser("7").hidden.add(20)
+    open_share = server.switchUser("8")
+    _patch(monkeypatch, server)
+    states = _fan_out([10, 20, 30], users=("7", "8"))
+    # The admin's own section resolved these keys, so asking again would only
+    # add a request and a way to fail.
+    assert server.fetch_calls == []
+    assert states["admin"].status == "ok"
+    assert states["admin"].missing_tracks == []
+    assert server.created[0].live_keys() == [10, 20, 30]
+    assert states["8"].status == "ok"
+    assert open_share.fetch_calls == ["/library/metadata/10,20,30"]
+    assert open_share.created[0].live_keys() == [10, 20, 30]
+
+
+def test_the_visibility_lookup_is_chunked_and_the_misses_still_capped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    keys = list(range(1000, 1000 + MISSING_TRACKS_CAP + 50))
+    server = _library(*keys)
+    user_server = server.switchUser("7")
+    user_server.hidden.update(keys[1:])
+    _patch(monkeypatch, server)
+    # The playlist lists its first track twice: one lookup per DISTINCT key.
+    state = _fan_out(keys + keys[:1])["7"]
+    asked = [
+        int(key)
+        for call in user_server.fetch_calls
+        for key in call.removeprefix("/library/metadata/").split(",")
+    ]
+    assert sorted(asked) == keys
+    assert len(user_server.fetch_calls) == 3
+    assert max(len(call) for call in user_server.fetch_calls) < 1024
+    assert state.status == "partial"
+    assert state.missing == len(keys) - 1
+    assert len(state.missing_tracks) == MISSING_TRACKS_CAP
+    assert {miss.reason for miss in state.missing_tracks} == {"not_shared"}
+    assert user_server.created[0].live_keys() == [1000, 1000]
