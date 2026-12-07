@@ -843,6 +843,16 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   hidden. Fix shape if a server ever omits `totalSize`: pass `container_size=len(chunk) + 1` on
   that read (a `fetchItems` keyword, `base.py:248`) so a chunk is always one page, and teach the
   test fake the keyword.
+- **Low: SonarQube 26.11's new rules flag 11 sites in code older than this branch** (2026-12-07,
+  branch scan of `fix/plex-restricted-account-sync`; the rules arrived with the server's
+  2026-11-19 update, and `musicdrop` was last analysed 2026-09-11 at v0.51.2, so its record still
+  shows 0 open). Line numbers as of that scan: `typescript:S9383` (a promise neither awaited nor
+  caught) at `Topbar.tsx:77`, `ImportCandidatePage.tsx:319`, `:325`, `:391`,
+  `ImportPlaylistsPage.tsx:246` and `BankReviewPage.tsx:945`; `typescript:S7503` (an async arrow
+  with no `await`) at `SettingsBeetsPage.tsx:200`; `css:S9423` (`!important`) at
+  `styles.css:197-200`. The next `main` scan will open them. The ESLint gate mirrors none of these
+  families yet, so mirroring them is its own decision (see the header of
+  `frontend/eslint.config.js`).
 - **Low: "Not shared with 2 accounts" names the accounts only on hover** (2026-12-07, UI/UX seat).
   The chip is `aria-hidden` and the names live in its `title`; a screen reader hears them through
   the sr-only text, but a touch or keyboard user cannot reach them. With three or more accounts

@@ -600,8 +600,9 @@ def test_a_row_stored_before_the_restriction_is_invisible_not_gone() -> None:
     listed.reload()
     assert [t.ratingKey for t in listed.items()] == [1]
     assert copy.live_keys() == [1, 2]  # still server state
+    hidden = [_t(2)]
     with pytest.raises(FakeNotFound):
-        listed.removeItems([_t(2)])  # no visible row to name
+        listed.removeItems(hidden)  # no visible row to name
 
 
 def test_the_admin_and_other_users_are_not_restricted_by_one_users_share() -> None:
