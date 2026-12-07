@@ -1,5 +1,6 @@
 import type { Playlist } from "@/api/usePlaylists";
 import { Error as ErrorIcon, Success, Warning } from "@/components/icons";
+import { plural } from "@/lib/format";
 
 /** Per-target Plex sync bookkeeping, as it appears on either the summary
  * (`Playlist` list rows) or the detail (`PlaylistDetail`) wire. The two carry
@@ -112,6 +113,11 @@ function emptyStatus(state: PlexTargetState): SyncStatus {
   // exception is a playlist with nothing to send in the first place (empty, or
   // only pending rows) and no copy to speak of: nothing went wrong.
   if (matched === 0) {
+    if (kept && state.missing === 0) {
+      // Nothing left to match (every track removed, or only pending rows), but
+      // an earlier copy is still on Plex and no longer matches the playlist.
+      return { label: "Nothing to sync; Plex copy left as is", tone: "warning" };
+    }
     if (kept) {
       return { label: "No matching tracks; Plex copy left as is", tone: "warning" };
     }
@@ -244,8 +250,16 @@ export function StatusLine({ status }: Readonly<{ status: SyncStatus }>) {
   const { label, tone } = status;
   const { icon: Icon, colorClass } = TONE_PRESENTATION[tone];
   return (
-    <span className={`inline-flex items-center gap-1 ${colorClass}`}>
-      {Icon ? <Icon className="size-3.5 shrink-0" aria-hidden="true" /> : null}
+    // `items-start`, with the icon centred in a box one line tall (`h-lh`):
+    // a long label wraps (an account name at 375px), and `items-center` would
+    // sit the icon on the middle line of three. `lh` is the inherited line
+    // height, so this holds at every text size the line is rendered in.
+    <span className={`inline-flex items-start gap-1 ${colorClass}`}>
+      {Icon ? (
+        <span className="flex h-lh shrink-0 items-center">
+          <Icon className="size-3.5 shrink-0" aria-hidden="true" />
+        </span>
+      ) : null}
       {label}
     </span>
   );
@@ -271,10 +285,12 @@ const TONE_RANK: Record<StatusTone, number> = {
  * The rule is severity-first: the worst target always wins the badge
  * (destructive > warning > success > muted). A single target — the common
  * admin-only case — reads as exactly that target's status: one clean badge.
- * A lone problem among otherwise-healthy targets is named by its own label
- * (its error, "Out of date; re-sync", …) rather than buried. Only a row with
- * SEVERAL problem targets gets a neutral, non-misleading "N targets …" phrase,
- * since their labels (and, for partial, their exact misses) differ per target.
+ * A lone failure is named by its own error text rather than buried, and so is
+ * a lone warning on the ADMIN's copy ("Out of date; re-sync", …). A warning on
+ * any other account is counted ("1 target needs attention"): its words describe
+ * that account's copy, not the playlist. SEVERAL problem targets get the same
+ * neutral "N targets …" phrase, since their labels (and, for partial, their
+ * exact misses) differ per target.
  *
  * Trade-off: for multi-target rows we deliberately do NOT try to stitch
  * target-specific wording (e.g. per-target partial counts) into one line — the
@@ -284,12 +300,12 @@ const TONE_RANK: Record<StatusTone, number> = {
 export function playlistSyncStatus(
   playlist: PlexPlaylistView,
 ): SyncStatus | undefined {
-  const states = Object.values(playlist.plex ?? {});
-  if (states.length === 0) {
+  const entries = Object.entries(playlist.plex ?? {});
+  if (entries.length === 0) {
     return undefined;
   }
 
-  const per = states.map((state) => syncStatus(state, playlist, "Not synced", "summary"));
+  const per = entries.map(([, state]) => syncStatus(state, playlist, "Not synced", "summary"));
   const worst = per.reduce(
     (a, b) => (TONE_RANK[b.tone] > TONE_RANK[a.tone] ? b : a),
     per[0],
@@ -309,10 +325,18 @@ export function playlistSyncStatus(
   }
   if (TONE_RANK[worst.tone] === 2) {
     // No failure; out-of-date / partial / unmatched copies are the problem.
-    const warned = per.filter((s) => s.tone === "warning");
-    return warned.length === 1
-      ? warned[0]
-      : { label: `${warned.length} targets need attention`, tone: "warning" };
+    // A lone warning keeps its own words only when it is the ADMIN's: the row
+    // speaks for the playlist, and another account's outcome ("None shared…"
+    // on a label-restricted account) read word for word would claim it for
+    // the playlist while the owner's copy synced. Those are counted instead.
+    const warned = per.flatMap((s, i) => (s.tone === "warning" ? [i] : []));
+    if (warned.length === 1 && entries[warned[0]][0] === "admin") {
+      return per[warned[0]];
+    }
+    return {
+      label: `${warned.length} ${plural(warned.length, "target needs", "targets need")} attention`,
+      tone: "warning",
+    };
   }
   // Worst is "Synced" (everything at or below it: a healthy admin copy, maybe
   // a quiet "nothing to send" fan-out) — the good news stands.

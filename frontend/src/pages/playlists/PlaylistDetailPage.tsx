@@ -1550,11 +1550,12 @@ const PlaylistTrackRow = memo(function PlaylistTrackRow({
             / "plex:<name>") as a tooltip — for a bare-path entry it's the only
             "it was this" identity. Resolved rows have no source (title omitted). */}
         <div className="flex min-w-0 flex-col" title={track.source ?? undefined}>
-          {/* flex-wrap + a shrinkable title keep this cell's min-content width
-              small: the badges are shrink-0, so without it a flagged row widens
-              the Title column past a phone and the table's own overflow-x-auto
-              scroller (ui/table.tsx) hides the row's actions off the right
-              edge. Wrapping drops the badge under the title only when it must. */}
+          {/* flex-wrap drops the badges and chips under the title when they
+              don't fit beside it, instead of adding their width to the title's.
+              It does not make the title shrink: the cell still takes the full
+              width of the title and of the meta line below (measured: a 475px
+              title stayed whole and set the column), since `truncate` cannot
+              narrow an auto-layout table column. */}
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span
               className={`min-w-0 truncate font-medium ${track.available ? "" : "text-muted-foreground italic"}`}

@@ -2139,6 +2139,38 @@ describe("PlaylistDetailPage", () => {
     ).toBeNull();
   });
 
+  test("an emptied playlist with an earlier Plex copy says the copy was left, not that nothing matched", async () => {
+    server.use(
+      http.get(BASE, () =>
+        HttpResponse.json({
+          ...detail([]),
+          plex: {
+            admin: {
+              rating_key: "500",
+              status: "empty",
+              missing: 0,
+              missing_tracks: [],
+              matched_by: { path: 0, artist_title: 0, album_length: 0 },
+              synced_at: "2026-08-15T10:00:00+00:00",
+              error: null,
+            },
+          },
+        }),
+      ),
+    );
+    renderWithProviders(<PlaylistDetailPage />, {
+      route: `/playlists/${ID}`,
+      path: "/playlists/:playlistId",
+    });
+    // Every track was removed, so there was nothing to match: "No matching
+    // tracks" is the wrong-library-path diagnosis and would send the user to
+    // Settings. The old copy on Plex no longer matches the playlist, so the
+    // line still warns.
+    const line = await screen.findByText("Nothing to sync; Plex copy left as is");
+    expect(line).toHaveClass("text-warning");
+    expect(screen.queryByText(/no matching tracks/i)).toBeNull();
+  });
+
   // ——— How the tracks matched (PlexMatchCounts). The bug this exists for: a
   // wrong library_path made every path lookup miss for the app's whole life
   // while the weakest fallback carried 100% of every sync, and every sync still
