@@ -781,16 +781,18 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   tracks it can see**~~ — **CLOSED 2026-12-07 on `fix/plex-restricted-account-sync`.** Each target
   user's push is cut to what Plex shows that account: a batched metadata read made AS the user
   (`_visible_keys`, `app/plex/sync.py`), one GET per 100 distinct keys. A mixed batch answers 200
-  with only the visible keys; a batch whose keys are all hidden answers 404, which reads as "none
-  of these" (measured on the live install, the all-hidden case with a one-key batch). Hidden
+  with only the visible keys, in any key order; a batch whose keys are all hidden answers 404,
+  which reads as "none of these" (measured on the live install, the all-hidden case with a
+  one-key batch). Hidden
   tracks are reported with the per-account miss reason `not_shared`: the sync is `partial`, or
   `empty` when the share hides every match, and an existing copy is then left as is. The admin
   skips the read. The playlist page shows "N not shared" on that account's line and a "Not
   shared with <name>" chip on each hidden row it carries (up to 200 per account), whose tooltip
   says the share in Plex is what changes it. Nothing in Plex is labelled. Accepted:
   any 404 on that read means "none of these", so a 404 with another cause (a misbehaving reverse
-  proxy) would report that chunk not shared and drop it from that account's copy until the next
-  sync; the admin's copy never goes through it. Follow-ups are the next entries. Original record:
+  proxy) would report that chunk not shared and drop it from that account's copy for as long as
+  the cause lasts. The admin TARGET never makes the read; a token-less user target that Plex
+  serves as the admin does (next entry). Follow-ups are the next entries. Original record:
   (2026-12-07, seen on the live install; owner: *"yes we would need to fix this in
   musicdrop as well later"*).
   - **Trigger:** a target user whose Plex share filters Music (here "allow only label X"), and a
@@ -815,17 +817,23 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   plex.tv errors (it logs and swallows the exception) or lists no share for this server
   (`myplex.py:1254-1260`). `switchUser` passes that `None` to `PlexServer` (`server.py:263-269`),
   which then sends no `X-Plex-Token` header (`server.py:159-160`); measured against a stand-in
-  server. On a default Plex server that request gets a 401, so only that target fails. If Plex
+  server. On a default Plex server that request is expected to get a 401 (not measured), so only
+  that target fails. If Plex
   lists MusicDrop's address under "List of IP addresses and networks that are allowed without
   auth" (documented as admin-level access; not measured here), the request runs as the admin:
   the share read sees everything, the reconcile finds the ADMIN's copy by its marker and rewrites
   it, and un-ticking the user runs `_safe_delete` through the same server and deletes the admin's
   copy (the next sync recreates it under a new ratingKey). Plausible trigger: remove a user's
-  library share in Plex, then untick them in MusicDrop. Fix shape, a new guard (plexapi checks the
-  token nowhere): resolve `user.get_token(admin.machineIdentifier)` in MusicDrop and fail the
-  target on `None`, on the sync and delete paths alike.
+  library share in Plex, then untick them in MusicDrop. Since the share read went in, one more
+  consequence (measured with the test fakes): such a user target adopts the admin's copy, and a
+  404 on its share read from any other cause then drops that chunk's rows from the ADMIN's copy
+  on every sync while the admin target still reads `ok`. Fix shape, a new guard (plexapi only
+  leaves the header off, `server.py:159`, and never refuses a missing token; it would first fall
+  back to a plexapi config `auth.server_token`, `server.py:105`, which the image does not set):
+  resolve `user.get_token(admin.machineIdentifier)` in MusicDrop and fail the target on `None`, on
+  the sync and delete paths alike.
 - **Low: the share read assumes plexapi's default page size** (2026-12-07, same seat). One
-  100-key chunk is one page only while `X_PLEX_CONTAINER_SIZE` is 100 (`__init__.py:23`,
+  100-key chunk is one page only while `X_PLEX_CONTAINER_SIZE` is at least 100 (`__init__.py:23`,
   overridable by `PLEXAPI_PLEXAPI_CONTAINER_SIZE`). Measured against a stand-in server: page size
   50, plus a server that reports only `size` and not `totalSize`, returned 50 of 100 keys with no
   error, and the other 50 would read as `not_shared` on every non-admin copy. Neither condition
