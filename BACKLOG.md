@@ -4063,7 +4063,9 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   Starlette 1.10's test client needs `httpx2`, now a dev dependency, which moved the shared `idna`
   to 3.20. The owner turned on Dependabot alerts and security updates the same day, chosen over
   widening the weekly lane: `gh api repos/Elienop/musicdrop/vulnerability-alerts` answers 204, and
-  the dependency graph reads `backend/uv.lock` down to the transitive packages.
+  the dependency graph reads `backend/uv.lock` down to the transitive packages. soupsieve 2.10
+  stayed in the lock for Python 3.11.0–3.11.4 until the owner raised the floor to 3.12, which is
+  what the image, CI and the dev venv run. ruff's, mypy's and Sonar's targets still say 3.11.
 - **Low: `make_thumb` opens images with every Pillow plugin** (2026-12-07, PR #259's security
   seat; recorded, not built). Uploads and fetched URLs are sniffed to four formats first, but album
   art files and art embedded in downloaded tracks reach `make_thumb` (`app/artwork/thumbs.py:57`)
