@@ -46,7 +46,7 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 
 import { ESLint } from "eslint";
-import { beforeAll, describe, expect, test } from "vitest";
+import { assert, beforeAll, describe, expect, test } from "vitest";
 
 const FRONTEND_ROOT = import.meta.dirname;
 
@@ -146,6 +146,18 @@ const MAIN_FILE = path.join(FRONTEND_ROOT, "src/App.tsx");
 const TEST_FILE = path.join(FRONTEND_ROOT, "src/App.test.tsx");
 
 const eslint = new ESLint({ cwd: FRONTEND_ROOT });
+
+/**
+ * `calculateConfigForFile` resolves `undefined` for a file no config object matches —
+ * globally ignored, or unconfigured (`getConfigWithStatus` in `@eslint/config-array`). The
+ * files asked about here must always match, so fail on that with the reason, not later with
+ * a TypeError on `.rules`. `assert.isDefined` narrows; `expect().toBeDefined()` does not.
+ */
+async function configFor(filePath: string): Promise<ESLint.CalculatedConfig> {
+  const config = await eslint.calculateConfigForFile(filePath);
+  assert.isDefined(config, `${filePath} matches no ESLint config object — is it ignored?`);
+  return config;
+}
 
 async function rulesTrippedBy(code: string, filePath: string): Promise<string[]> {
   const [result] = await eslint.lintText(code, { filePath, warnIgnored: false });
@@ -570,15 +582,12 @@ describe("eslint.config.js", () => {
   test(
     "every enabled rule has a mutation case, and is an error not a warning",
     async () => {
-      const config = await eslint.calculateConfigForFile(MAIN_FILE);
-      const testConfig = await eslint.calculateConfigForFile(TEST_FILE);
+      const config = await configFor(MAIN_FILE);
+      const testConfig = await configFor(TEST_FILE);
       const enabled = new Set(
         [...Object.entries(config.rules ?? {}), ...Object.entries(testConfig.rules ?? {})]
-          .filter(([, entry]) => {
-            const severity = Array.isArray(entry) ? entry[0] : entry;
-            return severity !== 0 && severity !== "off";
-          })
-          .map(([name, entry]) => {
+          .filter(([, [severity]]) => severity !== 0)
+          .map(([name, [severity]]) => {
             // `eslint .` exits 0 when only warnings are present, so a single "error" ->
             // "warn" edit disables the gate while every other test here stays green: the
             // smell is still REPORTED, so `toContain(rule)` passes, and "is it enabled"
@@ -586,12 +595,13 @@ describe("eslint.config.js", () => {
             // the other side; both are kept, because they fail at different moments —
             // this one the instant the config is edited, that one only once a violation
             // actually exists.
-            const severity = Array.isArray(entry) ? entry[0] : entry;
-            // `calculateConfigForFile` returns the NORMALISED severity, so "error" comes
-            // back as 2 and "warn" as 1 whichever spelling the config used.
-            const normalised = severity === "error" ? 2 : severity === "warn" ? 1 : severity;
+            // `calculateConfigForFile` returns every entry NORMALISED to `[severity, ...options]`
+            // with a numeric severity, so "error" comes back as 2 and "warn" as 1 whichever
+            // spelling the config used. ESLint's own types say so since 10.16
+            // (`CalculatedConfig.rules` in `eslint/lib/types/index.d.ts`), and the runtime
+            // always did, so there is no string spelling or bare entry left to map here.
             expect(
-              normalised,
+              severity,
               `${name} must be "error" (2), not "warn" — \`eslint .\` exits 0 on warnings`,
             ).toBe(2);
             return name;
@@ -644,8 +654,11 @@ describe("eslint.config.js", () => {
 
       const unreached: string[] = [];
       for (const file of sources) {
+        // Not `configFor`: a globally ignored file resolves `undefined`, and it IS linted by
+        // no rule block, so it belongs in the list below with every other one, rather than
+        // aborting the loop at the first.
         const config = await eslint.calculateConfigForFile(file);
-        if (Object.keys(config.rules ?? {}).length === 0) {
+        if (Object.keys(config?.rules ?? {}).length === 0) {
           unreached.push(path.relative(FRONTEND_ROOT, file));
         }
       }
@@ -657,8 +670,11 @@ describe("eslint.config.js", () => {
   test(
     "the react version setting is the analyzer's sentinel, not the installed react",
     async () => {
-      const config = await eslint.calculateConfigForFile(MAIN_FILE);
-      const settings = config.settings as { react?: { version?: string } };
+      const config = await configFor(MAIN_FILE);
+      // ESLint types `settings` as `SettingsConfig` (`[key: string]: unknown`), since a
+      // plugin defines what goes in it: the cast states eslint-plugin-react's shape, and
+      // `?? {}` keeps it from also swallowing an absent `settings`.
+      const settings = (config.settings ?? {}) as { react?: { version?: string } };
       // `999.999.999` is `ULTIMATE_LATEST_SEMVER` in `eslint-plugin-react`, and it is what
       // SonarJS writes into every file's config (`settings:{react:{version:"999.999.999"}}`
       // in the analyzer bundle). Two wrong-looking-right edits are what this pins.
@@ -687,8 +703,8 @@ describe("eslint.config.js", () => {
   test(
     "the testing-library aggressive-reporting settings are all off, as SonarJS injects them",
     async () => {
-      const config = await eslint.calculateConfigForFile(TEST_FILE);
-      const settings = config.settings as Record<string, unknown>;
+      const config = await configFor(TEST_FILE);
+      const settings = config.settings ?? {};
       // Transcribed from `yAh` in the analyzer bundle. All three, or the mirror is partial:
       // each switches off a different half of Aggressive Reporting (modules, renders,
       // queries), and leaving one on lets the gate report a custom wrapper the server
@@ -703,10 +719,8 @@ describe("eslint.config.js", () => {
       // assertion whenever the MAIN block carries no `settings` at all, which makes the
       // diagnostic opaque AND makes the pass quietly depend on the react sentinel keeping
       // `settings` non-empty. The assertion should hold on its own terms either way.
-      const mainConfig = await eslint.calculateConfigForFile(MAIN_FILE);
-      expect(
-        ((mainConfig.settings ?? {}) as Record<string, unknown>)["testing-library/utils-module"],
-      ).toBeUndefined();
+      const mainConfig = await configFor(MAIN_FILE);
+      expect((mainConfig.settings ?? {})["testing-library/utils-module"]).toBeUndefined();
     },
     30_000,
   );
