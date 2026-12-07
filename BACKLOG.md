@@ -4054,6 +4054,22 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   to the UA outline, while `styles.css:191-208` calls `focus-ring` this app's one dialect. Belongs
   with the pending global focus-ring decision, which is the owner's.
 
+- **Low: vulnerable transitive backend packages went unflagged** (2026-12-07, PR #259's security
+  seat). Dependabot's uv lane updates only the direct dependencies in `backend/pyproject.toml`, and
+  Dependabot alerts were off for the repo. certifi trusted the compromised emSign intermediates
+  (Medium here: the Plex token and API keys ride those connections). Starlette 1.1.0 skipped the
+  field limits on urlencoded forms (operator-only reach). urllib3, anyio and soupsieve had Lows.
+  **PR #259 moved all five** (owner, 2026-12-07: fold them in). **Owner's action:** turn on
+  Dependabot alerts and security updates in the repo settings (chosen over widening the weekly
+  lane). Close this entry when `gh api repos/Elienop/musicdrop/vulnerability-alerts` answers 204.
+- **Low: `make_thumb` opens images with every Pillow plugin** (2026-12-07, PR #259's security
+  seat; recorded, not built). Uploads and fetched URLs are sniffed to four formats first, but album
+  art files and art embedded in downloaded tracks reach `make_thumb` (`app/artwork/thumbs.py:57`)
+  unsniffed, so all 47 decoders face third-party bytes. Pillow 13.0.0 (PR #259) fixed the 42 known
+  advisories; one was measured here, an XBM regex that stalled the server (7.66 s on 12.3.0, none
+  on 13.0.0). Pillow's own answer is `Image.open(..., formats=[...])` (`PIL/Image.py:3600`). The
+  cost: TIFF and BMP covers would lose their WebP thumbnail. Owner's call.
+
 ## Accepted residuals and deliberate decisions (not work)
 
 Nothing in this section is a task. Each item was decided, with its reasoning, and is kept
