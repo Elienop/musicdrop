@@ -63,19 +63,21 @@ const FRONTEND_ROOT = import.meta.dirname;
  * The second is the quiet one, and it was unguarded when these constants were introduced:
  * they were compared only against `node_modules`, so a Sonar upgrade left the gate mirroring
  * a bundle that no longer existed while every test stayed green.
+ *
+ * typescript-eslint is recorded under the two names the bundle declares, its plugin and its
+ * parser, and together they pin the rest of the `@typescript-eslint/*` family. The plugin
+ * alone would not: it takes the parser as a caret peer. The family's only other carets are
+ * project-service's on types and tsconfig-utils, which typescript-estree pins exactly. It
+ * joined this list on 2026-12-07, replacing a bundle-only constant that let `node_modules`
+ * float apart from the bundle (eslint.config.js, "the fifth").
  */
-/** The typescript-eslint the bundle declares. Compared against the BUNDLE only, never
- * against `node_modules`: the repo floats `^8.68.0` on purpose (eslint.config.js, "the fifth
- * plugin behind a mirrored rule"), and the divergence is re-checked inert by hand at each
- * bundle version. This constant is what makes that comment's number fail loudly when the
- * next SonarQube image moves it again. */
-const ANALYZER_TSESLINT_VERSION = "8.67.0";
-
 const ANALYZER_PLUGIN_VERSIONS: Record<string, string> = {
   "eslint-plugin-unicorn": "65.0.1",
   "eslint-plugin-react": "7.37.5",
   "eslint-plugin-jsx-a11y": "6.10.2",
   "eslint-plugin-testing-library": "7.16.2",
+  "@typescript-eslint/eslint-plugin": "8.71.2",
+  "@typescript-eslint/parser": "8.71.2",
 };
 
 const SCANNER_CACHE = "/mnt/data/sonarqube/scanner-cache";
@@ -813,12 +815,6 @@ describe("eslint.config.js", () => {
       return;
     }
 
-    // The unpinned fifth plugin: its number lives in a comment, and this is that comment's
-    // reader. Bundle only — `node_modules` is allowed to float past it.
-    expect(
-      bundle["@typescript-eslint/eslint-plugin"],
-      `the analyzer bundle now declares @typescript-eslint/eslint-plugin@${bundle["@typescript-eslint/eslint-plugin"]}, not ${ANALYZER_TSESLINT_VERSION} — re-check the two mirrored rules against the installed version, then update eslint.config.js's comment and this constant together`,
-    ).toBe(ANALYZER_TSESLINT_VERSION);
     for (const [name, recorded] of Object.entries(ANALYZER_PLUGIN_VERSIONS)) {
       expect(
         bundle[name],
