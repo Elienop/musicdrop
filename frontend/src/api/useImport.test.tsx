@@ -486,8 +486,8 @@ describe("useImportJob", () => {
   });
 
   test("is disabled when no job id is given (no request)", async () => {
-    // No handler registered: if a request fired, msw's onUnhandledRequest:error
-    // would fail the test. A disabled query stays idle.
+    // No handler registered. msw would only error a request, not fail the test:
+    // the idle assertion below is what proves none fired.
     const { result } = renderHook(() => useImportJob(undefined), {
       wrapper: wrapper(),
     });

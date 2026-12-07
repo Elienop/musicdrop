@@ -2611,8 +2611,8 @@ describe("PlaylistDetailPage", () => {
     fireEvent.change(screen.getByLabelText(/upload artwork image/i), {
       target: { files: [makeImageFile()] },
     });
-    // The raw image bytes reach the endpoint…
-    await waitFor(() => expect(bodyLen).toBeGreaterThan(0));
+    // The raw image bytes reach the endpoint, all 8 of makeImageFile's…
+    await waitFor(() => expect(bodyLen).toBe(8));
     // …and the detail refetch re-renders the header cover with the content-hash
     // cache-bust (Task 5's `?v=<hash>`).
     await waitFor(() => {

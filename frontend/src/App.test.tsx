@@ -24,7 +24,7 @@ const DISK_SYNC_URL = `${window.location.origin}/api/disk-sync/status`;
 
 /** Idle handlers for every probe the shell polls (health + the version badge
  * + the Review badge probe + the six activity sources), so shell tests are
- * deterministic and quiet under MSW's onUnhandledRequest:"error". Spread these
+ * deterministic and quiet under MSW's onUnhandledFrame:"error". Spread these
  * AFTER any per-test override — within one server.use() call, earlier handlers
  * win. Health no longer carries a version: it is exempt from the session gate,
  * so the build string moved to the gated /api/version. */

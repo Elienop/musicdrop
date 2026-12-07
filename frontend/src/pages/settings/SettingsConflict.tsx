@@ -12,7 +12,7 @@ import { READ_ONLY_EXTENSION } from "@/pages/settings/codemirror-config";
  * A focused pane's ring is the app's focus dialect (`.focus-ring` in
  * styles.css, 3px at ring/70), 3.96:1 on the panel. It replaces
  * CodeMirror's own outline, which is drawn outside `.cm-editor`, where the
- * merge view's `overflow: hidden` wrapper clips it. The ring is inside. It
+ * merge view's `overflow: clip` wrapper clips it. The ring is inside. It
  * needs no z-index: the gutter's z-index 200 counts only inside
  * `.cm-scroller`, a stacking context at z-index 0, and a positioned
  * `::after` with no z-index paints after it in tree order. Stacked no
