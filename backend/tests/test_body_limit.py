@@ -9,7 +9,7 @@ whole stack, so it is pinned against the REAL app (``app.main``) below.
 
 from __future__ import annotations
 
-import httpx
+import httpx2
 from fastapi.testclient import TestClient
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -33,12 +33,12 @@ def _app(max_bytes: int) -> Starlette:
     return app
 
 
-def _oversize_post(client: TestClient, **headers: str) -> httpx.Response:
+def _oversize_post(client: TestClient, **headers: str) -> httpx2.Response:
     """POST to the real app with an oversize DECLARED Content-Length and no body.
 
     The middleware refuses on the declared header alone — that is the whole
     point of it, and it is what ``test_over_the_cap_is_413`` proves with a real
-    body — so the CORS pins below do not need to push 26 MiB through httpx.
+    body — so the CORS pins below do not need to push 26 MiB through httpx2.
     """
     return client.post(
         "/api/config/validate",

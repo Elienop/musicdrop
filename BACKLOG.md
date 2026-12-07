@@ -4054,14 +4054,16 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   to the UA outline, while `styles.css:191-208` calls `focus-ring` this app's one dialect. Belongs
   with the pending global focus-ring decision, which is the owner's.
 
-- **Low: vulnerable transitive backend packages went unflagged** (2026-12-07, PR #259's security
-  seat). Dependabot's uv lane updates only the direct dependencies in `backend/pyproject.toml`, and
-  Dependabot alerts were off for the repo. certifi trusted the compromised emSign intermediates
-  (Medium here: the Plex token and API keys ride those connections). Starlette 1.1.0 skipped the
-  field limits on urlencoded forms (operator-only reach). urllib3, anyio and soupsieve had Lows.
-  **PR #259 moved all five** (owner, 2026-12-07: fold them in). **Owner's action:** turn on
-  Dependabot alerts and security updates in the repo settings (chosen over widening the weekly
-  lane). Close this entry when `gh api repos/Elienop/musicdrop/vulnerability-alerts` answers 204.
+- ~~**Low: vulnerable transitive backend packages went unflagged**~~ — **CLOSED on PR #259**
+  (2026-12-07, from its security seat). Dependabot's uv lane updates only the direct dependencies
+  in `backend/pyproject.toml`, and Dependabot alerts were off for the repo. certifi trusted the
+  compromised emSign intermediates (Medium here: the Plex token and API keys ride those
+  connections). Starlette 1.1.0 skipped the field limits on urlencoded forms (operator-only
+  reach). urllib3, anyio and soupsieve had Lows. PR #259 moved all five (owner: fold them in).
+  Starlette 1.10's test client needs `httpx2`, now a dev dependency, which moved the shared `idna`
+  to 3.20. The owner turned on Dependabot alerts and security updates the same day, chosen over
+  widening the weekly lane: `gh api repos/Elienop/musicdrop/vulnerability-alerts` answers 204, and
+  the dependency graph reads `backend/uv.lock` down to the transitive packages.
 - **Low: `make_thumb` opens images with every Pillow plugin** (2026-12-07, PR #259's security
   seat; recorded, not built). Uploads and fetched URLs are sniffed to four formats first, but album
   art files and art embedded in downloaded tracks reach `make_thumb` (`app/artwork/thumbs.py:57`)

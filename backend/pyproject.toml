@@ -30,6 +30,9 @@ dev = [
     "pytest>=9.1.1,!=9.2.0",
     "pytest-cov>=7.1.0",
     "respx>=0.23.1",
+    # Starlette 1.10's TestClient is built on httpx2: without it mypy sees every
+    # test-client call as Any and the suite warns. The app itself still uses httpx.
+    "httpx2>=2.17.0",
 ]
 
 [tool.uv]
