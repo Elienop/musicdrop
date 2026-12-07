@@ -37,7 +37,9 @@ export interface SyncStatus {
  * the absent-vs-duplicate split is unknowable — and opening the playlist
  * reveals the detail without any re-sync. Neither the "re-sync to see which"
  * hint nor the split is true of that wire, so only the wording that is true of
- * both kinds ("not on the Plex copy") is used. */
+ * both kinds ("not on the Plex copy") is used. The same holds for a target
+ * that resolved nothing: the wire cannot say whether nothing matched or the
+ * account's share hid every match, so it says only "nothing sent". */
 export type SyncStatusMode = "detail" | "summary";
 
 /** True when ISO instant `a` is strictly later than `b`. Compares parsed
@@ -93,7 +95,7 @@ function partialLabel(absent: number, notShared: number, collapsed: number): str
 
 /** The `empty` arm of `syncStatus`: nothing resolved for this target, so the
  * sync touched nothing. */
-function emptyStatus(state: PlexTargetState): SyncStatus {
+function emptyStatus(state: PlexTargetState, mode: SyncStatusMode): SyncStatus {
   // Nothing resolved, so the sync touched nothing. Say which case this is —
   // and both are a warning: the user asked for a push and got none, so the
   // no-copy-at-all outcome must not read quieter than the milder one.
@@ -108,6 +110,16 @@ function emptyStatus(state: PlexTargetState): SyncStatus {
   // AND every one is `not_shared`. A mix with matcher misses keeps the
   // existing wording, so the "not in Plex" news is not dropped; a capped list
   // can't show that the uncarried rest are all hidden.
+  //
+  // The list wire carries no misses at all, so it cannot tell "nothing
+  // matched" from "the share hides it all": it says only what is true of
+  // both, that nothing was sent.
+  if (mode === "summary" && state.missing > 0) {
+    return {
+      label: state.rating_key ? "Nothing sent; Plex copy left as is" : "Nothing sent to Plex",
+      tone: "warning",
+    };
+  }
   const misses = state.missing_tracks;
   const allHidden =
     misses.length > 0 &&
@@ -200,7 +212,7 @@ export function syncStatus(
       };
     }
     case "empty":
-      return emptyStatus(state);
+      return emptyStatus(state, mode);
     case "failed":
       return { label: state.error ?? "Failed", tone: "destructive" };
     default:

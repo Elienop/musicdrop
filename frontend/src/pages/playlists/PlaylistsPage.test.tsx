@@ -199,6 +199,37 @@ describe("PlaylistsPage", () => {
     expect(screen.queryByText(/re-sync to see which/i)).not.toBeInTheDocument();
   });
 
+  test.each([
+    { rating_key: null, label: "Nothing sent to Plex" },
+    { rating_key: "9003", label: "Nothing sent; Plex copy left as is" },
+  ])(
+    "an empty sync says '$label' and never 'No matching tracks'",
+    async ({ rating_key, label }) => {
+      // The list wire carries no misses, so it cannot tell "nothing matched"
+      // from "this account's Plex share hides every match".
+      server.use(
+        http.get(URL, () =>
+          HttpResponse.json([
+            playlist({
+              plex: {
+                "1002": {
+                  rating_key,
+                  status: "empty",
+                  missing: 3,
+                  missing_tracks: [], // always empty on the list wire
+                  synced_at: null,
+                },
+              },
+            }),
+          ]),
+        ),
+      );
+      renderWithProviders(<PlaylistsPage />);
+      expect(await screen.findByText(label)).toBeInTheDocument();
+      expect(screen.queryByText(/No matching tracks/i)).not.toBeInTheDocument();
+    },
+  );
+
   test("an out-of-date playlist beats its ok status", async () => {
     server.use(
       http.get(URL, () =>
