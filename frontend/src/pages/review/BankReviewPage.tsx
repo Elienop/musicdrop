@@ -942,7 +942,7 @@ function StaleScreen({ item }: Readonly<{ item: BankItem }>) {
           // Best-effort tombstone cleanup — a failed delete leaves a row the
           // user can remove manually; it must never block the started import.
           await remove.mutateAsync(item.id).catch(() => undefined);
-          navigate(`/import?job=${res.job_id}`);
+          void navigate(`/import?job=${res.job_id}`);
         },
       },
     );

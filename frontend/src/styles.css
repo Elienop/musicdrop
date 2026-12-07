@@ -189,15 +189,38 @@
 /* ── Reduced motion ─────────────────────────────────────────────────────
  * Kill animation/transition motion (incl. tw-animate-css keyframes) for
  * users who ask for it. New motion must ALSO be authored `motion-safe:`;
- * this block is the safety net for everything that already exists. */
+ * this block is the safety net for everything that already exists.
+ *
+ * Why it needs no `!important`:
+ * - Tailwind's utilities and tw-animate-css's are in cascade layers, and this
+ *   block is NOT: an unlayered declaration beats every layered one, whatever
+ *   the specificity. Keep it outside any `@layer`.
+ * - Third-party CSS injected unlayered (sonner's `[data-sonner-*]` rules,
+ *   CodeMirror's style-mod sheets) competes on specificity. `:is(*, #rm)`
+ *   matches every element (the `*` arm) but weighs as an ID (`:is()` takes
+ *   its heaviest argument), so it outranks any class/attribute selector. No
+ *   element needs the id; nothing third-party here selects by id.
+ * - An inline style beats any stylesheet rule without `!important`. The only
+ *   inline motion is CodeMirror's cursor blink (`style.animationDuration`,
+ *   @codemirror/view `setBlinkRate`), so its layer is paused instead: no
+ *   inline style sets `animation-play-state`, and the blink's 0% frame is the
+ *   solid cursor. It takes the same id weight, because CM's own
+ *   `animation:` shorthand (`.cm-focused > .cm-scroller > .cm-cursorLayer`)
+ *   resets play-state to `running`. NOT applied to everything: a paused enter
+ *   animation would freeze at its first frame (tw-animate's fade-in starts at
+ *   opacity 0). */
 @media (prefers-reduced-motion: reduce) {
-  *,
-  ::before,
-  ::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
+  :is(*, #rm),
+  :is(*, #rm)::before,
+  :is(*, #rm)::after {
+    animation-duration: 0.01ms;
+    animation-iteration-count: 1;
+    transition-duration: 0.01ms;
+    scroll-behavior: auto;
+  }
+
+  :is(.cm-cursorLayer, #rm) {
+    animation-play-state: paused;
   }
 }
 
