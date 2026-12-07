@@ -4117,6 +4117,8 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   Engine answer: Starlette 1.6 added `RequestBodyLimitMiddleware`
   (`starlette/middleware/body_limit.py:30-122` in 1.10.0), which also counts streamed bytes.
   FastAPI 0.162 has no `max_body_size`, so `app.add_middleware` is the only way to use it.
+  FastAPI 0.164 adds configurable request body size limits (its PR 16781, arriving with
+  Dependabot PR #274): read that first, since it may be the simpler engine answer.
   Wrapped around the app at our 25 MiB cap, it answered 413 one chunk past the cap. Open
   question: should it replace our middleware or sit beside it? A replacement must keep the
   three CORS pins in `tests/test_body_limit.py:92-117`.
@@ -4128,6 +4130,13 @@ because a recorded decision is what stops the question being reopened from scrat
 scan here for something to pick up — scan *Open bugs / hardening*. Revisit an item only if
 the condition it names has changed.
 
+- **The minimatch 10.2.6 alerts are dismissed as tolerable risk** (owner, 2026-12-07; GitHub
+  alerts 45 and 49). The only vulnerable copy sits inside `@typescript-eslint/typescript-estree`
+  8.71.2, which `eslint.config.test.ts` pins to the version SonarQube's analyzer runs. There is
+  no fixed 10.x, and minimatch 11 removed functions, so forcing it under that copy is unsafe.
+  It is dev-only and matches globs we write. Security PR #275, which moved typescript-eslint to
+  8.74.0, was closed for the same reason. Revisit when the analyzer moves to a typescript-eslint
+  that uses minimatch 11; the alerts should then clear on their own.
 - **`MALLOC_ARENA_MAX` is not set, and is not to be re-proposed** (owner ruling 2026-09-24:
   *"i dont think its beneficial to add it"*). Memory grows with use because glibc's per-thread
   arenas keep freed memory between live blocks; it plateaus, and it is retention, not a leak.
