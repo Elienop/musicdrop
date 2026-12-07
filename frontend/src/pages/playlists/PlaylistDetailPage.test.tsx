@@ -1599,6 +1599,390 @@ describe("PlaylistDetailPage", () => {
     ).toBeInTheDocument();
   });
 
+  // ---- A Plex share that hides tracks from one account (`not_shared`) ----
+
+  const GEORGE = { id: "7", name: "George", home: false };
+  const JAMALE = { id: "8", name: "Jamale", home: false };
+
+  /** One target's recorded state. `matched_by` defaults to a non-zero tally,
+   * the shape every target that went through carries (one shared resolve). */
+  function targetState(
+    status: string,
+    missing: number,
+    misses: Array<{ item_id: number; reason: string }>,
+    extra: Record<string, unknown> = {},
+  ) {
+    return {
+      rating_key: "900",
+      status,
+      missing,
+      missing_tracks: misses.map((miss) => ({
+        title: "T",
+        albumartist: "A",
+        album: "B",
+        ...miss,
+      })),
+      matched_by: { path: 3, artist_title: 0, album_length: 0 },
+      synced_at: "2026-12-07T10:00:00+00:00",
+      error: null,
+      ...extra,
+    };
+  }
+
+  const OK = targetState("ok", 0, []);
+
+  /** The hover/sr-only reason for a track hidden from George alone. */
+  const GEORGE_TITLE =
+    "George's Plex share hides this track's album. Change the share in Plex to include it.";
+
+  function renderShared(
+    plex: Record<string, unknown>,
+    {
+      targets = ["7", "8"],
+      tracks = [track(11, "Visible"), track(12, "Hidden")],
+      users = [GEORGE, JAMALE],
+    }: {
+      targets?: string[];
+      tracks?: Array<Record<string, unknown>>;
+      users?: Array<{ id: string; name: string; home: boolean }>;
+    } = {},
+  ) {
+    server.use(
+      http.get(USERS, () => HttpResponse.json({ users })),
+      http.get(BASE, () =>
+        HttpResponse.json({ ...detail(tracks), target_plex_users: targets, plex }),
+      ),
+    );
+    renderWithProviders(<PlaylistDetailPage />, {
+      route: `/playlists/${ID}`,
+      path: "/playlists/:playlistId",
+    });
+  }
+
+  /** The status line next to one account's checkbox. */
+  async function accountStatus(name: string) {
+    const box = await screen.findByRole("checkbox", { name });
+    const item = box.closest("li");
+    if (!item) throw new Error(`no list item for ${name}`);
+    return item;
+  }
+
+  test("a track one account's share hides reads as not shared, never as not in Plex", async () => {
+    renderShared({
+      admin: OK,
+      "7": targetState("partial", 1, [{ item_id: 12, reason: "not_shared" }]),
+      "8": OK,
+    });
+
+    // The account's line names the share, not an absence…
+    expect(
+      within(await accountStatus("George")).getByText("1 not shared"),
+    ).toBeInTheDocument();
+    expect(within(await accountStatus("Jamale")).getByText("Synced")).toBeInTheDocument();
+    // …and the row says WHO cannot see it, with the remedy as its reason.
+    const hidden = within(screen.getByRole("row", { name: /Hidden/ }));
+    expect(hidden.getByText("Not shared with George")).toHaveAttribute(
+      "title",
+      GEORGE_TITLE,
+    );
+    const carrier = hidden.getByText(`Not shared with George: ${GEORGE_TITLE}`);
+    expect(carrier.textContent).toBe(`Not shared with George: ${GEORGE_TITLE}`);
+    expect(screen.queryByText(/not in plex/i)).toBeNull();
+    // Re-pointing the row cannot change a share, so it is not offered.
+    expect(screen.queryByRole("button", { name: "Match Hidden" })).toBeNull();
+    // The row the share lets through stays unmarked.
+    expect(
+      within(screen.getByRole("row", { name: /Visible/ })).queryByText(/shared/i),
+    ).toBeNull();
+  });
+
+  test("an account's line counts hidden tracks apart from tracks Plex hasn't got", async () => {
+    renderShared({
+      admin: targetState("partial", 1, [{ item_id: 11, reason: "not_found" }]),
+      "7": targetState("partial", 2, [
+        { item_id: 11, reason: "not_found" },
+        { item_id: 12, reason: "not_shared" },
+      ]),
+      "8": targetState("partial", 1, [{ item_id: 11, reason: "not_found" }]),
+    });
+
+    expect(
+      within(await accountStatus("George")).getByText("1 not in Plex; 1 not shared"),
+    ).toBeInTheDocument();
+    expect(
+      within(await accountStatus("Jamale")).getByText("1 not in Plex"),
+    ).toBeInTheDocument();
+    // The shared absence keeps its own badge and its remedy…
+    const visible = within(screen.getByRole("row", { name: /Visible/ }));
+    expect(visible.getByText("Not in Plex")).toBeInTheDocument();
+    expect(visible.getByRole("button", { name: "Match Visible" })).toBeInTheDocument();
+    // …and the hidden row wears only the sharing chip.
+    const hidden = within(screen.getByRole("row", { name: /Hidden/ }));
+    expect(hidden.getByText("Not shared with George")).toBeInTheDocument();
+    expect(hidden.queryByText("Not in Plex")).toBeNull();
+  });
+
+  test("an account's line names hidden tracks and repeats apart", async () => {
+    renderShared({
+      admin: targetState("partial", 1, [{ item_id: 13, reason: "duplicate_collapsed" }]),
+      "7": targetState("partial", 2, [
+        { item_id: 12, reason: "not_shared" },
+        { item_id: 13, reason: "duplicate_collapsed" },
+      ]),
+      "8": targetState("partial", 1, [{ item_id: 13, reason: "duplicate_collapsed" }]),
+    });
+
+    expect(
+      within(await accountStatus("George")).getByText(
+        "1 not shared; 1 duplicate row; Plex keeps one of each",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/not in plex/i)).toBeNull();
+  });
+
+  test("a capped list carrying hidden tracks keeps the wording true of every kind", async () => {
+    const misses = [
+      ...Array.from({ length: 150 }, (_, i) => ({ item_id: 1000 + i, reason: "not_shared" })),
+      ...Array.from({ length: 50 }, (_, i) => ({ item_id: 2000 + i, reason: "not_found" })),
+    ];
+    renderShared({
+      admin: targetState("partial", 50, misses.slice(150)),
+      "7": targetState("partial", 260, misses),
+      "8": targetState("partial", 50, misses.slice(150)),
+    });
+
+    expect(
+      within(await accountStatus("George")).getByText(
+        "260 not on the Plex copy; first 200 marked",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  test("an account whose share hides every matched track isn't told nothing matched", async () => {
+    renderShared({
+      admin: OK,
+      "7": targetState("empty", 2, [
+        { item_id: 11, reason: "not_shared" },
+        { item_id: 12, reason: "not_shared" },
+      ]),
+      "8": OK,
+    });
+
+    expect(
+      within(await accountStatus("George")).getByText("None shared; Plex copy left as is"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/no matching tracks/i)).toBeNull();
+    expect(screen.getAllByText("Not shared with George")).toHaveLength(2);
+  });
+
+  test("an empty sync mixing hidden tracks with ones Plex lacks keeps the no-match wording", async () => {
+    // Mixed: one track Plex hasn't got, one the share hides, no copy yet.
+    // "None shared" would drop the "not in Plex" news, so the new wording is
+    // kept for a state whose every carried miss is `not_shared`.
+    renderShared({
+      admin: targetState("partial", 1, [{ item_id: 11, reason: "not_found" }]),
+      "7": targetState(
+        "empty",
+        2,
+        [
+          { item_id: 11, reason: "not_found" },
+          { item_id: 12, reason: "not_shared" },
+        ],
+        { rating_key: null },
+      ),
+      "8": targetState("partial", 1, [{ item_id: 11, reason: "not_found" }]),
+    });
+
+    expect(
+      within(await accountStatus("George")).getByText(
+        "No matching tracks; nothing sent to Plex",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/none shared/i)).toBeNull();
+  });
+
+  test("an all-hidden empty sync whose list is capped keeps the no-match wording", async () => {
+    // 250 misses, 200 carried, every carried one hidden: the 50 uncarried could
+    // be anything, so "None shared" can't be claimed.
+    renderShared({
+      admin: OK,
+      "7": targetState(
+        "empty",
+        250,
+        Array.from({ length: 200 }, (_, i) => ({ item_id: 1000 + i, reason: "not_shared" })),
+      ),
+      "8": OK,
+    });
+
+    expect(
+      within(await accountStatus("George")).getByText(
+        "No matching tracks; Plex copy left as is",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  test("an account whose empty sync hides nothing keeps the no-match wording", async () => {
+    // The control for the two above: an empty state with only matcher misses
+    // is the wrong-library-path diagnosis it always was.
+    renderShared({
+      admin: OK,
+      "7": targetState("empty", 2, [
+        { item_id: 11, reason: "not_found" },
+        { item_id: 12, reason: "not_found" },
+      ]),
+      "8": OK,
+    });
+
+    expect(
+      within(await accountStatus("George")).getByText(
+        "No matching tracks; Plex copy left as is",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/none shared/i)).toBeNull();
+  });
+
+  test("a track hidden from several accounts wears one chip that names them", async () => {
+    renderShared({
+      admin: OK,
+      "7": targetState("partial", 1, [{ item_id: 12, reason: "not_shared" }]),
+      "8": targetState("partial", 1, [{ item_id: 12, reason: "not_shared" }]),
+    });
+
+    const hidden = within(await screen.findByRole("row", { name: /Hidden/ }));
+    const title =
+      "The Plex shares for George and Jamale hide this track's album. Change the shares in Plex to include it.";
+    expect(await hidden.findByText("Not shared with 2 accounts")).toHaveAttribute(
+      "title",
+      title,
+    );
+    expect(hidden.getByText(`Not shared with 2 accounts: ${title}`)).toBeInTheDocument();
+    expect(hidden.queryByText(/not shared with george/i)).toBeNull();
+  });
+
+  test("an unchecked or failed account adds no chip", async () => {
+    renderShared(
+      {
+        admin: OK,
+        // Unticked since its last sync: its status line is gone, so its chip is.
+        "7": targetState("partial", 1, [{ item_id: 12, reason: "not_shared" }]),
+        // A smart-playlist failure keeps its misses, but the copy is not what
+        // this sync made; its status line carries the error instead.
+        "8": targetState("failed", 1, [{ item_id: 12, reason: "not_shared" }], {
+          error: "Plex won't change a smart playlist.",
+        }),
+      },
+      { targets: ["8"] },
+    );
+
+    expect(
+      within(await accountStatus("Jamale")).getByText("Plex won't change a smart playlist."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/not shared/i)).toBeNull();
+  });
+
+  test("while names load, the chip counts the account and never shows its id", async () => {
+    server.use(
+      http.get(USERS, async () => {
+        await delay("infinite");
+        return HttpResponse.json({ users: [] });
+      }),
+      http.get(BASE, () =>
+        HttpResponse.json({
+          ...detail([track(11, "Visible"), track(12, "Hidden")]),
+          target_plex_users: ["7"],
+          plex: {
+            admin: OK,
+            "7": targetState("partial", 1, [{ item_id: 12, reason: "not_shared" }]),
+          },
+        }),
+      ),
+    );
+    renderWithProviders(<PlaylistDetailPage />, {
+      route: `/playlists/${ID}`,
+      path: "/playlists/:playlistId",
+    });
+
+    const hidden = within(await screen.findByRole("row", { name: /Hidden/ }));
+    expect(hidden.getByText("Not shared with 1 account")).toHaveAttribute(
+      "title",
+      "An account's Plex share hides this track's album. Change the share in Plex to include it.",
+    );
+    expect(hidden.queryByText(/\b7\b/)).toBeNull();
+  });
+
+  test("when names fail to load, or an account is gone, the chips count accounts", async () => {
+    server.use(
+      http.get(USERS, () => new HttpResponse(null, { status: 500 })),
+      http.get(BASE, () =>
+        HttpResponse.json({
+          ...detail([track(11, "Visible"), track(12, "Hidden")]),
+          target_plex_users: ["7", "8"],
+          plex: {
+            admin: OK,
+            "7": targetState("partial", 1, [{ item_id: 12, reason: "not_shared" }]),
+            "8": targetState("partial", 2, [
+              { item_id: 11, reason: "not_shared" },
+              { item_id: 12, reason: "not_shared" },
+            ]),
+          },
+        }),
+      ),
+    );
+    renderWithProviders(<PlaylistDetailPage />, {
+      route: `/playlists/${ID}`,
+      path: "/playlists/:playlistId",
+    });
+
+    const hidden = within(await screen.findByRole("row", { name: /Hidden/ }));
+    expect(hidden.getByText("Not shared with 2 accounts")).toHaveAttribute(
+      "title",
+      "The Plex shares for 2 accounts hide this track's album. Change the shares in Plex to include it.",
+    );
+    expect(
+      within(screen.getByRole("row", { name: /Visible/ })).getByText(
+        "Not shared with 1 account",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  test("one named account and one the list no longer has are counted, not half-named", async () => {
+    renderShared(
+      {
+        admin: OK,
+        "7": targetState("partial", 1, [{ item_id: 12, reason: "not_shared" }]),
+        "9": targetState("partial", 1, [{ item_id: 12, reason: "not_shared" }]),
+      },
+      { targets: ["7", "9"], users: [GEORGE] },
+    );
+
+    const hidden = within(await screen.findByRole("row", { name: /Hidden/ }));
+    expect(await hidden.findByText("Not shared with 2 accounts")).toHaveAttribute(
+      "title",
+      "The Plex shares for 2 accounts hide this track's album. Change the shares in Plex to include it.",
+    );
+    expect(hidden.queryByText(/\b9\b/)).toBeNull();
+  });
+
+  test("a failed admin push doesn't turn one account's hidden tracks into a global badge", async () => {
+    renderShared({
+      // The owner's push failed and zeroed its tally, so the shared badge is
+      // read off George's state: the first with a tally. His hidden track is
+      // his fact alone and must not become "Not in Plex" for everyone.
+      admin: targetState("failed", 0, [], {
+        matched_by: { path: 0, artist_title: 0, album_length: 0 },
+        error: "Couldn’t sync to this Plex account.",
+      }),
+      "7": targetState("partial", 1, [{ item_id: 12, reason: "not_shared" }]),
+      "8": OK,
+    });
+
+    const hidden = within(await screen.findByRole("row", { name: /Hidden/ }));
+    expect(await hidden.findByText("Not shared with George")).toBeInTheDocument();
+    expect(screen.queryByText(/not in plex/i)).toBeNull();
+    expect(screen.queryByText(/in plex once/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Match / })).toBeNull();
+  });
+
   test("says no matching tracks when nothing resolved and no copy exists", async () => {
     server.use(
       http.get(BASE, () =>

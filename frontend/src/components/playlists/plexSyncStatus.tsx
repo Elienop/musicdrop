@@ -55,20 +55,33 @@ function collapsedCount(misses: PlexTargetState["missing_tracks"]): number {
   return misses.filter((miss) => miss.reason === "duplicate_collapsed").length;
 }
 
+/** How many of the carried miss identities this ACCOUNT's Plex share hides.
+ * Like a collapsed duplicate, the track is on Plex — only this account may not
+ * see it — so it is counted apart from "not in Plex" too. The admin never
+ * carries one, so this is zero on the owner's row. */
+function notSharedCount(misses: PlexTargetState["missing_tracks"]): number {
+  return misses.filter((miss) => miss.reason === "not_shared").length;
+}
+
 /** The `partial` label when the carried identities account for every miss, so
- * the split between the two kinds is exact.
+ * the split between the kinds is exact.
  *
  * They are named apart because they are different news: "not in Plex" is a
- * track the Plex library hasn't got, while a collapsed duplicate is a track it
- * HAS — a sync whose only misses are repeats is not "2 not in Plex", which
- * would be the same falsehood the row badge refuses to tell, one level up.
+ * track the Plex library hasn't got, while a collapsed duplicate and a track
+ * the account's share hides are tracks it HAS — a sync whose only misses are
+ * repeats is not "2 not in Plex", which would be the same falsehood the row
+ * badge refuses to tell, one level up.
  *
- * A clause is dropped when its count is zero; a state with neither keeps the
- * bare count wording it has always had. */
-function partialLabel(absent: number, collapsed: number): string {
+ * A clause is dropped when its count is zero; a state with none keeps the bare
+ * count wording it has always had. "not shared" sits before the duplicate
+ * clause because that one carries its own "; Plex keeps one of each" tail. */
+function partialLabel(absent: number, notShared: number, collapsed: number): string {
   const clauses: string[] = [];
-  if (absent > 0 || collapsed === 0) {
+  if (absent > 0 || (collapsed === 0 && notShared === 0)) {
     clauses.push(`${absent} not in Plex`);
+  }
+  if (notShared > 0) {
+    clauses.push(`${notShared} not shared`);
   }
   if (collapsed > 0) {
     clauses.push(
@@ -76,6 +89,44 @@ function partialLabel(absent: number, collapsed: number): string {
     );
   }
   return clauses.join("; ");
+}
+
+/** The `empty` arm of `syncStatus`: nothing resolved for this target, so the
+ * sync touched nothing. */
+function emptyStatus(state: PlexTargetState): SyncStatus {
+  // Nothing resolved, so the sync touched nothing. Say which case this is —
+  // and both are a warning: the user asked for a push and got none, so the
+  // no-copy-at-all outcome must not read quieter than the milder one.
+  // The exception is a playlist with nothing to send in the first place
+  // (empty, or only pending rows): missing === 0, nothing went wrong, so no
+  // alarm is earned.
+  //
+  // An account whose share hides EVERY matched track lands here too: its
+  // misses say `not_shared`, so tracks did match and "No matching tracks"
+  // would be false (it reads as a wrong library path). Its own lead says
+  // what happened instead — but only when the carried identities are complete
+  // AND every one is `not_shared`. A mix with matcher misses keeps the
+  // existing wording, so the "not in Plex" news is not dropped; a capped list
+  // can't show that the uncarried rest are all hidden.
+  const misses = state.missing_tracks;
+  const allHidden =
+    misses.length > 0 &&
+    misses.length >= state.missing &&
+    notSharedCount(misses) === misses.length;
+  if (allHidden) {
+    return {
+      label: state.rating_key
+        ? "None shared; Plex copy left as is"
+        : "None shared; nothing sent to Plex",
+      tone: "warning",
+    };
+  }
+  if (state.rating_key) {
+    return { label: "No matching tracks; Plex copy left as is", tone: "warning" };
+  }
+  return state.missing === 0
+    ? { label: "Nothing to sync", tone: "muted" }
+    : { label: "No matching tracks; nothing sent to Plex", tone: "warning" };
 }
 
 /** The one-line Plex sync status for one target (admin or a fan-out user).
@@ -112,10 +163,15 @@ export function syncStatus(
       }
       const marked = state.missing_tracks.length;
       const collapsed = collapsedCount(state.missing_tracks);
+      const notShared = notSharedCount(state.missing_tracks);
       if (marked >= state.missing) {
-        // Every miss is carried, so every reason is known: name the two kinds.
+        // Every miss is carried, so every reason is known: name the kinds.
         return {
-          label: partialLabel(Math.max(state.missing - collapsed, 0), collapsed),
+          label: partialLabel(
+            Math.max(state.missing - collapsed - notShared, 0),
+            notShared,
+            collapsed,
+          ),
           tone: "warning",
         };
       }
@@ -124,15 +180,17 @@ export function syncStatus(
       // ones the badges cover; otherwise the unmarked remainder reads as fine.
       // The unmarked remainder's REASONS are unknown as well, so the total
       // can't be split here and mustn't be called absent: it takes the wording
-      // that is true of both kinds instead ("not on the Plex copy" covers a
-      // track Plex hasn't got AND a repeat of one it holds once). Guessing
+      // that is true of every kind instead ("not on the Plex copy" covers a
+      // track Plex hasn't got, a repeat of one it holds once, AND a track this
+      // account's share hides). Guessing
       // from the visible slice would be worse than vague — the server lists
       // collapsed duplicates after the absences, so truncation hides them
       // first and the slice reads as all-absent precisely when it isn't.
       // `marked === 0` can't come from the cap (it truncates to 200, never 0):
       // it means the state predates the identities, which one re-sync fixes —
-      // and a record that predates them predates collapsed duplicates too, so
-      // that arm alone can still say plainly that they aren't in Plex.
+      // and a record that predates them predates collapsed duplicates and
+      // `not_shared` too, so that arm alone can still say plainly that they
+      // aren't in Plex.
       return {
         label:
           marked === 0
@@ -142,18 +200,7 @@ export function syncStatus(
       };
     }
     case "empty":
-      // Nothing resolved, so the sync touched nothing. Say which case this is —
-      // and both are a warning: the user asked for a push and got none, so the
-      // no-copy-at-all outcome must not read quieter than the milder one.
-      // The exception is a playlist with nothing to send in the first place
-      // (empty, or only pending rows): missing === 0, nothing went wrong, so no
-      // alarm is earned.
-      if (state.rating_key) {
-        return { label: "No matching tracks; Plex copy left as is", tone: "warning" };
-      }
-      return state.missing === 0
-        ? { label: "Nothing to sync", tone: "muted" }
-        : { label: "No matching tracks; nothing sent to Plex", tone: "warning" };
+      return emptyStatus(state);
     case "failed":
       return { label: state.error ?? "Failed", tone: "destructive" };
     default:
