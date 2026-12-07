@@ -777,6 +777,25 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
 
 ## Open bugs / hardening
 
+- **Medium: a share-restricted Plex account fails the whole playlist sync instead of getting the
+  tracks it can see** (2026-12-07, seen on the live install; owner: *"yes we would need to fix this in
+  musicdrop as well later"*; recorded, not built).
+  - **Trigger:** a target user whose Plex share filters Music (here "allow only label X"), and a
+    playlist holding a track whose album is outside that filter. The admin copy and an unrestricted
+    user's copy synced 99/99, while the restricted user's copy failed every sync with "Plex did not
+    apply the playlist changes." Once the 17 albums outside the filter were labelled, the next sync
+    passed 99/99, which proves the cause.
+  - **Cause:** the update path re-reads the copy as the target user. Plex hides the rows that user
+    cannot see, `addItems` drops them again, and the count checks in `_fill_and_trim` and
+    `_order_rows` (`app/plex/sync.py:313-314`, `:399-400`) raise `_NOT_APPLIED_ERROR`, so the whole
+    target is marked failed. The create path (`:611-628`) does not re-read when every key is
+    distinct, so a restricted copy's first sync reports `ok` and every later one fails.
+  - **Agreed behaviour:** a restricted account gets every track it may see, and the rest are
+    reported as a partial sync, "not shared with this account", on create as well as on update.
+    The fix must never label anything in Plex: labels are curated by hand.
+  - **Before building:** check what Plex and plexapi already expose about a user's share filter,
+    against simply diffing what the user's own read returns, and cite `path:line`.
+    Workaround until then: label the album in Plex.
 - ~~**Frontend test environment: jsdom waits for vitest, and one upload assertion proves nothing
   (2026-09-27, from diagnosing Dependabot PR #241).**~~ — **CLOSED 2026-12-07.** jsdom 31.0.1
   merged on PR #244 over vitest 5.1.2, and the `jsdom-waits-for-vitest` group was deleted the
