@@ -777,8 +777,10 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
 
 ## Open bugs / hardening
 
-- **Frontend test environment: jsdom waits for vitest, and one upload assertion proves nothing
-  (2026-09-27, from diagnosing Dependabot PR #241).**
+- ~~**Frontend test environment: jsdom waits for vitest, and one upload assertion proves nothing
+  (2026-09-27, from diagnosing Dependabot PR #241).**~~ — **CLOSED 2026-12-07.** jsdom 31.0.1
+  merged on PR #244 over vitest 5.1.2, and the `jsdom-waits-for-vitest` group was deleted the
+  same day, so jsdom now arrives with `frontend-deps`.
   - **jsdom has its own Dependabot group, `jsdom-waits-for-vitest`** (`.github/dependabot.yml`,
     owner's choice, 2026-09-27). jsdom 30.1 moved DOM internals into a private field. vitest's
     jsdom environment still finds them by scanning a Blob's own symbols (vitest 5.0.1
