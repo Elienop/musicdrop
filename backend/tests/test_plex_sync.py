@@ -2047,15 +2047,23 @@ class _LookupFails(FakeServer):
         return super().fetchItems(ekey)
 
 
-@pytest.mark.parametrize("fail_at", [0, 1])
+@pytest.mark.parametrize(
+    ("fail_at", "first_chunk_hidden"),
+    [(0, False), (1, False), (1, True)],
+    ids=["first-chunk", "second-chunk", "after-a-404-chunk"],
+)
 def test_a_failed_visibility_lookup_fails_that_user_and_pushes_nothing(
-    monkeypatch: pytest.MonkeyPatch, fail_at: int
+    monkeypatch: pytest.MonkeyPatch, fail_at: int, first_chunk_hidden: bool
 ) -> None:
     # fail_at=1: the first chunk answered, the second did not. Pushing what the
-    # first chunk said would be a guess about the rest.
+    # first chunk said would be a guess about the rest. "after-a-404-chunk": the
+    # first chunk's 404 is an answer (all hidden), the second's network error is
+    # not, so the 404 handling must not swallow it.
     keys = list(range(1000, 1150))
     server = _library(*keys)
     stand_in = _LookupFails(server, fail_at=fail_at)
+    if first_chunk_hidden:
+        stand_in.hidden.update(keys[:100])
     server.users["7"] = stand_in
     copy = _marked(FakePlaylist("Mix", [FakeTrack(1000, ["/m/1000"])], 900))
     stand_in._playlists.append(copy)
@@ -2112,6 +2120,26 @@ def test_the_admin_copy_skips_the_lookup_and_an_open_share_syncs_whole(
     assert open_share.created[0].live_keys() == [10, 20, 30]
 
 
+def test_a_wholly_hidden_chunk_beside_a_mixed_one_is_partial_not_failed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Measured: a read whose keys are ALL hidden is a 404, not an empty 200. So
+    # the first chunk (all hidden) raises NotFound while the second answers with
+    # its visible half; the copy gets exactly the visible rows.
+    keys = list(range(1000, 1150))
+    hidden = set(keys[:100]) | set(keys[100::2])
+    server = _library(*keys)
+    user_server = server.switchUser("7")
+    user_server.hidden.update(hidden)
+    _patch(monkeypatch, server)
+    state = _fan_out(keys)["7"]
+    assert state.status == "partial"
+    assert state.error is None
+    assert state.missing == len(hidden)
+    assert _misses_of(state) == [(_id(key), "not_shared") for key in keys if key in hidden]
+    assert user_server.created[0].live_keys() == [key for key in keys if key not in hidden]
+
+
 def test_the_visibility_lookup_is_chunked_and_the_misses_still_capped(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2128,7 +2156,9 @@ def test_the_visibility_lookup_is_chunked_and_the_misses_still_capped(
         for key in call.removeprefix("/library/metadata/").split(",")
     ]
     assert sorted(asked) == keys
-    assert len(user_server.fetch_calls) == 3
+    # Per-call key counts, so a chunk of 101 fails here rather than passing on a
+    # call count. The last two chunks are all hidden: each is a 404 (NotFound).
+    assert [len(call.split(",")) for call in user_server.fetch_calls] == [100, 100, 50]
     assert max(len(call) for call in user_server.fetch_calls) < 1024
     assert state.status == "partial"
     assert state.missing == len(keys) - 1

@@ -16,7 +16,7 @@ so the playlist never passes through empty; when the desired list resolves to
 nothing at all we leave the Plex copy untouched (an empty resolve almost always
 means resolution failed, not that the user emptied the playlist).
 
-plexapi traps this module is written around (installed 4.18.2, playlist.py):
+plexapi traps this module is written around (installed 4.18.3, playlist.py):
 ``removeItems``/``moveItem`` act on the FIRST cached row whose ratingKey
 matches; ``items()`` is cached until ``reload()``; no mutator reloads. A
 playlist that lists one track TWICE has a second row no first-match call can
@@ -65,6 +65,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from plexapi.exceptions import NotFound
+
 from app.models.plex import (
     MISSING_TRACKS_CAP,
     PlexMatchCounts,
@@ -89,12 +91,15 @@ _NOT_CONFIGURED_ERROR = "Plex is not configured."
 _SYNC_FAILED_ERROR = "Plex sync failed."
 _MARKER_PREFIX = "MusicDrop-id:"
 
-# How many ratingKeys one visibility lookup names. plexapi joins a key list into
-# ONE path, ``/library/metadata/k1,k2,...`` (``base.py:334-335``), with no bound
-# of its own, so an unchunked 2,000-track playlist would be a 12-16 KB request
-# line (five- to seven-digit keys). 100 is plexapi's own page size (``X_PLEX_CONTAINER_SIZE``,
-# ``__init__.py:23``), so each chunk is answered in one page, and its URL stays
-# under 1 KB for keys up to eight digits.
+# How many ratingKeys one visibility lookup names. It bounds THIS lookup's URL
+# only: plexapi joins a key list into ONE path, ``/library/metadata/k1,k2,...``
+# (``base.py:334-335``), so 100 keys of up to eight digits stay under 1 KB. The
+# push that follows still sends its keys in one ``uri=`` (``playlist.py:255-267``,
+# ``:372-383``), so this is not the sync's largest request.
+# Assumes one chunk is one page, which holds at plexapi's default page size
+# (``X_PLEX_CONTAINER_SIZE`` = 100, ``__init__.py:23``). A smaller configured
+# page size, on a server that omits ``totalSize``, would end the read after the
+# first page (``base.py:353-377``) and the rest of the chunk would read as hidden.
 _VISIBILITY_CHUNK = 100
 
 
@@ -592,19 +597,24 @@ def _visible_keys(server: Any, tracks: list[Any]) -> set[Any]:
 
     Plex answers this itself: read AS a share-restricted user, a batched
     metadata read (``PlexObject.fetchItems``, ``base.py:243``) leaves out every
-    key the share hides, while the admin's read of the same path returns them
-    all (measured on a live PMS, 2026-12-07). Asking is one GET per
-    ``_VISIBILITY_CHUNK`` distinct keys.
+    key the share hides, and a read whose keys are ALL hidden is a 404, which
+    plexapi raises as ``NotFound`` (``server.py:755-756``). Measured on a live
+    PMS, 2026-12-07: ``[hidden]`` -> 404, ``[visible, hidden]`` -> 200 with the
+    visible one, and the admin's ``[hidden]`` -> 200. So ``NotFound`` means none
+    of that chunk is visible. One GET per ``_VISIBILITY_CHUNK`` distinct keys.
 
-    Any failure propagates, so ``_safe_reconcile`` fails this target. Pushing
-    everything would fail on the count checks anyway; acting on the chunks that
-    did answer would remove the rest from the copy over a network error; and
-    reading the error as "sees nothing" would report every track not shared.
+    Any other failure propagates, so ``_safe_reconcile`` fails this target.
+    Pushing everything instead would report ``ok`` over a short copy on a first
+    create and fail the count checks on an update; acting on the chunks that did
+    answer would remove the rest from the copy over a network error.
     """
     keys = [track.ratingKey for track in _first_occurrences(tracks)]
     visible: set[Any] = set()
     for start in range(0, len(keys), _VISIBILITY_CHUNK):
-        found = server.fetchItems(keys[start : start + _VISIBILITY_CHUNK])
+        try:
+            found = server.fetchItems(keys[start : start + _VISIBILITY_CHUNK])
+        except NotFound:
+            continue
         visible.update(item.ratingKey for item in found)
     return visible
 
