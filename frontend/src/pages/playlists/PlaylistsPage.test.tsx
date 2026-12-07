@@ -199,36 +199,75 @@ describe("PlaylistsPage", () => {
     expect(screen.queryByText(/re-sync to see which/i)).not.toBeInTheDocument();
   });
 
+  // The list wire strips `missing_tracks` but keeps the tally and the count,
+  // and those alone tell the three empty outcomes apart: `matched_by` is the
+  // shared resolve's tally (every account carries it), and an empty account's
+  // `missing` is its matcher misses plus every match its share hid.
   test.each([
-    { rating_key: null, label: "Nothing sent to Plex" },
-    { rating_key: "9003", label: "Nothing sent; Plex copy left as is" },
-  ])(
-    "an empty sync says '$label' and never 'No matching tracks'",
-    async ({ rating_key, label }) => {
-      // The list wire carries no misses, so it cannot tell "nothing matched"
-      // from "this account's Plex share hides every match".
-      server.use(
-        http.get(URL, () =>
-          HttpResponse.json([
-            playlist({
-              plex: {
-                "1002": {
-                  rating_key,
-                  status: "empty",
-                  missing: 3,
-                  missing_tracks: [], // always empty on the list wire
-                  synced_at: null,
-                },
-              },
-            }),
-          ]),
-        ),
-      );
-      renderWithProviders(<PlaylistsPage />);
-      expect(await screen.findByText(label)).toBeInTheDocument();
-      expect(screen.queryByText(/No matching tracks/i)).not.toBeInTheDocument();
+    {
+      who: "an admin empty that matched nothing",
+      target: "admin",
+      matched: 0,
+      rating_key: null,
+      label: "No matching tracks; nothing sent to Plex",
     },
-  );
+    {
+      who: "an admin empty that matched nothing, with a copy",
+      target: "admin",
+      matched: 0,
+      rating_key: "9003",
+      label: "No matching tracks; Plex copy left as is",
+    },
+    {
+      who: "an account whose share hid every match",
+      target: "1002",
+      matched: 3,
+      rating_key: null,
+      label: "None shared; nothing sent to Plex",
+    },
+    {
+      who: "an account whose share hid every match, with a copy",
+      target: "1002",
+      matched: 3,
+      rating_key: "9003",
+      label: "None shared; Plex copy left as is",
+    },
+    {
+      who: "an account with hidden matches and tracks Plex lacks",
+      target: "1002",
+      matched: 1,
+      rating_key: null,
+      label: "Nothing sent to Plex",
+    },
+    {
+      who: "an account with hidden matches and tracks Plex lacks, with a copy",
+      target: "1002",
+      matched: 1,
+      rating_key: "9003",
+      label: "Nothing sent; Plex copy left as is",
+    },
+  ])("$who (tally $matched of 3 missing) reads '$label'", async ({ target, matched, rating_key, label }) => {
+    server.use(
+      http.get(URL, () =>
+        HttpResponse.json([
+          playlist({
+            plex: {
+              [target]: {
+                rating_key,
+                status: "empty",
+                missing: 3,
+                missing_tracks: [], // always empty on the list wire
+                matched_by: { path: matched, artist_title: 0, album_length: 0 },
+                synced_at: null,
+              },
+            },
+          }),
+        ]),
+      ),
+    );
+    renderWithProviders(<PlaylistsPage />);
+    expect(await screen.findByText(label)).toBeInTheDocument();
+  });
 
   test("an out-of-date playlist beats its ok status", async () => {
     server.use(

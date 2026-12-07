@@ -37,9 +37,8 @@ export interface SyncStatus {
  * the absent-vs-duplicate split is unknowable — and opening the playlist
  * reveals the detail without any re-sync. Neither the "re-sync to see which"
  * hint nor the split is true of that wire, so only the wording that is true of
- * both kinds ("not on the Plex copy") is used. The same holds for a target
- * that resolved nothing: the wire cannot say whether nothing matched or the
- * account's share hid every match, so it says only "nothing sent". */
+ * both kinds ("not on the Plex copy") is used. (An `empty` state needs no
+ * mode: it is read off the tally and the count, which both wires carry.) */
 export type SyncStatusMode = "detail" | "summary";
 
 /** True when ISO instant `a` is strictly later than `b`. Compares parsed
@@ -93,52 +92,46 @@ function partialLabel(absent: number, notShared: number, collapsed: number): str
   return clauses.join("; ");
 }
 
-/** The `empty` arm of `syncStatus`: nothing resolved for this target, so the
- * sync touched nothing. */
-function emptyStatus(state: PlexTargetState, mode: SyncStatusMode): SyncStatus {
-  // Nothing resolved, so the sync touched nothing. Say which case this is —
-  // and both are a warning: the user asked for a push and got none, so the
-  // no-copy-at-all outcome must not read quieter than the milder one.
-  // The exception is a playlist with nothing to send in the first place
-  // (empty, or only pending rows): missing === 0, nothing went wrong, so no
-  // alarm is earned.
-  //
-  // An account whose share hides EVERY matched track lands here too: its
-  // misses say `not_shared`, so tracks did match and "No matching tracks"
-  // would be false (it reads as a wrong library path). Its own lead says
-  // what happened instead — but only when the carried identities are complete
-  // AND every one is `not_shared`. A mix with matcher misses keeps the
-  // existing wording, so the "not in Plex" news is not dropped; a capped list
-  // can't show that the uncarried rest are all hidden.
-  //
-  // The list wire carries no misses at all, so it cannot tell "nothing
-  // matched" from "the share hides it all": it says only what is true of
-  // both, that nothing was sent.
-  if (mode === "summary" && state.missing > 0) {
+/** The `empty` arm of `syncStatus`: no track this target may see resolved, so
+ * the sync touched nothing. Read the same way on both wires, off the tally and
+ * the count, because the list wire strips the miss list but keeps both.
+ *
+ * `matched_by` is the SHARED resolution's tally (every match, repeats kept),
+ * carried unfiltered on every account; `missing` is that account's matcher
+ * misses plus one row per match its share hides. An `empty` state pushed
+ * nothing, so every match it holds is hidden: `missing - matched` is exactly
+ * the tracks Plex lacks. A record without a tally reads as 0 — it predates
+ * `not_shared`, and was empty only when nothing matched. */
+function emptyStatus(state: PlexTargetState): SyncStatus {
+  const counts = state.matched_by;
+  const matched = counts ? counts.path + counts.artist_title + counts.album_length : 0;
+  const kept = Boolean(state.rating_key);
+  // Nothing matched: for a whole playlist that is a wrong library path. Every
+  // arm but one is a warning: the user asked for a push and got none, so the
+  // no-copy-at-all outcome must not read quieter than the milder one. The
+  // exception is a playlist with nothing to send in the first place (empty, or
+  // only pending rows) and no copy to speak of: nothing went wrong.
+  if (matched === 0) {
+    if (kept) {
+      return { label: "No matching tracks; Plex copy left as is", tone: "warning" };
+    }
+    return state.missing === 0
+      ? { label: "Nothing to sync", tone: "muted" }
+      : { label: "No matching tracks; nothing sent to Plex", tone: "warning" };
+  }
+  // Some matched, every match is hidden, and the rest Plex lacks: say what is
+  // true of both kinds without naming either.
+  if (matched < state.missing) {
     return {
-      label: state.rating_key ? "Nothing sent; Plex copy left as is" : "Nothing sent to Plex",
+      label: kept ? "Nothing sent; Plex copy left as is" : "Nothing sent to Plex",
       tone: "warning",
     };
   }
-  const misses = state.missing_tracks;
-  const allHidden =
-    misses.length > 0 &&
-    misses.length >= state.missing &&
-    notSharedCount(misses) === misses.length;
-  if (allHidden) {
-    return {
-      label: state.rating_key
-        ? "None shared; Plex copy left as is"
-        : "None shared; nothing sent to Plex",
-      tone: "warning",
-    };
-  }
-  if (state.rating_key) {
-    return { label: "No matching tracks; Plex copy left as is", tone: "warning" };
-  }
-  return state.missing === 0
-    ? { label: "Nothing to sync", tone: "muted" }
-    : { label: "No matching tracks; nothing sent to Plex", tone: "warning" };
+  // Every miss is a match this account's share hides.
+  return {
+    label: kept ? "None shared; Plex copy left as is" : "None shared; nothing sent to Plex",
+    tone: "warning",
+  };
 }
 
 /** The one-line Plex sync status for one target (admin or a fan-out user).
@@ -212,7 +205,7 @@ export function syncStatus(
       };
     }
     case "empty":
-      return emptyStatus(state, mode);
+      return emptyStatus(state);
     case "failed":
       return { label: state.error ?? "Failed", tone: "destructive" };
     default:

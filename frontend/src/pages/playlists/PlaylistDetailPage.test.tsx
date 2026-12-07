@@ -1631,6 +1631,14 @@ describe("PlaylistDetailPage", () => {
 
   const OK = targetState("ok", 0, []);
 
+  /** The Badge around a chip's visible words. The words sit in a truncating
+   * span inside it, so the `title` and the width cap live one level up. */
+  function badgeOf(words: HTMLElement): HTMLElement {
+    const badge = words.closest<HTMLElement>('[data-slot="badge"]');
+    if (!badge) throw new Error("chip words outside a Badge");
+    return badge;
+  }
+
   /** The hover/sr-only reason for a track hidden from George alone. */
   const GEORGE_TITLE =
     "George's Plex share hides this track's album. Change the share in Plex to include it.";
@@ -1681,7 +1689,7 @@ describe("PlaylistDetailPage", () => {
     expect(within(await accountStatus("Jamale")).getByText("Synced")).toBeInTheDocument();
     // …and the row says WHO cannot see it, with the remedy as its reason.
     const hidden = within(screen.getByRole("row", { name: /Hidden/ }));
-    expect(hidden.getByText("Not shared with George")).toHaveAttribute(
+    expect(badgeOf(hidden.getByText("Not shared with George"))).toHaveAttribute(
       "title",
       GEORGE_TITLE,
     );
@@ -1758,14 +1766,26 @@ describe("PlaylistDetailPage", () => {
     ).toBeInTheDocument();
   });
 
+  /** The shared resolution's tally for `n` matches, all by file. Every account
+   * carries it unfiltered, so the empty-state fixtures below state it. */
+  function tally(n: number) {
+    return { matched_by: { path: n, artist_title: 0, album_length: 0 } };
+  }
+
   test("an account whose share hides every matched track isn't told nothing matched", async () => {
+    // Two matches, both hidden: the tally equals the miss count.
     renderShared({
-      admin: OK,
-      "7": targetState("empty", 2, [
-        { item_id: 11, reason: "not_shared" },
-        { item_id: 12, reason: "not_shared" },
-      ]),
-      "8": OK,
+      admin: targetState("ok", 0, [], tally(2)),
+      "7": targetState(
+        "empty",
+        2,
+        [
+          { item_id: 11, reason: "not_shared" },
+          { item_id: 12, reason: "not_shared" },
+        ],
+        tally(2),
+      ),
+      "8": targetState("ok", 0, [], tally(2)),
     });
 
     expect(
@@ -1775,12 +1795,12 @@ describe("PlaylistDetailPage", () => {
     expect(screen.getAllByText("Not shared with George")).toHaveLength(2);
   });
 
-  test("an empty sync mixing hidden tracks with ones Plex lacks keeps the no-match wording", async () => {
-    // Mixed: one track Plex hasn't got, one the share hides, no copy yet.
-    // "None shared" would drop the "not in Plex" news, so the new wording is
-    // kept for a state whose every carried miss is `not_shared`.
+  test("an empty sync mixing hidden tracks with ones Plex lacks says only that nothing was sent", async () => {
+    // One track Plex hasn't got, one the share hides, no copy yet: a match
+    // existed, so "No matching tracks" would be false, and "None shared" would
+    // drop the absence. "Nothing sent" is true of both.
     renderShared({
-      admin: targetState("partial", 1, [{ item_id: 11, reason: "not_found" }]),
+      admin: targetState("partial", 1, [{ item_id: 11, reason: "not_found" }], tally(1)),
       "7": targetState(
         "empty",
         2,
@@ -1788,57 +1808,131 @@ describe("PlaylistDetailPage", () => {
           { item_id: 11, reason: "not_found" },
           { item_id: 12, reason: "not_shared" },
         ],
-        { rating_key: null },
+        { ...tally(1), rating_key: null },
       ),
-      "8": targetState("partial", 1, [{ item_id: 11, reason: "not_found" }]),
+      "8": targetState("partial", 1, [{ item_id: 11, reason: "not_found" }], tally(1)),
     });
 
     expect(
-      within(await accountStatus("George")).getByText(
-        "No matching tracks; nothing sent to Plex",
-      ),
+      within(await accountStatus("George")).getByText("Nothing sent to Plex"),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/none shared/i)).toBeNull();
+    expect(screen.queryByText(/none shared|no matching tracks/i)).toBeNull();
   });
 
-  test("an all-hidden empty sync whose list is capped keeps the no-match wording", async () => {
-    // 250 misses, 200 carried, every carried one hidden: the 50 uncarried could
-    // be anything, so "None shared" can't be claimed.
+  test("an all-hidden empty sync whose list is capped is still read off the tally", async () => {
+    // 250 hidden matches, 200 carried. The server lists matcher misses BEFORE
+    // `not_shared`, so a carried slice that is all hidden means there were no
+    // matcher misses at all — and the tally (250 = missing) says so on its own.
     renderShared({
-      admin: OK,
+      admin: targetState("ok", 0, [], tally(250)),
       "7": targetState(
         "empty",
         250,
         Array.from({ length: 200 }, (_, i) => ({ item_id: 1000 + i, reason: "not_shared" })),
+        tally(250),
       ),
-      "8": OK,
+      "8": targetState("ok", 0, [], tally(250)),
     });
 
     expect(
-      within(await accountStatus("George")).getByText(
-        "No matching tracks; Plex copy left as is",
-      ),
+      within(await accountStatus("George")).getByText("None shared; Plex copy left as is"),
     ).toBeInTheDocument();
   });
 
-  test("an account whose empty sync hides nothing keeps the no-match wording", async () => {
-    // The control for the two above: an empty state with only matcher misses
-    // is the wrong-library-path diagnosis it always was.
-    renderShared({
-      admin: OK,
-      "7": targetState("empty", 2, [
+  test("an account whose empty sync matched nothing keeps the no-match wording", async () => {
+    // The control: nothing matched, so the tally is 0 on every account (one
+    // shared resolve) and each says the wrong-library-path diagnosis it always
+    // did.
+    const nothingMatched = targetState(
+      "empty",
+      2,
+      [
         { item_id: 11, reason: "not_found" },
         { item_id: 12, reason: "not_found" },
-      ]),
-      "8": OK,
-    });
+      ],
+      tally(0),
+    );
+    renderShared({ admin: nothingMatched, "7": nothingMatched, "8": nothingMatched });
 
     expect(
       within(await accountStatus("George")).getByText(
         "No matching tracks; Plex copy left as is",
       ),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/none shared/i)).toBeNull();
+    expect(screen.queryByText(/none shared|nothing sent;/i)).toBeNull();
+  });
+
+  test("a long account name truncates inside a capped chip, whole in its reason", async () => {
+    // Names fall back to an email. Badge is `whitespace-nowrap`, so an uncapped
+    // chip widened the Title column past a 768px viewport (377px of chip in a
+    // 242px column) and the row's actions scrolled off. jsdom has no layout,
+    // so the cap and the truncation are pinned as the classes that make them.
+    const name = "christopher.montgomery-wellington@example.com";
+    renderShared(
+      {
+        admin: OK,
+        "7": targetState("partial", 1, [{ item_id: 12, reason: "not_shared" }]),
+      },
+      { targets: ["7"], users: [{ ...GEORGE, name }] },
+    );
+
+    const hidden = within(await screen.findByRole("row", { name: /Hidden/ }));
+    const words = await hidden.findByText(`Not shared with ${name}`);
+    expect(words).toHaveClass("truncate");
+    const badge = badgeOf(words);
+    expect(badge).toHaveClass("max-w-48");
+    // The full words are kept where truncation can't reach them.
+    expect(badge).toHaveAttribute(
+      "title",
+      `${name}'s Plex share hides this track's album. Change the share in Plex to include it.`,
+    );
+    expect(hidden.getByText(new RegExp(`^Not shared with ${name}: `))).toBeInTheDocument();
+  });
+
+  test("ticking an unrelated account re-renders no row", async () => {
+    renderShared(
+      {
+        admin: OK,
+        "7": targetState("partial", 1, [{ item_id: 12, reason: "not_shared" }]),
+      },
+      { targets: ["7"], users: [GEORGE, JAMALE] },
+    );
+    await screen.findByText("Not shared with George");
+    const jamale = screen.getByRole("checkbox", { name: "Jamale" });
+
+    // Hold the debounced PATCH so the tick is the only change in play.
+    vi.useFakeTimers();
+    try {
+      formatDurationSpy.mockClear();
+      act(() => void fireEvent.click(jamale));
+      expect(jamale).toBeChecked();
+      // The chip map is rebuilt (the checked set changed), but the hidden
+      // row's words are the same, so neither row may re-render.
+      expect(formatDurationSpy).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("unticking an account drops its chips on the next render", async () => {
+    renderShared(
+      {
+        admin: OK,
+        "7": targetState("partial", 1, [{ item_id: 12, reason: "not_shared" }]),
+      },
+      { targets: ["7"], users: [GEORGE, JAMALE] },
+    );
+    await screen.findByText("Not shared with George");
+
+    vi.useFakeTimers();
+    try {
+      // Before any save or refetch: the optimistic tick alone decides it,
+      // exactly as it hides George's status line.
+      act(() => void fireEvent.click(screen.getByRole("checkbox", { name: "George" })));
+      expect(screen.queryByText(/not shared/i)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test("a track hidden from several accounts wears one chip that names them", async () => {
@@ -1851,7 +1945,7 @@ describe("PlaylistDetailPage", () => {
     const hidden = within(await screen.findByRole("row", { name: /Hidden/ }));
     const title =
       "The Plex shares for George and Jamale hide this track's album. Change the shares in Plex to include it.";
-    expect(await hidden.findByText("Not shared with 2 accounts")).toHaveAttribute(
+    expect(badgeOf(await hidden.findByText("Not shared with 2 accounts"))).toHaveAttribute(
       "title",
       title,
     );
@@ -1903,7 +1997,7 @@ describe("PlaylistDetailPage", () => {
     });
 
     const hidden = within(await screen.findByRole("row", { name: /Hidden/ }));
-    expect(hidden.getByText("Not shared with 1 account")).toHaveAttribute(
+    expect(badgeOf(hidden.getByText("Not shared with 1 account"))).toHaveAttribute(
       "title",
       "An account's Plex share hides this track's album. Change the share in Plex to include it.",
     );
@@ -1934,7 +2028,7 @@ describe("PlaylistDetailPage", () => {
     });
 
     const hidden = within(await screen.findByRole("row", { name: /Hidden/ }));
-    expect(hidden.getByText("Not shared with 2 accounts")).toHaveAttribute(
+    expect(badgeOf(hidden.getByText("Not shared with 2 accounts"))).toHaveAttribute(
       "title",
       "The Plex shares for 2 accounts hide this track's album. Change the shares in Plex to include it.",
     );
@@ -1956,7 +2050,7 @@ describe("PlaylistDetailPage", () => {
     );
 
     const hidden = within(await screen.findByRole("row", { name: /Hidden/ }));
-    expect(await hidden.findByText("Not shared with 2 accounts")).toHaveAttribute(
+    expect(badgeOf(await hidden.findByText("Not shared with 2 accounts"))).toHaveAttribute(
       "title",
       "The Plex shares for 2 accounts hide this track's album. Change the shares in Plex to include it.",
     );

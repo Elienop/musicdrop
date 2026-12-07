@@ -87,12 +87,17 @@ type PlexTargetState = PlaylistDetail["plex"][string];
 /** Why Plex couldn't place one track on the last sync. */
 type PlexMissReason = PlexTargetState["missing_tracks"][number]["reason"];
 
-/** The reasons every account that synced shares: one library resolve serves
- * them all, so these read off ONE account's list. `not_shared` is the one
- * reason that is per ACCOUNT (the admin never has it; two accounts can differ),
- * so it never enters the shared row badge — it has its own chip, built across
- * the checked accounts by `notSharedByItem`. Narrowing the type here is what
- * keeps `MISS_TITLES`/`MISS_BADGES` from carrying copy that can never show. */
+/** The reasons the shared row badge shows, read off ONE account's list. The
+ * matcher's three (`not_found`, `ambiguous`, `claimed_by_other_track`) come
+ * from the one library resolve, so every account that synced carries them
+ * alike. `duplicate_collapsed` mostly does too, but not on a restricted
+ * account: a repeat its share hides is two `not_shared` rows there and one
+ * `duplicate_collapsed` on the admin, so which account is read decides whether
+ * that badge shows. `not_shared` is per ACCOUNT (the admin never has it; two
+ * accounts can differ), so it never enters the shared badge — it has its own
+ * chip, built across the checked accounts by `notSharedByItem`. Narrowing the
+ * type here is what keeps `MISS_TITLES`/`MISS_BADGES` from carrying copy that
+ * can never show. */
 type SharedMissReason = Exclude<PlexMissReason, "not_shared">;
 
 function isSharedMiss(reason: PlexMissReason): reason is SharedMissReason {
@@ -252,7 +257,9 @@ function notSharedChip(names: ReadonlyArray<string | null>): NotSharedChip {
  * whether an account's status line shows, so unticking an account drops its
  * chips with its status. A failed account is skipped: its copy is not what
  * this sync made, and the one failed state that keeps its misses (a smart
- * playlist) says so on its own status line. */
+ * playlist) says so on its own status line. The admin needs no skip: the
+ * checked set holds Plex user ids only, and the admin never carries a
+ * `not_shared` miss. */
 function notSharedByItem(
   playlist: PlaylistDetail,
   checked: ReadonlySet<string>,
@@ -260,7 +267,7 @@ function notSharedByItem(
 ): Map<number, NotSharedChip> {
   const accounts = new Map<number, Set<string>>();
   for (const [key, state] of Object.entries(playlist.plex ?? {})) {
-    if (key === "admin" || !checked.has(key) || state.status === "failed") {
+    if (!checked.has(key) || state.status === "failed") {
       continue;
     }
     for (const miss of state.missing_tracks) {
@@ -1600,13 +1607,18 @@ const PlaylistTrackRow = memo(function PlaylistTrackRow({
                 <span className="sr-only">
                   {notSharedLabel}: {notSharedTitle}
                 </span>
+                {/* Capped, unlike the miss badge: an account name can be an
+                    email of any length, and Badge's `whitespace-nowrap` would
+                    widen the Title column until the row's actions scroll off
+                    (measured at 768px). The label truncates; the full words
+                    stay in `title` and the carrier above. */}
                 <Badge
                   variant="outline"
                   aria-hidden="true"
-                  className="border-warning text-warning shrink-0 text-xs font-normal"
+                  className="border-warning text-warning max-w-48 shrink-0 text-xs font-normal"
                   title={notSharedTitle}
                 >
-                  {notSharedLabel}
+                  <span className="truncate">{notSharedLabel}</span>
                 </Badge>
               </>
             )}
