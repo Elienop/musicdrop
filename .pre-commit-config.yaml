@@ -1,6 +1,6 @@
 repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.17.3 # keep equal to ruff in backend/uv.lock; no Dependabot lane covers this file
+    rev: v0.17.6 # keep equal to ruff in backend/uv.lock; no Dependabot lane covers this file
     hooks:
       - id: ruff
         args: [--fix]
