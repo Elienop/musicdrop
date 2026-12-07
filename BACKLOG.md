@@ -777,9 +777,24 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
 
 ## Open bugs / hardening
 
-- **Medium: a share-restricted Plex account fails the whole playlist sync instead of getting the
-  tracks it can see** (2026-12-07, seen on the live install; owner: *"yes we would need to fix this in
-  musicdrop as well later"*; recorded, not built).
+- ~~**Medium: a share-restricted Plex account fails the whole playlist sync instead of getting the
+  tracks it can see**~~ — **CLOSED 2026-12-07 on `fix/plex-restricted-account-sync`.** Each target
+  user's push is cut to what Plex shows that account: a batched metadata read made AS the user
+  (`_visible_keys`, `app/plex/sync.py`), one GET per 100 distinct keys. A mixed batch answers 200
+  with only the visible keys, in any key order; a batch whose keys are all hidden answers 404,
+  which reads as "none of these" (measured on the live install, the all-hidden case with a
+  one-key batch). Hidden
+  tracks are reported with the per-account miss reason `not_shared`: the sync is `partial`, or
+  `empty` when the share hides every match, and an existing copy is then left as is. The admin
+  skips the read. The playlist page shows "N not shared" on that account's line and a "Not
+  shared with <name>" chip on each hidden row it carries (up to 200 per account), whose tooltip
+  says the share in Plex is what changes it. Nothing in Plex is labelled. Accepted:
+  any 404 on that read means "none of these", so a 404 with another cause (a misbehaving reverse
+  proxy) would report that chunk not shared and drop it from that account's copy for as long as
+  the cause lasts. The admin TARGET never makes the read; a token-less user target that Plex
+  serves as the admin does (next entry). Follow-ups are the next entries. Original record:
+  (2026-12-07, seen on the live install; owner: *"yes we would need to fix this in
+  musicdrop as well later"*).
   - **Trigger:** a target user whose Plex share filters Music (here "allow only label X"), and a
     playlist holding a track whose album is outside that filter. The admin copy and an unrestricted
     user's copy synced 99/99, while the restricted user's copy failed every sync with "Plex did not
@@ -796,6 +811,77 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   - **Before building:** check what Plex and plexapi already expose about a user's share filter,
     against simply diffing what the user's own read returns, and cite `path:line`.
     Workaround until then: label the album in Plex.
+- **Medium (older than this branch): a Plex user whose token plex.tv does not return is synced,
+  and un-ticked, with no token at all** (2026-12-07, security seat on
+  `fix/plex-restricted-account-sync`). plexapi 4.18.3's `MyPlexUser.get_token` returns `None` when
+  plex.tv errors (it logs and swallows the exception) or lists no share for this server
+  (`myplex.py:1254-1260`). `switchUser` passes that `None` to `PlexServer` (`server.py:263-269`),
+  which then sends no `X-Plex-Token` header (`server.py:159-160`); measured against a stand-in
+  server. On a default Plex server that request is expected to get a 401 (not measured), so only
+  that target fails. If Plex
+  lists MusicDrop's address under "List of IP addresses and networks that are allowed without
+  auth" (documented as admin-level access; not measured here), the request runs as the admin:
+  the share read sees everything, the reconcile finds the ADMIN's copy by its marker and rewrites
+  it, and un-ticking the user runs `_safe_delete` through the same server and deletes the admin's
+  copy (the next sync recreates it under a new ratingKey). Plausible trigger: remove a user's
+  library share in Plex, then untick them in MusicDrop. Since the share read went in, one more
+  consequence (measured with the test fakes): such a user target adopts the admin's copy, and a
+  404 on its share read from any other cause then drops that chunk's rows from the ADMIN's copy
+  on every sync while the admin target still reads `ok`. Fix shape, a new guard (plexapi only
+  leaves the header off, `server.py:159`, and never refuses a missing token; it would first fall
+  back to a plexapi config `auth.server_token`, `server.py:105`, which the image does not set):
+  resolve `user.get_token(admin.machineIdentifier)` in MusicDrop and fail the target on `None`, on
+  the sync and delete paths alike.
+- **Low: the share read assumes plexapi's default page size** (2026-12-07, same seat). One
+  100-key chunk is one page only while `X_PLEX_CONTAINER_SIZE` is at least 100 (`__init__.py:23`,
+  overridable by `PLEXAPI_PLEXAPI_CONTAINER_SIZE`). Measured against a stand-in server: page size
+  50, plus a server that reports only `size` and not `totalSize`, returned 50 of 100 keys with no
+  error, and the other 50 would read as `not_shared` on every non-admin copy. Neither condition
+  holds here. Measured on the live install the same day, as the restricted account: a 100-key
+  read (99 visible, 1 hidden) answers `size=99 totalSize=99`, the FILTERED count, and page 2
+  answers an empty 200, so plexapi stops after one page and no partly visible chunk can read as
+  hidden. Fix shape if a server ever omits `totalSize`: pass `container_size=len(chunk) + 1` on
+  that read (a `fetchItems` keyword, `base.py:248`) so a chunk is always one page, and teach the
+  test fake the keyword.
+- ~~**Low: SonarQube 26.11's new rules flag 11 sites in code older than this branch**~~ —
+  **CLOSED 2026-12-07 on `fix/plex-restricted-account-sync`**, fixed in code with no suppression
+  (the rules arrived with the server's 2026-11-19 update; `musicdrop` was last analysed
+  2026-09-11, so its record showed 0). `typescript:S9383` ×6: fire-and-forget `navigate()` calls
+  now say `void` (React Router types `navigate` as `void | Promise<void>`). `typescript:S7503`:
+  the editor's placeholder lint source returns `Promise.resolve([])`. `css:S9423` ×4: the
+  reduced-motion net in `styles.css` drops `!important`; it is unlayered (beats every layered
+  Tailwind and tw-animate rule) and weighs as an id via `:is(*, #rm)` (beats sonner's unlayered
+  rules), and CodeMirror's cursor blink, whose speed is an inline style, is paused on its solid
+  frame. Measured in the browser with the built rules applied: button 0.15 s, toaster 0.4 s and
+  loader 0.2 s transitions all to 0.01 ms, and the focused cursor's `cm-blink` paused. The branch
+  scan then showed only the accepted `docker:S6471`. Still open as its own decision: whether the
+  ESLint gate should mirror these families (see the header of `frontend/eslint.config.js`).
+- **Low: "Not shared with 2 accounts" names the accounts only on hover** (2026-12-07, UI/UX seat).
+  The chip is `aria-hidden` and the names live in its `title`; a screen reader hears them through
+  the sr-only text, but a touch or keyboard user cannot reach them. With three or more accounts
+  ticked nothing on screen says which ones a row is hidden from. The miss badges use the same
+  hover-only idiom, but there the hidden part is the remedy, here it is the fact. Fix shape, a new
+  mechanism: a Popover carrier (`ui/popover.tsx`; Radix Tooltip does not open on touch).
+- **Low: when the admin's sync failed, a hidden repeat loses its "In Plex once" badge**
+  (2026-12-07, code seat). The row badges read one account's miss list (`resolvedTargetState`,
+  `PlaylistDetailPage.tsx`), the admin's first. If the admin failed and a restricted account's
+  list is read, a track it cannot see that the playlist lists twice is two `not_shared` rows
+  there, not one `duplicate_collapsed`, so the badge is missing; a capped list can also drop
+  collapsed rows an unrestricted account would carry. Nothing false is shown. Fix shape, a new
+  mechanism: prefer an unrestricted account as the badge source.
+- **Medium (older than this branch): on a phone the playlist's track list scrolls sideways and
+  hides Move and Remove** (2026-12-07, UI/UX seat, measured in the browser at 375 px). The Title
+  column takes the width of the meta line ("3 Doors Down · Time of My Life", 210 px), the table
+  grows to 422 px in a 327 px area, and the last action sits at x=438. The comment above the
+  title cell in `PlaylistDetailPage.tsx` ("a shrinkable title keeps this cell's min-content width
+  small") measured false: a 475 px title stayed whole. At 768 px (a 490 px table area) a row that
+  offers **Match…** adds 16 px of sideways scroll on its own (measured: 506 px with the button,
+  490 px without; the capped "Not shared" chip adds none). Needs a layout choice first: a slack
+  column, `table-fixed`, or hiding Length below `sm`.
+- **Idea, owner not asked yet: name the share's label in the "Not shared" tooltip** (2026-12-07).
+  plexapi exposes an account's share filter as an opaque string, `MyPlexUser.filterMusic`
+  (`myplex.py:1236`; `app/plex/service.py` already loads `account.users()`). Display only: the
+  sync must keep asking Plex as the user rather than evaluating the filter itself.
 - ~~**Frontend test environment: jsdom waits for vitest, and one upload assertion proves nothing
   (2026-09-27, from diagnosing Dependabot PR #241).**~~ — **CLOSED 2026-12-07.** jsdom 31.0.1
   merged on PR #244 over vitest 5.1.2, and the `jsdom-waits-for-vitest` group was deleted the

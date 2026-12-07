@@ -47,7 +47,7 @@ from typing import Any, Literal
 from app.models.plex import PlexMatchCounts, PlexMatchMethod, PlexMissingTrack, PlexMissReason
 
 # Why THIS module gave up on a row. The wire's ``PlexMissReason`` is wider: the
-# sync reports one more kind of miss, about a track that resolved perfectly well.
+# sync reports two more kinds of miss, about a track that resolved perfectly well.
 MissReason = Literal["not_found", "ambiguous", "claimed_by_other_track"]
 
 

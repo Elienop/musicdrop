@@ -4509,7 +4509,15 @@ export interface components {
          *     put a single Plex recording in the playlist twice (see ``_free`` in
          *     ``app/plex/mapping.py``); ``duplicate_collapsed`` — the track is on Plex and
          *     in the playlist, but this playlist lists it more than once and Plex kept a
-         *     single row.
+         *     single row; ``not_shared`` — the track is on Plex, but this account's Plex
+         *     share hides it (a library filter such as "allow only label X"), so Plex will
+         *     not put it in this account's copy. Labelling the album in Plex, or widening
+         *     the share, is what changes it; MusicDrop never labels anything.
+         *
+         *     Each row carries ONE reason. A row the matcher gave up on never reaches the
+         *     share check, and a hidden track is never pushed, so the question of a second
+         *     row never arises for it: a hidden track listed twice is two ``not_shared``
+         *     rows, not a ``duplicate_collapsed`` one.
          *
          *     The third and fourth are easy to confuse and are not the same event.
          *     ``duplicate_collapsed`` is ONE library track the playlist lists twice;
@@ -4518,9 +4526,9 @@ export interface components {
          *     about two of its tracks being indistinguishable to Plex.
          *
          *     ``item_id`` is the beets library item, so two rows for one item report under
-         *     one id — which is exactly right for the first three reasons (both rows are
-         *     missing) and is what makes the fourth readable: the item is there, the
-         *     second listing of it is not.
+         *     one id — which is exactly right for every reason but ``duplicate_collapsed``
+         *     (both rows are missing) and is what makes that one readable: the item is
+         *     there, the second listing of it is not.
          */
         PlexMissingTrack: {
             /** Item Id */
@@ -4535,7 +4543,7 @@ export interface components {
              * Reason
              * @enum {string}
              */
-            reason: "not_found" | "ambiguous" | "claimed_by_other_track" | "duplicate_collapsed";
+            reason: "not_found" | "ambiguous" | "claimed_by_other_track" | "duplicate_collapsed" | "not_shared";
         };
         /**
          * PlexPlaylistInfo

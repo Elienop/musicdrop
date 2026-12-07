@@ -1,6 +1,6 @@
 """One faithful test double for the plexapi playlist surface MusicDrop touches.
 
-Semantics are copied from the INSTALLED plexapi 4.18.2 (playlist.py, base.py,
+Semantics are copied from the INSTALLED plexapi 4.18.3 (playlist.py, base.py,
 server.py, mixins/edit.py). Where the two could differ, the fake takes the
 STRICTER branch: a fake that forgives more than Plex does is worse than no fake.
 
@@ -31,15 +31,16 @@ STRICTER branch: a fake that forgives more than Plex does is worse than no fake.
 - ``editTitle``/``editSummary`` only PUT (``mixins/edit.py:8-30`` ->
   ``base.py:716-726``): the in-memory attribute stays STALE until ``reload()``.
   ``PlexServer.playlists()`` however BUILDS ITS OBJECTS FROM A FRESH FETCH
-  (``server.py:772`` -> ``fetchItems``), so a playlist read out of a new listing
+  (``server.py:700`` -> ``fetchItems``), so a playlist read out of a new listing
   already carries Plex's current title/summary and an unfetched item list. The
   fake refreshes what it hands back for that reason — and does NOT record a
   ``reload`` call, because no client-side reload happened.
 - ``addItems``/``createPlaylist`` comma-join their items into ONE uri
-  (``playlist.py:255-262``, ``server.py:511``). Whether PMS honours the same
-  ratingKey twice in one such uri is unknowable from the client, so the fake
-  records the per-call key lists (``add_calls``, ``FakeServer.create_calls``)
-  and production is expected never to send a repeat inside one call.
+  (``playlist.py:255-263``; ``server.py:550`` -> ``playlist.py:379-380``).
+  Whether PMS honours the same ratingKey twice in one such uri is unknowable
+  from the client, so the fake records the per-call key lists (``add_calls``,
+  ``FakeServer.create_calls``) and production is expected never to send a
+  repeat inside one call.
 - Whether a server holds one track on two rows AT ALL is the same unknown, one
   step further out: an ``addItems`` naming a key the playlist already has may be
   honoured or silently collapsed, and PMS answers 200 either way. The fake models
@@ -61,6 +62,19 @@ STRICTER branch: a fake that forgives more than Plex does is worse than no fake.
   to ``section`` and creates nothing, exactly as it would against a real server.
   ratingKeys come from ONE server-global space shared with every ``switchUser``
   server, because a playlist ratingKey is unique across accounts on a PMS.
+- A SHARE-RESTRICTED account (``hidden``: the ratingKeys its share filter hides,
+  e.g. "allow only label X") is modelled as measured against a live PMS on
+  2026-12-07, read as that user through ``switchUser``: a batched metadata read
+  ``fetchItems('/library/metadata/k1,k2')`` that names a visible key answers
+  200 with only the visible ones; one whose keys are ALL hidden answers 404,
+  which plexapi raises as NotFound (``server.py:755-756``); ``fetchItem(hidden)``
+  raises NotFound; a playlist re-read hides the rows of hidden tracks; and
+  ``addItems``/``createPlaylist`` answer 200 while the row never appears on this
+  account's reads. Whether PMS stores such a row is not visible from the
+  account, so the fake keeps none. A row stored BEFORE the restriction stays
+  server state (``live_keys``) and is simply invisible to ``items()``. ``fetchItems`` takes a
+  list of ints the way plexapi does, joining it into ONE path
+  (``base.py:334-335``).
 
 Method and attribute names are camelCase because they mirror plexapi's own
 surface — production code calls them by those names.
@@ -76,9 +90,13 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal, TypeVar
 
+from plexapi.exceptions import NotFound
 
-class FakeNotFound(Exception):
-    """Stands in for ``plexapi.exceptions.NotFound``."""
+
+class FakeNotFound(NotFound):
+    """``plexapi.exceptions.NotFound`` as the fake raises it: a subclass, so a
+    production ``except NotFound`` catches it exactly as it catches the real
+    one, while a test can still tell the fake's raise apart."""
 
 
 class FakeBadRequest(Exception):
@@ -333,6 +351,10 @@ class FakePlaylist:
         self._live_title = title
         self._live_summary = ""
         self._live_smart = smart
+        # The ratingKeys the VIEWING account's share hides. The server that lists
+        # or creates this playlist points it at its own set, so a key hidden
+        # after the copy was made hides its stored row too.
+        self.hidden: set[int] = set()
         self._next_row_id = 1
         self._rows: list[_Row] = []
         # Seeded rows are server STATE, not an add request: a copy that already
@@ -396,7 +418,11 @@ class FakePlaylist:
 
     def items(self) -> list[FakePlaylistItem]:
         if self._cache is None:
-            self._cache = [FakePlaylistItem(row.track, row.row_id) for row in self._rows]
+            self._cache = [
+                FakePlaylistItem(row.track, row.row_id)
+                for row in self._rows
+                if row.track.ratingKey not in self.hidden
+            ]
         return self._cache
 
     def _refresh_from_server(self, *, full: bool) -> None:
@@ -454,7 +480,9 @@ class FakePlaylist:
         self.calls.append("addItems")
         added = self._as_list(items)
         self.add_calls.append([track.ratingKey for track in added])
-        for track in _appended(self.live_keys(), added, self._duplicates):
+        # A track this account may not see is dropped with a 200, as measured.
+        shown = [track for track in added if track.ratingKey not in self.hidden]
+        for track in _appended(self.live_keys(), shown, self._duplicates):
             self._append(track)
         return self
 
@@ -619,6 +647,14 @@ class FakeServer:
         self.create_calls: list[list[int]] = []
         self._playlists: list[FakePlaylist] = []
         self.users: dict[str, FakeServer] = {}
+        # This account's share filter: the ratingKeys it may NOT see. Empty for
+        # the admin and for an unrestricted user. A test restricts a user with
+        # ``server.switchUser(uid).hidden.update(...)``; every playlist this
+        # server lists or creates views its rows through this same set.
+        self.hidden: set[int] = set()
+        # The metadata paths ``fetchItems`` was asked for, in order — one entry
+        # per request, so a test can bound both the count and the URL.
+        self.fetch_calls: list[str] = []
 
     def playlists(self) -> list[FakePlaylist]:
         # A listing is a FETCH: every object is built from the server's current
@@ -627,7 +663,41 @@ class FakeServer:
         alive = [pl for pl in self._playlists if not pl.deleted]
         for playlist in alive:
             playlist._refresh_from_server(full=False)  # a listing row is PARTIAL
+            playlist.hidden = self.hidden  # read AS this account
         return alive
+
+    def fetchItems(self, ekey: str | list[int]) -> list[FakeTrack]:
+        """``PlexObject.fetchItems`` on ``/library/metadata/k1,k2,...``, as THIS
+        account reads it: a hidden key is absent from the answer, and when no
+        named key is left PMS answers 404, raised as NotFound (measured for
+        all-hidden; an unknown key is assumed to behave the same). The request is
+        recorded either way. A list of ints becomes that one path exactly as
+        plexapi builds it (``base.py:334-335``); anything else plexapi would send
+        on as a raw key, which the fake refuses rather than guess at. No other
+        keyword is modelled, so production passing one fails here first.
+        """
+        if isinstance(ekey, list) and all(isinstance(key, int) for key in ekey):
+            ekey = f"/library/metadata/{','.join(str(key) for key in ekey)}"
+        prefix = "/library/metadata/"
+        if not isinstance(ekey, str) or not ekey.startswith(prefix):
+            raise NotImplementedError(f"the fake models batched metadata reads only: {ekey!r}")
+        self.fetch_calls.append(ekey)
+        library = {
+            track.ratingKey: track
+            for section in self.library.sections()
+            for track in section.searchTracks()
+        }
+        wanted = [int(key) for key in ekey[len(prefix) :].split(",")]
+        found = [library[key] for key in wanted if key in library and key not in self.hidden]
+        if not found:
+            raise FakeNotFound(f"(404) not_found; {ekey}")
+        return found
+
+    def fetchItem(self, ekey: int | str) -> FakeTrack:
+        """``PlexObject.fetchItem``: the first of ``fetchItems`` (``base.py:399-406``).
+        A hidden key's read is a 404, so NotFound comes from ``fetchItems``."""
+        path = f"/library/metadata/{ekey}" if isinstance(ekey, int) else ekey
+        return self.fetchItems(path)[0]
 
     def createPlaylist(
         self,
@@ -642,13 +712,16 @@ class FakeServer:
             raise FakeBadRequest("Must include items to add when creating new playlist.")
         self.create_calls.append([track.ratingKey for track in items])
         # One create uri carries the same hazard one addItems uri does, so a
-        # deduping server keeps the first row per key here too.
+        # deduping server keeps the first row per key here too. A track this
+        # account may not see is dropped with a 200, as ``addItems`` drops it.
+        shown = [track for track in items if track.ratingKey not in self.hidden]
         pl = FakePlaylist(
             title,
-            _appended([], list(items), self._duplicates),
+            _appended([], shown, self._duplicates),
             self._keys.take(),
             duplicates=self._duplicates,
         )
+        pl.hidden = self.hidden
         self.created.append(pl)
         self._playlists.append(pl)
         return pl

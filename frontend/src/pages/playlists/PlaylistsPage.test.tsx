@@ -199,6 +199,109 @@ describe("PlaylistsPage", () => {
     expect(screen.queryByText(/re-sync to see which/i)).not.toBeInTheDocument();
   });
 
+  /** One target's state on the list wire: `missing_tracks` is always empty
+   * there, but the tally and the count are kept. */
+  function listState(
+    status: string,
+    missing: number,
+    matched: number,
+    rating_key: string | null = null,
+  ) {
+    return {
+      rating_key,
+      status,
+      missing,
+      missing_tracks: [],
+      matched_by: { path: matched, artist_title: 0, album_length: 0 },
+      synced_at: null,
+    };
+  }
+
+  const SYNCED = listState("ok", 0, 3, "9001");
+
+  // The admin's empty sync is the playlist's own outcome, so its words stand.
+  // On the list wire the tally alone tells "nothing matched" apart (an admin
+  // empty never has a hidden match: the admin skips the share lookup).
+  test.each([
+    { rating_key: null, label: "No matching tracks; nothing sent to Plex" },
+    { rating_key: "9003", label: "No matching tracks; Plex copy left as is" },
+  ])("an admin empty that matched nothing reads '$label'", async ({ rating_key, label }) => {
+    server.use(
+      http.get(URL, () =>
+        HttpResponse.json([playlist({ plex: { admin: listState("empty", 3, 0, rating_key) } })]),
+      ),
+    );
+    renderWithProviders(<PlaylistsPage />);
+    expect(await screen.findByText(label)).toBeInTheDocument();
+  });
+
+  test("an admin warning keeps its own words beside a synced account", async () => {
+    server.use(
+      http.get(URL, () =>
+        HttpResponse.json([
+          playlist({ plex: { admin: listState("partial", 2, 1, "9001"), "1002": SYNCED } }),
+        ]),
+      ),
+    );
+    renderWithProviders(<PlaylistsPage />);
+    expect(await screen.findByText("2 not on the Plex copy")).toBeInTheDocument();
+    expect(screen.queryByText(/need(s)? attention/)).not.toBeInTheDocument();
+  });
+
+  // One shared-with account's outcome is not the playlist's: a label-restricted
+  // account on most playlists would otherwise put "None shared…" on most rows
+  // while the owner's copy synced. Counted, it says only that one needs a look.
+  test.each([
+    { what: "a share that hid every match", state: listState("empty", 3, 3), words: /none shared/i },
+    { what: "hidden matches and tracks Plex lacks", state: listState("empty", 3, 1, "9003"), words: /nothing sent/i },
+    { what: "a partial copy", state: listState("partial", 2, 3, "9003"), words: /not on the plex copy/i },
+  ])("a lone account warning ($what) is counted, not quoted", async ({ state, words }) => {
+    server.use(
+      http.get(URL, () =>
+        HttpResponse.json([playlist({ plex: { admin: SYNCED, "1002": state } })]),
+      ),
+    );
+    renderWithProviders(<PlaylistsPage />);
+    expect(await screen.findByText("1 target needs attention")).toBeInTheDocument();
+    expect(screen.queryByText(words)).not.toBeInTheDocument();
+    expect(screen.queryByText("Synced")).not.toBeInTheDocument();
+  });
+
+  test("a status that wraps keeps its icon on the first line", async () => {
+    // A long label wraps (an account name at 375px). Centred, the icon sat on
+    // the middle line of three; it is top-aligned, in a box one line tall, so
+    // it centres on the first line at whatever text size the line inherits.
+    // jsdom has no layout, so the two classes that do it are what is pinned.
+    server.use(
+      http.get(URL, () =>
+        HttpResponse.json([playlist({ plex: { admin: listState("partial", 2, 1, "9001") } })]),
+      ),
+    );
+    renderWithProviders(<PlaylistsPage />);
+    const line = await screen.findByText("2 not on the Plex copy");
+    expect(line).toHaveClass("items-start");
+    expect(line).not.toHaveClass("items-center");
+    const iconBox = line.querySelector("svg")?.parentElement;
+    expect(iconBox).toHaveClass("h-lh", "items-center");
+  });
+
+  test("several warned targets keep the plural count", async () => {
+    server.use(
+      http.get(URL, () =>
+        HttpResponse.json([
+          playlist({
+            plex: {
+              admin: listState("partial", 1, 2, "9001"),
+              "1002": listState("empty", 3, 3),
+            },
+          }),
+        ]),
+      ),
+    );
+    renderWithProviders(<PlaylistsPage />);
+    expect(await screen.findByText("2 targets need attention")).toBeInTheDocument();
+  });
+
   test("an out-of-date playlist beats its ok status", async () => {
     server.use(
       http.get(URL, () =>

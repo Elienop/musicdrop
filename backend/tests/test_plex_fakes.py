@@ -1,6 +1,6 @@
 """Fidelity tests for tests/plex_fakes.py.
 
-These pin the fake to plexapi 4.18.2's REAL semantics (read from the installed
+These pin the fake to plexapi 4.18.3's REAL semantics (read from the installed
 playlist.py): items() is cached until reload() and hands back the cached LIST
 OBJECT; removeItems/moveItem act on the FIRST cached row per ratingKey; a DELETE
 of a gone row is NotFound; tracks compare by key; edits stay stale until reload();
@@ -124,7 +124,7 @@ def test_server_rejects_empty_create_and_mints_distinct_keys() -> None:
 
 
 def test_a_listing_hands_back_freshly_fetched_attributes() -> None:
-    # PlexServer.playlists() BUILDS its objects from a fresh fetch (server.py:772),
+    # PlexServer.playlists() BUILDS its objects from a fresh fetch (server.py:700),
     # so a playlist read out of a new listing carries Plex's current title and
     # summary — unlike the caller's own object, which stays stale until reload().
     # Without this, a second sync sees a stale summary and re-stamps a marker that
@@ -534,3 +534,79 @@ def test_rows_from_items_are_accepted_back_by_the_mutators() -> None:
     assert [r.playlistItemID for r in pl.items()] == [1, 2, 3, 4]  # appended rows are NEW rows
     pl.removeItems([pl.items()[0]])
     assert pl.live_keys() == [2, 1, 2]
+
+
+# -- a share-restricted account, as measured on a live PMS (2026-12-07) --------
+
+
+def test_a_restricted_account_batch_read_omits_the_hidden_key() -> None:
+    # Measured: as the restricted user, fetchItems('/library/metadata/63164,64199')
+    # returned only 63164, while the admin's read returned both.
+    server = FakeServer([_t(1), _t(2)])
+    user = server.switchUser("u1")
+    user.hidden.add(2)
+    assert [t.ratingKey for t in server.fetchItems("/library/metadata/1,2")] == [1, 2]
+    assert [t.ratingKey for t in user.fetchItems("/library/metadata/1,2")] == [1]
+    # plexapi's list-of-ints form builds that same one path (base.py:334-335).
+    assert [t.ratingKey for t in user.fetchItems([1, 2])] == [1]
+    assert user.fetch_calls == ["/library/metadata/1,2", "/library/metadata/1,2"]
+
+
+def test_a_restricted_account_batch_read_of_only_hidden_keys_is_a_404() -> None:
+    # Measured 2026-12-07 as the restricted user: fetchItems([64199]) (hidden) ->
+    # NotFound "(404) not_found"; fetchItems([63164, 64199]) -> 200, ['63164'];
+    # the admin reading [64199] -> 200, 1 item. The fake raises plexapi's own
+    # NotFound type, so production's `except NotFound` sees what it would see.
+    from plexapi.exceptions import NotFound
+
+    server = FakeServer([_t(1), _t(2), _t(3)])
+    user = server.switchUser("u1")
+    user.hidden.update({2, 3})
+    with pytest.raises(NotFound):
+        user.fetchItems([2, 3])
+    assert user.fetch_calls == ["/library/metadata/2,3"]  # the request still went out
+    assert [t.ratingKey for t in user.fetchItems([1, 2, 3])] == [1]
+    assert [t.ratingKey for t in server.fetchItems([2, 3])] == [2, 3]
+
+
+def test_a_restricted_account_single_read_of_a_hidden_key_is_not_found() -> None:
+    server = FakeServer([_t(1), _t(2)])
+    user = server.switchUser("u1")
+    user.hidden.add(2)
+    assert user.fetchItem(1).ratingKey == 1
+    assert server.fetchItem(2).ratingKey == 2
+    with pytest.raises(FakeNotFound):
+        user.fetchItem(2)
+
+
+def test_a_restricted_account_add_and_create_drop_the_hidden_track() -> None:
+    server = FakeServer([_t(1), _t(2), _t(3)])
+    user = server.switchUser("u1")
+    user.hidden.add(2)
+    created = user.createPlaylist("Mix", items=[_t(1), _t(2)])
+    assert user.create_calls == [[1, 2]]  # what was SENT
+    assert created.live_keys() == [1]  # the hidden row never appears
+    created.addItems([_t(2), _t(3)])
+    assert created.add_calls == [[2, 3]]
+    assert created.live_keys() == [1, 3]
+
+
+def test_a_row_stored_before_the_restriction_is_invisible_not_gone() -> None:
+    server = FakeServer([_t(1), _t(2)])
+    user = server.switchUser("u1")
+    copy = user.createPlaylist("Mix", items=[_t(1), _t(2)])
+    user.hidden.add(2)  # the share is narrowed after the copy was made
+    listed = user.playlists()[0]
+    listed.reload()
+    assert [t.ratingKey for t in listed.items()] == [1]
+    assert copy.live_keys() == [1, 2]  # still server state
+    hidden = [_t(2)]
+    with pytest.raises(FakeNotFound):
+        listed.removeItems(hidden)  # no visible row to name
+
+
+def test_the_admin_and_other_users_are_not_restricted_by_one_users_share() -> None:
+    server = FakeServer([_t(1), _t(2)])
+    server.switchUser("u1").hidden.add(2)
+    assert [t.ratingKey for t in server.switchUser("u2").fetchItems([1, 2])] == [1, 2]
+    assert server.createPlaylist("Mix", items=[_t(1), _t(2)]).live_keys() == [1, 2]

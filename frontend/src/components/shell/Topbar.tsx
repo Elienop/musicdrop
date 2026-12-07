@@ -74,7 +74,7 @@ function HeaderSearch() {
       if (next === urlQuery.trim()) {
         return;
       }
-      navigate(`/search?q=${encodeURIComponent(next)}`, {
+      void navigate(`/search?q=${encodeURIComponent(next)}`, {
         replace: onSearchPage,
       });
     }, SEARCH_DEBOUNCE_MS);

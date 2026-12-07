@@ -87,6 +87,23 @@ type PlexTargetState = PlaylistDetail["plex"][string];
 /** Why Plex couldn't place one track on the last sync. */
 type PlexMissReason = PlexTargetState["missing_tracks"][number]["reason"];
 
+/** The reasons the shared row badge shows, read off ONE account's list. The
+ * matcher's three (`not_found`, `ambiguous`, `claimed_by_other_track`) come
+ * from the one library resolve, so every account that synced carries them
+ * alike. `duplicate_collapsed` mostly does too, but not on a restricted
+ * account: a repeat its share hides is two `not_shared` rows there and one
+ * `duplicate_collapsed` on the admin, so which account is read decides whether
+ * that badge shows. `not_shared` is per ACCOUNT (the admin never has it; two
+ * accounts can differ), so it never enters the shared badge — it has its own
+ * chip, built across the checked accounts by `notSharedByItem`. Narrowing the
+ * type here is what keeps `MISS_TITLES`/`MISS_BADGES` from carrying copy that
+ * can never show. */
+type SharedMissReason = Exclude<PlexMissReason, "not_shared">;
+
+function isSharedMiss(reason: PlexMissReason): reason is SharedMissReason {
+  return reason !== "not_shared";
+}
+
 /** The tooltip for each miss reason — they're different remedies (nothing
  * matched at all vs. several matched and we refuse to guess vs. every match
  * already spoken for by another track here vs. a repeat the Plex copy holds
@@ -102,7 +119,7 @@ type PlexMissReason = PlexTargetState["missing_tracks"][number]["reason"];
  * outcome (this playlist lists the track more than once; the Plex copy keeps
  * one row) and the one thing that changes it — which is not a re-sync, so that
  * entry ends on the remedy that actually works. */
-const MISS_TITLES: Record<PlexMissReason, string> = {
+const MISS_TITLES: Record<SharedMissReason, string> = {
   not_found:
     "Plex has no track with this file, and nothing matched by its tags. Check the file is in your Plex library, then sync again.",
   ambiguous:
@@ -128,7 +145,7 @@ const MISS_TITLES: Record<PlexMissReason, string> = {
  * item are marked (the misses are keyed by library item) — including the one
  * whose copy is the row Plex kept. "In Plex once" is the state of the track,
  * so it reads correctly on either. */
-const MISS_BADGES: Record<PlexMissReason, string> = {
+const MISS_BADGES: Record<SharedMissReason, string> = {
   not_found: "Not in Plex",
   ambiguous: "Not in Plex",
   claimed_by_other_track: "Not in Plex",
@@ -181,15 +198,89 @@ function resolvedTargetState(playlist: PlaylistDetail) {
  * both missing or both found. Any target that went through carries THE list —
  * one resolve against the (server-global) ratingKeys serves every fan-out
  * target — and a FAILED target stores an empty one, so the list is read off
- * `resolvedTargetState`, never off admin alone. */
-function plexMissesByItem(playlist: PlaylistDetail): Map<number, PlexMissReason> {
+ * `resolvedTargetState`, never off admin alone.
+ *
+ * `not_shared` is skipped: it is the one reason that is NOT the same for every
+ * account, so when the admin failed and a share-restricted account's list is
+ * the one read, its hidden tracks must not turn into a global badge. */
+function plexMissesByItem(playlist: PlaylistDetail): Map<number, SharedMissReason> {
   // A record from before the tally existed carries misses but no counts, so it
   // cannot satisfy resolvedTargetState — fall back to admin's list for those,
   // which is exactly what this function always read.
   const source = resolvedTargetState(playlist) ?? playlist.plex?.admin;
-  const out = new Map<number, PlexMissReason>();
+  const out = new Map<number, SharedMissReason>();
   for (const miss of source?.missing_tracks ?? []) {
-    out.set(miss.item_id, miss.reason);
+    if (isSharedMiss(miss.reason)) {
+      out.set(miss.item_id, miss.reason);
+    }
+  }
+  return out;
+}
+
+/** The chip a row wears when a checked account's Plex share hides its track:
+ * the visible words, and the sentence for hover and the sr-only carrier. */
+interface NotSharedChip {
+  label: string;
+  title: string;
+}
+
+const nameList = new Intl.ListFormat("en", { type: "conjunction" });
+
+/** The chip for one track hidden from `names.length` accounts. A name is null
+ * when the Plex user list has not loaded, failed, or no longer lists that
+ * account: the chip then counts accounts instead, because a raw Plex user id
+ * is not a name anyone knows, and the fact itself must not wait on the list. */
+function notSharedChip(names: ReadonlyArray<string | null>): NotSharedChip {
+  const count = names.length;
+  const known = names.filter((name): name is string => name !== null);
+  const allNamed = known.length === count;
+  const label =
+    count === 1 && allNamed
+      ? `Not shared with ${known[0]}`
+      : `Not shared with ${count} ${plural(count, "account")}`;
+  let title: string;
+  if (count === 1) {
+    const whose = allNamed ? `${known[0]}'s` : "An account's";
+    title = `${whose} Plex share hides this track's album. Change the share in Plex to include it.`;
+  } else {
+    const whom = allNamed ? nameList.format(known) : `${count} accounts`;
+    title = `The Plex shares for ${whom} hide this track's album. Change the shares in Plex to include it.`;
+  }
+  return { label, title };
+}
+
+/** item id -> the sharing chip, across every CHECKED account whose last sync
+ * reported the track `not_shared`. Kept apart from `plexMissesByItem` because
+ * it is a different fact: that one is the library's, this one each account's.
+ *
+ * "Checked" is the page's optimistic target set, the same one that decides
+ * whether an account's status line shows, so unticking an account drops its
+ * chips with its status. A failed account is skipped: its copy is not what
+ * this sync made, and the one failed state that keeps its misses (a smart
+ * playlist) says so on its own status line. The admin needs no skip: the
+ * checked set holds Plex user ids only, and the admin never carries a
+ * `not_shared` miss. */
+function notSharedByItem(
+  playlist: PlaylistDetail,
+  checked: ReadonlySet<string>,
+  names: ReadonlyMap<string, string>,
+): Map<number, NotSharedChip> {
+  const accounts = new Map<number, Set<string>>();
+  for (const [key, state] of Object.entries(playlist.plex ?? {})) {
+    if (!checked.has(key) || state.status === "failed") {
+      continue;
+    }
+    for (const miss of state.missing_tracks) {
+      if (miss.reason === "not_shared") {
+        const seen = accounts.get(miss.item_id) ?? new Set<string>();
+        seen.add(key);
+        accounts.set(miss.item_id, seen);
+      }
+    }
+  }
+  const out = new Map<number, NotSharedChip>();
+  for (const [itemId, keys] of accounts) {
+    out.set(itemId, notSharedChip([...keys].map((key) => names.get(key) ?? null)));
   }
   return out;
 }
@@ -944,6 +1035,21 @@ function PlaylistDetailView({ playlist }: Readonly<{ playlist: PlaylistDetail }>
   // (usually undefined) and the row memo keeps holding.
   const plexMisses = useMemo(() => plexMissesByItem(playlist), [playlist]);
 
+  // Which items a checked account's Plex share hides, as one chip per row. The
+  // user list only supplies names; the chip shows without it (see
+  // `notSharedChip`). The row gets the chip's two strings, not the object, so
+  // ticking an unrelated account rebuilds this map without re-rendering a row
+  // whose words did not change.
+  const plexUserList = plexUsers.data?.users;
+  const plexUserNames = useMemo(
+    () => new Map((plexUserList ?? []).map((user) => [user.id, user.name])),
+    [plexUserList],
+  );
+  const notShared = useMemo(
+    () => notSharedByItem(playlist, targetIds, plexUserNames),
+    [playlist, targetIds, plexUserNames],
+  );
+
   // How many Plex copies actually exist for this playlist — targets whose sync
   // recorded a rating_key. Drives the delete-dialog's honest "…N synced Plex
   // copies…" line (a failed/empty target has a slot but no copy on Plex).
@@ -1190,6 +1296,8 @@ function PlaylistDetailView({ playlist }: Readonly<{ playlist: PlaylistDetail }>
                 onMatch={onMatch}
                 registerRef={register}
                 plexMiss={track.id != null ? plexMisses.get(track.id) : undefined}
+                notSharedLabel={track.id != null ? notShared.get(track.id)?.label : undefined}
+                notSharedTitle={track.id != null ? notShared.get(track.id)?.title : undefined}
               />
             ))}
           </TableBody>
@@ -1373,7 +1481,8 @@ function ArtworkEditPanel({
 // every row of a potentially multi-thousand-row tracklist. Default shallow prop
 // comparison suffices BECAUSE the parent hands stable useCallback([]) handlers
 // (onMove/onRemove/onMatch) and passes only primitives otherwise (position,
-// isFirst, isLast) plus the reseed-stable `track` object — so an unrelated
+// isFirst, isLast, the Plex miss and sharing-chip strings) plus the
+// reseed-stable `track` object — so an unrelated
 // header change touches no prop of an untouched row.
 const PlaylistTrackRow = memo(function PlaylistTrackRow({
   track,
@@ -1385,6 +1494,8 @@ const PlaylistTrackRow = memo(function PlaylistTrackRow({
   onMatch,
   registerRef,
   plexMiss,
+  notSharedLabel,
+  notSharedTitle,
 }: {
   track: PlaylistTrack;
   position: number;
@@ -1396,7 +1507,11 @@ const PlaylistTrackRow = memo(function PlaylistTrackRow({
   registerRef: (key: string, el: HTMLButtonElement | null) => void;
   /** Set when the last Plex sync couldn't place this row's library item — a
    * primitive so the memo above still short-circuits an unrelated re-render. */
-  plexMiss?: PlexMissReason;
+  plexMiss?: SharedMissReason;
+  /** Set when a checked account's Plex share hides this row's track: the
+   * chip's words and its reason (`NotSharedChip`), as primitives for the memo. */
+  notSharedLabel?: string;
+  notSharedTitle?: string;
 }) {
   // A pending row (an import that didn't match a library track) keeps its slot
   // with remembered metadata. A resolved row whose beets item no longer resolves
@@ -1418,7 +1533,9 @@ const PlaylistTrackRow = memo(function PlaylistTrackRow({
   // A collapsed duplicate is excluded on purpose: that row matched, and its
   // track is on Plex, so re-pointing it at some other track fixes nothing.
   // Removing the repeat is the only thing that changes the report, and every
-  // row already offers Remove.
+  // row already offers Remove. A track an account's share hides never reaches
+  // `plexMiss` at all (it is the sharing chip): it matched, and only the share
+  // in Plex changes it.
   const canMatch =
     track.pending ||
     !track.available ||
@@ -1433,11 +1550,12 @@ const PlaylistTrackRow = memo(function PlaylistTrackRow({
             / "plex:<name>") as a tooltip — for a bare-path entry it's the only
             "it was this" identity. Resolved rows have no source (title omitted). */}
         <div className="flex min-w-0 flex-col" title={track.source ?? undefined}>
-          {/* flex-wrap + a shrinkable title keep this cell's min-content width
-              small: the badges are shrink-0, so without it a flagged row widens
-              the Title column past a phone and the table's own overflow-x-auto
-              scroller (ui/table.tsx) hides the row's actions off the right
-              edge. Wrapping drops the badge under the title only when it must. */}
+          {/* flex-wrap drops the badges and chips under the title when they
+              don't fit beside it, instead of adding their width to the title's.
+              It does not make the title shrink: the cell still takes the full
+              width of the title and of the meta line below (measured: a 475px
+              title stayed whole and set the column), since `truncate` cannot
+              narrow an auto-layout table column. */}
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span
               className={`min-w-0 truncate font-medium ${track.available ? "" : "text-muted-foreground italic"}`}
@@ -1477,6 +1595,31 @@ const PlaylistTrackRow = memo(function PlaylistTrackRow({
                   title={MISS_TITLES[plexMiss]}
                 >
                   {MISS_BADGES[plexMiss]}
+                </Badge>
+              </>
+            )}
+            {/* A checked account's Plex share hides this track. Its own chip,
+                not a miss badge: the track is on Plex and every other account
+                has it, so it is a fact about the account, not the library.
+                Same carrier pattern as the miss badge above, and skipped on a
+                vanished item for the same reason. */}
+            {notSharedLabel && notSharedTitle && track.available && (
+              <>
+                <span className="sr-only">
+                  {notSharedLabel}: {notSharedTitle}
+                </span>
+                {/* Capped, unlike the miss badge: an account name can be an
+                    email of any length, and Badge's `whitespace-nowrap` would
+                    widen the Title column until the row's actions scroll off
+                    (measured at 768px). The label truncates; the full words
+                    stay in `title` and the carrier above. */}
+                <Badge
+                  variant="outline"
+                  aria-hidden="true"
+                  className="border-warning text-warning max-w-48 shrink-0 text-xs font-normal"
+                  title={notSharedTitle}
+                >
+                  <span className="truncate">{notSharedLabel}</span>
                 </Badge>
               </>
             )}

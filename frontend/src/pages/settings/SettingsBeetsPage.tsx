@@ -197,7 +197,7 @@ export function SettingsBeetsPage() {
   // captured when the memo was built. Refs let the memoized extensions call
   // through a stable indirection while always reading the latest handler.
   const asyncSourceRef = useRef<(text: string) => Promise<Diagnostic[]>>(
-    async () => [],
+    () => Promise.resolve([]),
   );
   const onSaveRef = useRef<() => void>(() => {});
 

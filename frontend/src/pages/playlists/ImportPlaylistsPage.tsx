@@ -243,7 +243,7 @@ export function ImportPlaylistsPage() {
           const n = response.created.length;
           toast.success(`Imported ${n} ${n === 1 ? "playlist" : "playlists"}`);
         }
-        navigate("/playlists");
+        void navigate("/playlists");
       },
     });
   }

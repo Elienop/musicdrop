@@ -316,13 +316,13 @@ function ReviewScreen({
   useEffect(() => {
     if (!waiting) return;
     if (exit === "leave") {
-      navigate(backTo, { replace: true });
+      void navigate(backTo, { replace: true });
       return;
     }
     if (exit === "duplicate") {
       // The same router state the Review list threads (`{from: {label, to}}`),
       // so the duplicate screen's back link still reads Review / the run.
-      navigate(duplicateTo, {
+      void navigate(duplicateTo, {
         replace: true,
         state: origin === undefined ? undefined : { from: origin },
       });
@@ -388,7 +388,7 @@ function ReviewScreen({
             onDecided();
             return;
           }
-          navigate(backTo, { replace: true });
+          void navigate(backTo, { replace: true });
         },
       },
     );
