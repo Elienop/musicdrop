@@ -4071,6 +4071,19 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   advisories; one was measured here, an XBM regex that stalled the server (7.66 s on 12.3.0, none
   on 13.0.0). Pillow's own answer is `Image.open(..., formats=[...])` (`PIL/Image.py:3600`). The
   cost: TIFF and BMP covers would lose their WebP thumbnail. Owner's call.
+- **Low: a chunked request body on a pre-login route is read in full** (2026-12-07, PR #259's
+  security seat; recorded, not built). `BodySizeLimitMiddleware` (`app/body_limit.py`) refuses
+  only a declared `Content-Length`, and its docstring leaves chunked bodies to a reverse proxy's
+  `client_max_body_size`. The result was the same on Starlette 1.1.0 and 1.10.0: a chunked
+  30 MiB POST to `/api/auth/login` with no session was read whole, then answered 422. Anyone
+  who can reach the port can do this before logging in. Only availability is at risk. Not
+  probed: `/api/auth/setup` and the slskd webhook, the other exempt routes that take a body.
+  Engine answer: Starlette 1.6 added `RequestBodyLimitMiddleware`
+  (`starlette/middleware/body_limit.py:30-122` in 1.10.0), which also counts streamed bytes.
+  FastAPI 0.162 has no `max_body_size`, so `app.add_middleware` is the only way to use it.
+  Wrapped around the app at our 25 MiB cap, it answered 413 one chunk past the cap. Open
+  question: should it replace our middleware or sit beside it? A replacement must keep the
+  three CORS pins in `tests/test_body_limit.py:92-117`.
 
 ## Accepted residuals and deliberate decisions (not work)
 
