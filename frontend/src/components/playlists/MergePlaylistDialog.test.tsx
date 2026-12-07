@@ -209,7 +209,7 @@ describe("MergePlaylistDialog", () => {
     // Mounted CLOSED, the way a page that keeps the dialog around would do it:
     // the playlist list is only needed once there is a picker to fill, and
     // several pages' tests serve no /api/playlists handler at all (msw runs
-    // onUnhandledRequest: "error"), so an eager fetch is a live hazard.
+    // onUnhandledFrame: "error"), so an eager fetch is a live hazard.
     renderWithProviders(<Harness target={targetDetail([track(1, "t1", "Alpha")])} />);
     // Let a mount-time query start and let msw run its handler.
     await act(async () => {

@@ -790,11 +790,45 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     fixes that one. **To lift:** when `gh issue view 11336 -R vitest-dev/vitest --json state`
     shows it closed and a release carries it, let that vitest land through `frontend-deps`,
     comment `@dependabot rebase` on the jsdom PR, merge it once green, and delete the group.
-  - **`PlaylistDetailPage.test.tsx` ~2615, `expect(bodyLen).toBeGreaterThan(0)`, passes without
-    the image.** On `main` (vitest 4.1.11, jsdom 30.0.1) the test server receives the 9-byte
-    text `"undefined"`, not the PNG (vitest issue 11294). The corrected line is
-    `expect(bodyLen).toBe(8)`, the 8-byte header the helper builds. It fails on vitest 5.0.1
-    (`expected 9 to be 8`) and passes on 5.0.2, so it lands with vitest 5.0.2 or later.
+    **2026-12-07:** 11336 closed 2026-09-28, fixed by vitest PR 11379, which vitest 5.0.3's
+    release notes list as "jsdom: Support Blob on jsdom 30.1". vitest 5.1.2 lands with PR #264;
+    the jsdom PR (#244) is next.
+  - ~~**`PlaylistDetailPage.test.tsx` ~2615, `expect(bodyLen).toBeGreaterThan(0)`, passes without
+    the image.**~~ — **CORRECTED on PR #264** (vitest 5.1.2): the line is now
+    `expect(bodyLen).toBe(8)`, the 8-byte header the helper builds. Mutation-tested: a 9-byte
+    helper fails it (`expected 9 to be 8`). On vitest 4.1.11 and 5.0.1 the server received the
+    9-byte text `"undefined"`, not the PNG (vitest issue 11294).
+
+- **Low: an unhandled request in a frontend test errors the request, not the test** (2026-12-07,
+  found porting PR #264 to msw 3). `onUnhandledFrame: "error"` (`src/test/setup.ts`) prints
+  `[MSW] Error` and rejects the request (msw 3.0.8 `on-unhandled-frame.ts:40-41, 64-71`). A
+  component that polls in the background catches that rejection, so the test still passes.
+  **True on main:** 452 such prints under CI's reporter across 12 test files. The biggest sources
+  are lyrics/backfill (141), artists/art/backfill (108), reorganize/status (67), and the two
+  artist-image settings probes (53 each). msw 3 adds one more: `ImportPage.test.tsx` "the
+  placeholder is a folder outside a default library" ends before its `/api/imports/active` lookup
+  is matched, so the next test's handlers get it. That test, the first under "live feed" (~:641),
+  has no handler for it (only the previous describe's `beforeEach`, ~:569, registers one), so it
+  goes unhandled and prints under the live-feed test's name. It is the file's only print, and the
+  live-feed test alone prints none. No test outcome changes today. Recorded, not built: a fix
+  that makes unhandled requests fail tests is new machinery and needs msw's own answer first
+  (`onUnhandledFrame` also accepts a callback). An agent's shell hides all of this: vitest 5
+  drops passing tests' logs there, so count with `--reporter=default`.
+- **Low: the production entry chunk is past Vite's 500 kB advisory** (2026-12-07, PR #264).
+  `npm run build` now warns "Some chunks are larger than 500 kB": the entry chunk grew from
+  497.90 kB on main to 504.04 kB with #264's bumps. It is a warning, not an error. Splitting the
+  bundle (route-level lazy imports) is a new mechanism, so it waits for a reason beyond the
+  advisory.
+- **Low: the analyzer runs ESLint 9.39.5 and TypeScript 6.0.3, the gate ESLint 10.15.0 and
+  TypeScript 5.9.3** (2026-12-07, PR #264). Analyzer 14.3's bundle declares both beside the
+  plugin versions `eslint.config.test.ts` pins. TypeScript majors are skipped by the owner's
+  choice (2026-09-26) while `openapi-typescript` peers `typescript: ^5.x`, so 6 waits with 7.
+  Measured: ESLint's core `no-empty-function`, under `sonar-mirror/no-empty-function`, is
+  logic-identical in 9.39.5 and 10.15.0. UNMEASURED: the rules driven by the TypeScript checker
+  (`prefer-optional-chain`, S6582's contextual-type arms) across 5.9 and 6.0. Not re-read at
+  analyzer 14.3: the S6819, S6478, S9020, S7780 and S6481 decorators, nor the two
+  deliberately-off notes (S7755, S6479); S6582's and S1186's were, and match. Minified ids change
+  between builds, so re-read them by logic, not by name. Recorded, not built.
 
 - ~~**Low: two bank-row shapes stop the boot with a traceback that names no file.**~~ — **CLOSED
   on PR #234** (2026-09-24). Security seat, 2026-09-24, on crafted row files: a `banked_at` with

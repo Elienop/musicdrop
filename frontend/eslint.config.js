@@ -68,6 +68,13 @@
 //   S6582  prefer-optional-chain        -> run RAW; Sonar adds six suppression arms
 //   S7755  prefer-at                    -> NOT ENABLED, see the "deliberately off" note
 //
+// The minified ids in these notes (`B$n`, `_0o`, `Wia` and the rest) are analyzer 13.4's
+// `server.cjs` names. Ids change between analyzer builds, so at another version find a
+// decorator by its logic, not its name. Only S6582's and S1186's decorators, with the
+// helpers they call, were re-read at 14.3 (2026-12-07): both match 13.4 token for token
+// apart from the names, and their notes give the 14.3 names too. The others have not been
+// re-read at 14.3.
+//
 // The two that stay knowingly unmirrored are S6582 and S9020, and the earlier summary of
 // both was wrong, so here is what the bundle actually says.
 //
@@ -81,7 +88,8 @@
 // conjunct is a `BinaryExpression` whose operator is one of `!== != < > <= >=` (note: `===`
 // and `==` are NOT in that set), both sides are member expressions on differently-spelled
 // objects, and both object types include `null | undefined`. Also: if the program has
-// neither `strict` nor `strictNullChecks`, Sonar runs the rule RAW.
+// neither `strict` nor `strictNullChecks`, Sonar runs the rule RAW. At 14.3 `B$n` is `zmi`,
+// `b(S)` is `x(C)` and `P$n` is `Jmi`; the six arms keep their letters.
 //
 // Why that accuracy matters, measured. On Dependabot PR #204 — which changes ONLY
 // `package.json` and `package-lock.json`, no source — this raw rule reports 3 errors it
@@ -153,9 +161,10 @@ import sonarjs from "eslint-plugin-sonarjs";
 import a11y from "eslint-plugin-jsx-a11y";
 import testingLibrary from "eslint-plugin-testing-library";
 // PINNED TO WHAT THE ANALYZER RUNS, not to what npm calls latest. `package/package.json`
-// inside the same bundle the decorator notes cite lists the exact plugin versions SonarJS
-// executes: `eslint-plugin-unicorn` 65.0.1, `eslint-plugin-react` 7.37.5,
-// `eslint-plugin-jsx-a11y` 6.10.2, `eslint-plugin-testing-library` 7.16.2. Tracking a
+// inside the analyzer's own bundle (14.3, re-read 2026-12-07) lists the exact plugin
+// versions SonarJS executes: `eslint-plugin-unicorn` 65.0.1, `eslint-plugin-react` 7.37.5,
+// `eslint-plugin-jsx-a11y` 6.10.2, `eslint-plugin-testing-library` 7.16.2, and
+// `@typescript-eslint/eslint-plugin` and `@typescript-eslint/parser` 8.71.2. Tracking a
 // newer major would silently make this gate a DIFFERENT linter from the one it mirrors —
 // unicorn 74, the current latest, is nine majors ahead and has already renamed rules the
 // sonarjs README still maps by their old ids (`no-array-for-each` -> `no-for-each`, S7728),
@@ -164,19 +173,19 @@ import testingLibrary from "eslint-plugin-testing-library";
 // prompt to re-read the bundle, not a routine bump.
 //
 // A MINOR can move a mirrored rule too, so the pin is asserted rather than trusted:
-// `eslint.config.test.ts` compares the four installed plugin versions against the ones the
+// `eslint.config.test.ts` compares the five installed plugin versions against the ones the
 // bundle declares and fails on any drift. The precedent is `propNamePattern`, the option
 // the S6478 mirror leans on — it arrived in a 7.3x minor, and the plugin's own default is
 // narrower. A caret admits exactly that kind of change silently.
 //
-// `typescript-eslint` is the fifth plugin behind a mirrored rule and is deliberately NOT
-// pinned this way: the repo floats `^8.68.0` while the bundle declares 8.67.0 (analyzer
-// 13.8, SonarQube 26.9, 2026-09-11; it declared 8.65.0 before that upgrade), backing both
-// `sonar-mirror/no-empty-function` and the raw `@typescript-eslint/prefer-optional-chain`.
-// Re-checked at each of those bundle versions — `dist/rules/no-empty-function.js` and
-// `dist/rules/prefer-optional-chain.js` are byte-identical to the installed 8.68.0 apart
-// from a trailing sourceMappingURL — so the divergence is real but inert. It is named here
-// because an unnamed divergence is the one nobody re-checks.
+// `typescript-eslint`, behind `sonar-mirror/no-empty-function` and the raw
+// `@typescript-eslint/prefer-optional-chain`, is the fifth, pinned the same way since
+// 2026-12-07 (analyzer 14.3, SonarQube 26.11). It floated apart from the bundle (8.67.0
+// at analyzer 13.8 / SonarQube 26.9, 8.65.0 before that), on a hand re-check that those two
+// rules' `dist/rules/` files had not changed. That check could not see the modules a rule
+// imports: the installed 8.70.0 already differed from the bundle's 8.71.2 in
+// `prefer-optional-chain-utils/analyzeChain.js`, and 8.74.0 changed `util/scopeUtils.js`,
+// while the two files showed no code change.
 //
 // One asymmetry the gate cannot express: S7780, S7776 and S7760 all register
 // `skipOnGeneratedSource: true`, and the analyzer skips them on any file the scanner tags
@@ -378,6 +387,9 @@ const a11yDecorated = {
 // direction: a stricter reading fails CI on code the server passes, and a looser one hands
 // back the family. (The other two halves, also measured: `onclick` reports — `^on[A-Z]` is
 // case-sensitive — and `makeNoopHandler` is exempt, since `/noop/i` is unanchored.)
+//
+// At 14.3, `Wia`/`yMf` are `Fqa`/`hpm`, `_Mf` is `Apm`, `lCn` is `pMn`, `Ei` is `ni`, and
+// `AMf` (below) is `gpm`.
 function reportOnlyNamedEmptyFunctionShapes(rule) {
   // Mirrors `lCn`. Note both halves: `^on[A-Z]` is anchored and case-SENSITIVE (so
   // `onclick` is still reported), `noop` is unanchored and case-INSENSITIVE (so

@@ -67,7 +67,7 @@ export default defineConfig({
     // code: the tests themselves, the vitest setup, the shadcn primitives under
     // components/ui, the generated API types and the bundle entry point.
     //
-    // @vitest/coverage-v8 peers on an EXACT vitest version (4.1.7 here), which
+    // @vitest/coverage-v8 peers on an EXACT vitest version (its own), which
     // is why package.json pins `vitest` exactly rather than with a caret — a
     // floating vitest against an exact coverage-v8 ERESOLVEs on the next patch.
     coverage: {

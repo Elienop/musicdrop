@@ -112,19 +112,20 @@ if (globalThis.localStorage === undefined) {
   });
 }
 
-beforeAll(() => server.listen({ onUnhandledRequest: "error" }));
+beforeAll(() => server.listen({ onUnhandledFrame: "error" }));
 afterEach(() => {
   cleanup();
   server.resetHandlers();
 });
-// A file's last test can leave 0 ms timers queued: cleanup() unmounting a
-// Radix overlay queues FocusScope's focus restore, and a query settling at the
-// end queues TanStack's notify flush. vitest tears jsdom down when the file
-// ends without waiting for them, so one can run after `window` is deleted and
-// Node's own CustomEvent is back, and the run exits 1 with every test passed
-// ("Failed to execute 'dispatchEvent' on 'EventTarget'", "window is not
-// defined"). One macrotask first lets them run while jsdom is still installed:
-// timers with the same delay fire in the order they were queued.
+// A file's last test can leave 0 ms timers queued: a query settling at the end
+// queues TanStack's notify flush. vitest tears jsdom down when the file ends
+// without waiting for them, so one can run after `window` is deleted, and the
+// run exits 1 with every test passed ("window is not defined"). One macrotask
+// first lets them run while jsdom is still installed: timers with the same
+// delay fire in the order they were queued. (Radix FocusScope's focus restore,
+// queued by cleanup(), was the other source, "Failed to execute 'dispatchEvent'
+// on 'EventTarget'", until radix-ui 1.8.0 captured `CustomEvent` and
+// `ownerDocument` before its timer.)
 afterAll(async () => {
   await new Promise((resolve) => setTimeout(resolve, 0));
   server.close();
