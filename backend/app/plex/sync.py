@@ -96,10 +96,13 @@ _MARKER_PREFIX = "MusicDrop-id:"
 # (``base.py:334-335``), so 100 keys of up to eight digits stay under 1 KB. The
 # push that follows still sends its keys in one ``uri=`` (``playlist.py:255-267``,
 # ``:372-383``), so this is not the sync's largest request.
-# Assumes one chunk is one page, which holds at plexapi's default page size
-# (``X_PLEX_CONTAINER_SIZE`` = 100, ``__init__.py:23``). A smaller configured
-# page size, on a server that omits ``totalSize``, would end the read after the
-# first page (``base.py:353-377``) and the rest of the chunk would read as hidden.
+# Assumes one chunk is one page: plexapi's default page size is 100
+# (``X_PLEX_CONTAINER_SIZE``, ``__init__.py:23``), and read as a restricted user
+# PMS reports the FILTERED count as ``totalSize`` (measured 2026-12-07: 99
+# visible of 100 keys -> ``totalSize=99``; page 2 an empty 200), so plexapi
+# stops after one page (``base.py:353-377``). A smaller configured page size, on
+# a server that omits ``totalSize``, would end the read early and the rest of
+# the chunk would read as hidden.
 _VISIBILITY_CHUNK = 100
 
 

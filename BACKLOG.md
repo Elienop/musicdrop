@@ -782,11 +782,12 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   user's push is cut to what Plex shows that account: a batched metadata read made AS the user
   (`_visible_keys`, `app/plex/sync.py`), one GET per 100 distinct keys. A mixed batch answers 200
   with only the visible keys; a batch whose keys are all hidden answers 404, which reads as "none
-  of these" (both measured on the live install). Hidden tracks are reported with the per-account
-  miss reason `not_shared`: the sync is `partial`, or `empty` when the share hides every match,
-  and an existing copy is then left as is. The admin skips the read. The playlist page shows
-  "N not shared" on that account's line and a "Not shared with <name>" chip on each hidden row,
-  whose tooltip says the share in Plex is what changes it. Nothing in Plex is labelled. Accepted:
+  of these" (measured on the live install, the all-hidden case with a one-key batch). Hidden
+  tracks are reported with the per-account miss reason `not_shared`: the sync is `partial`, or
+  `empty` when the share hides every match, and an existing copy is then left as is. The admin
+  skips the read. The playlist page shows "N not shared" on that account's line and a "Not
+  shared with <name>" chip on each hidden row it carries (up to 200 per account), whose tooltip
+  says the share in Plex is what changes it. Nothing in Plex is labelled. Accepted:
   any 404 on that read means "none of these", so a 404 with another cause (a misbehaving reverse
   proxy) would report that chunk not shared and drop it from that account's copy until the next
   sync; the admin's copy never goes through it. Follow-ups are the next entries. Original record:
@@ -828,9 +829,12 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   overridable by `PLEXAPI_PLEXAPI_CONTAINER_SIZE`). Measured against a stand-in server: page size
   50, plus a server that reports only `size` and not `totalSize`, returned 50 of 100 keys with no
   error, and the other 50 would read as `not_shared` on every non-admin copy. Neither condition
-  holds in the shipped image, and whether Plex omits `totalSize` there could not be confirmed.
-  Fix shape, one corrected line: pass `container_size=len(chunk)` on that read (a `fetchItems`
-  keyword, `base.py:248`), and teach the test fake the keyword.
+  holds here. Measured on the live install the same day, as the restricted account: a 100-key
+  read (99 visible, 1 hidden) answers `size=99 totalSize=99`, the FILTERED count, and page 2
+  answers an empty 200, so plexapi stops after one page and no partly visible chunk can read as
+  hidden. Fix shape if a server ever omits `totalSize`: pass `container_size=len(chunk) + 1` on
+  that read (a `fetchItems` keyword, `base.py:248`) so a chunk is always one page, and teach the
+  test fake the keyword.
 - **Low: "Not shared with 2 accounts" names the accounts only on hover** (2026-12-07, UI/UX seat).
   The chip is `aria-hidden` and the names live in its `title`; a screen reader hears them through
   the sr-only text, but a touch or keyboard user cannot reach them. With three or more accounts
