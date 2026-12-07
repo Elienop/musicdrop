@@ -24,7 +24,7 @@ import pytest
 from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.testclient import TestClient
-from httpx import Response
+from httpx2 import Response
 from starlette.types import Message, Receive, Scope, Send
 
 from app.auth.gate import (

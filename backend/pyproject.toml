@@ -2,7 +2,7 @@
 name = "musicdrop"
 version = "0.1.0"
 description = "A self-hosted web UI for beets — browse your music library, run tagging & enrichment, and build Plex-compatible playlists."
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.141.1",
     "uvicorn[standard]>=0.52.1",
@@ -21,9 +21,18 @@ dependencies = [
 dev = [
     "mypy>=2.3.0",
     "ruff>=0.16.2",
-    "pytest>=9.1.1",
+    # Not 9.2.0: its monkeypatch.setattr no longer restores an attribute on an object
+    # with its own __setattr__, such as app.state. undo() deletes it instead, raises
+    # KeyError when the attribute is already gone, and stops part-way, which leaks the
+    # same test's earlier patches (pytest#15099). Reverted on the 9.2.x branch only
+    # (pytest#15403); pytest's main still has it while #15099 is open. Drop the
+    # exclusion once the floor is 9.2.1, and check any 9.3 against #15099 first.
+    "pytest>=9.1.1,!=9.2.0",
     "pytest-cov>=7.1.0",
     "respx>=0.23.1",
+    # Starlette 1.10's TestClient is built on httpx2: without it mypy sees every
+    # test-client call as Any and the suite warns. The app itself still uses httpx.
+    "httpx2>=2.17.0",
 ]
 
 [tool.uv]

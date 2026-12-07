@@ -22,7 +22,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-import httpx
+import httpx2
 import pytest
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -87,7 +87,7 @@ def _directives(policy: str) -> dict[str, list[str]]:
     return out
 
 
-def _assert_stamped(response: httpx.Response, *, csp: str) -> None:
+def _assert_stamped(response: httpx2.Response, *, csp: str) -> None:
     """Every response carries the five headers, exactly once each."""
     assert response.headers.get_list("x-content-type-options") == ["nosniff"]
     assert response.headers.get_list("x-frame-options") == ["DENY"]

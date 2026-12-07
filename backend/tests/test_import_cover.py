@@ -2,7 +2,7 @@ import time
 
 import pytest
 from fastapi.testclient import TestClient
-from httpx import Response
+from httpx2 import Response
 
 from app.import_jobs.fakes import FakeImportRunner
 from app.import_jobs.registry import reset_registry

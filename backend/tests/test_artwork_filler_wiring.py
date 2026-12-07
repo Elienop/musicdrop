@@ -123,8 +123,11 @@ def test_the_filler_notification_publishes_an_art_changed_event(
             published.append(scope)
 
     _pin_settings_at(tmp_path, monkeypatch)
-    with TestClient(main_mod.app):
-        monkeypatch.setattr(main_mod.app.state, "event_broker", _Broker(), raising=False)
+    # Undone INSIDE the lifespan, before its shutdown deletes the broker. Undone at
+    # test teardown instead, the patch put the lifespan's broker back afterwards,
+    # leaking one whose loop is closed into later tests until the next lifespan.
+    with TestClient(main_mod.app), monkeypatch.context() as mp:
+        mp.setattr(main_mod.app.state, "event_broker", _Broker(), raising=False)
         main_mod.app.state.artist_image_filler._notify()
     assert published == [None]  # UNSCOPED: the asset is keyed by normalized name
 

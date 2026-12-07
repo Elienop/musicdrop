@@ -4054,6 +4054,39 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   to the UA outline, while `styles.css:191-208` calls `focus-ring` this app's one dialect. Belongs
   with the pending global focus-ring decision, which is the owner's.
 
+- ~~**Low: vulnerable transitive backend packages went unflagged**~~ — **CLOSED on PR #259**
+  (2026-12-07, from its security seat). Dependabot's uv lane updates only the direct dependencies
+  in `backend/pyproject.toml`, and Dependabot alerts were off for the repo. certifi trusted the
+  compromised emSign intermediates (Medium here: the Plex token and API keys ride those
+  connections). Starlette 1.1.0 skipped the field limits on urlencoded forms (operator-only
+  reach). urllib3, anyio and soupsieve had Lows. PR #259 moved all five (owner: fold them in).
+  Starlette 1.10's test client needs `httpx2`, now a dev dependency, which moved the shared `idna`
+  to 3.20. The owner turned on Dependabot alerts and security updates the same day, chosen over
+  widening the weekly lane: `gh api repos/Elienop/musicdrop/vulnerability-alerts` answers 204, and
+  the dependency graph reads `backend/uv.lock` down to the transitive packages. soupsieve 2.10
+  stayed in the lock for Python 3.11.0–3.11.4 until the owner raised the floor to 3.12, which is
+  what the image, CI and the dev venv run. ruff's, mypy's and Sonar's targets still say 3.11.
+- **Low: `make_thumb` opens images with every Pillow plugin** (2026-12-07, PR #259's security
+  seat; recorded, not built). Uploads and fetched URLs are sniffed to four formats first, but album
+  art files and art embedded in downloaded tracks reach `make_thumb` (`app/artwork/thumbs.py:57`)
+  unsniffed, so all 47 decoders face third-party bytes. Pillow 13.0.0 (PR #259) fixed the 42 known
+  advisories; one was measured here, an XBM regex that stalled the server (7.66 s on 12.3.0, none
+  on 13.0.0). Pillow's own answer is `Image.open(..., formats=[...])` (`PIL/Image.py:3600`). The
+  cost: TIFF and BMP covers would lose their WebP thumbnail. Owner's call.
+- **Low: a chunked request body on a pre-login route is read in full** (2026-12-07, PR #259's
+  security seat; recorded, not built). `BodySizeLimitMiddleware` (`app/body_limit.py`) refuses
+  only a declared `Content-Length`, and its docstring leaves chunked bodies to a reverse proxy's
+  `client_max_body_size`. The result was the same on Starlette 1.1.0 and 1.10.0: a chunked
+  30 MiB POST to `/api/auth/login` with no session was read whole, then answered 422. Anyone
+  who can reach the port can do this before logging in. Only availability is at risk. Not
+  probed: `/api/auth/setup` and the slskd webhook, the other exempt routes that take a body.
+  Engine answer: Starlette 1.6 added `RequestBodyLimitMiddleware`
+  (`starlette/middleware/body_limit.py:30-122` in 1.10.0), which also counts streamed bytes.
+  FastAPI 0.162 has no `max_body_size`, so `app.add_middleware` is the only way to use it.
+  Wrapped around the app at our 25 MiB cap, it answered 413 one chunk past the cap. Open
+  question: should it replace our middleware or sit beside it? A replacement must keep the
+  three CORS pins in `tests/test_body_limit.py:92-117`.
+
 ## Accepted residuals and deliberate decisions (not work)
 
 Nothing in this section is a task. Each item was decided, with its reasoning, and is kept
