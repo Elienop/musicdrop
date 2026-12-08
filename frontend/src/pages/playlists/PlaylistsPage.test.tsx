@@ -263,7 +263,7 @@ describe("PlaylistsPage", () => {
       ),
     );
     renderWithProviders(<PlaylistsPage />);
-    expect(await screen.findByText("1 target needs attention")).toBeInTheDocument();
+    expect(await screen.findByText("1 account needs attention")).toBeInTheDocument();
     expect(screen.queryByText(words)).not.toBeInTheDocument();
     expect(screen.queryByText("Synced")).not.toBeInTheDocument();
   });
@@ -308,7 +308,7 @@ describe("PlaylistsPage", () => {
       ),
     );
     renderWithProviders(<PlaylistsPage />);
-    expect(await screen.findByText("1 target needs attention")).toBeInTheDocument();
+    expect(await screen.findByText("1 account needs attention")).toBeInTheDocument();
     expect(screen.queryByText("2 not on the Plex copy")).not.toBeInTheDocument();
   });
 
@@ -344,7 +344,7 @@ describe("PlaylistsPage", () => {
       ),
     );
     renderWithProviders(<PlaylistsPage />);
-    expect(await screen.findByText("2 targets need attention")).toBeInTheDocument();
+    expect(await screen.findByText("2 accounts need attention")).toBeInTheDocument();
   });
 
   test("an out-of-date playlist beats its ok status", async () => {

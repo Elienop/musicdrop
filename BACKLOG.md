@@ -874,6 +874,20 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   seat; predates this branch). An un-friended account is retried, and fails, on every sync, and
   its entry is kept on every de-target. Dropping it automatically is not safe as is: "not listed"
   can also be a partial plex.tv answer.
+  - **The playlist page hides it too** (2026-12-08, code seat on `feat/plex-owner-optional`). A
+    copy whose removal keeps failing reads "Next sync removes its copy" for ever, and nothing says
+    the last try failed. An account Plex no longer lists has no row at all, yet its entry still
+    counts as a copy, so Sync stays on with nothing ticked.
+- **Low: the Sync button drops keyboard focus when it disables itself** (2026-12-08, UI/UX seat;
+  older than `feat/plex-owner-optional`, which adds a case: a removal-only sync leaves it
+  disabled). Fix shape: the app's `aria-disabled` idiom (`ReorganizeControl`).
+- **Low: the 502 "Couldn't remove the Plex copy." shows as the generic sync error** (2026-12-08,
+  UI/UX seat). The server's sentence is dropped, so the user is not told it was the removal.
+- **Low: the "Tick a Plex account first." match has no drift guard** (2026-12-08, code seat). The
+  playlist page reads that 409 by its exact words, and the frontend and backend tests each pin
+  their own copy of the sentence, so a reworded backend reads as "Connect Plex" again.
+- **Low: a smart-playlist failure can be the row badges' source** (2026-12-08, code seat). It keeps
+  its tally and misses, so it can rank first and drop the "In Plex once" badges. Barely reachable.
 - **Unmeasured: managed Plex Home users** (2026-12-08). Since `feat/plex-owner-optional` they are
   found by id (plexapi's lookup never found one by id: no username or email), but whether plex.tv
   issues one a token for this server is unmeasured, so they are not known to sync end to end.

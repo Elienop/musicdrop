@@ -178,7 +178,8 @@ function seesWholePlaylist(state: PlexTargetState): boolean {
 }
 
 /** The recorded target whose copy of the shared resolution is trustworthy: the
- * first one carrying a non-zero tally, read in this order — the owner (named
+ * first one carrying a non-zero tally. Accounts the record still ticks come
+ * before accounts it no longer ticks, and within each group: the owner (named
  * explicitly, because a numeric Plex user id sorts ahead of "admin" in a JS
  * object), then any account that saw the whole playlist, then the rest. One
  * library scan serves every target, so every target that went through carries
@@ -191,19 +192,27 @@ function seesWholePlaylist(state: PlexTargetState): boolean {
  * misses instead of zeros — zeroing would say "nothing matched", a different
  * diagnosis from the playlist being smart.
  *
- * The middle rank is for the row badges: a restricted account's list holds a
+ * Both orderings are for the row badges. A restricted account's list holds a
  * repeat its share hides as two `not_shared` rows rather than one
- * `duplicate_collapsed`, so with the owner unticked (or failed) the badges are
- * read off an account that saw everything whenever one exists.
+ * `duplicate_collapsed`, so the badges are read off an account that saw
+ * everything whenever one exists. And an unticked account's entry outlives its
+ * copy when the removal is not confirmed: the server keeps it, tally and all,
+ * with an EMPTY miss list (owner included), which would read as "nothing
+ * missed" and wipe every badge, so it ranks after every ticked account.
  * Null when nothing carries a tally: every target failed, or the record
  * predates the tally entirely. */
 function resolvedTargetState(playlist: PlaylistDetail) {
   const entries = Object.entries(playlist.plex ?? {});
+  const ticked = (key: string) =>
+    key === "admin" ? playlist.sync_to_owner : playlist.target_plex_users.includes(key);
   const rank = ([key, state]: [string, PlexTargetState]) => {
+    let within = 2;
     if (key === "admin") {
-      return 0;
+      within = 0;
+    } else if (seesWholePlaylist(state)) {
+      within = 1;
     }
-    return seesWholePlaylist(state) ? 1 : 2;
+    return (ticked(key) ? 0 : 3) + within;
   };
   // The sort is stable, so accounts of one rank keep their record order.
   const ordered = [...entries].sort((a, b) => rank(a) - rank(b));
@@ -271,6 +280,13 @@ interface NotSharedChip {
 
 const nameList = new Intl.ListFormat("en", { type: "conjunction" });
 
+/** What lets the track through, lightest first: a label on the album (what
+ * fixed the live install's label-filtered account), or a change to the
+ * share(s). */
+function shareRemedy(count: number): string {
+  return `Change the album's labels or the ${plural(count, "share")} in Plex.`;
+}
+
 /** The chip for one track hidden from `users.length` accounts. A user is null
  * when the Plex user list has not loaded, failed, or no longer lists that
  * account: the chip then counts accounts instead, because a raw Plex user id
@@ -287,10 +303,10 @@ function notSharedChip(users: ReadonlyArray<PlexUser | null>): NotSharedChip {
   let title: string;
   if (count === 1) {
     const whose = allNamed ? `${names[0]}'s` : "An account's";
-    title = `${whose} Plex share hides this track's album. Change the share in Plex to include it.`;
+    title = `${whose} Plex share hides this track's album. ${shareRemedy(count)}`;
   } else {
     const whom = allNamed ? nameList.format(names) : `${count} accounts`;
-    title = `The Plex shares for ${whom} hide this track's album. Change the shares in Plex to include it.`;
+    title = `The Plex shares for ${whom} hide this track's album. ${shareRemedy(count)}`;
   }
   const filtered = known.some(
     (user) => user.labels.length > 0 || user.excluded_labels.length > 0,
@@ -557,12 +573,19 @@ function isNothingToSync(err: unknown): boolean {
 
 /** What the owner's row is called while `/api/plex/users` has not answered
  * (loading, failed, or Plex not connected). The row itself never waits on the
- * list: it is bound to `sync_to_owner`, which the playlist carries. */
+ * list: it is bound to `sync_to_owner`, which the playlist carries. Inside a
+ * sentence (the announcements) it is lowercased: "Unticked your account". */
 const OWNER_FALLBACK_NAME = "Your account";
 
 /** An unticked account that still has a recorded copy: the next sync removes
- * it (the server de-targets every recorded account that is not ticked). */
-const REMOVED_AT_NEXT_SYNC: SyncStatus = { label: "Copy removed at next sync", tone: "warning" };
+ * it (the server de-targets every recorded account that is not ticked). Leads
+ * with the trigger, because the copy is still there until then. */
+const REMOVED_AT_NEXT_SYNC: SyncStatus = { label: "Next sync removes its copy", tone: "warning" };
+
+/** The hint beside the account boxes when there is nothing for Sync to do —
+ * shown when the page knows it (Sync disabled) and when the server's 409 says
+ * so, in the same quiet words either way. */
+const TICK_AN_ACCOUNT = "Tick an account to sync.";
 
 /** Debounce window for coalescing a rapid burst of Plex target toggles into one
  * save (so a flurry of checkbox clicks collapses to a single PATCH). */
@@ -639,16 +662,13 @@ function PlexUsersErrorLine({
 }
 
 /** A failed sync, in three kinds: nothing ticked and nothing left to remove
- * (the server's own sentence), Plex not connected (point at Settings), and
- * everything else — a 502 included, the one that says a removal did not land —
- * as the generic retry. */
+ * (no banner: the quiet `TICK_AN_ACCOUNT` hint beside the boxes says it, as
+ * it does when the page knew first), Plex not connected (point at Settings),
+ * and everything else — a 502 included, the one that says a removal did not
+ * land — as the generic retry. */
 function SyncErrorBanner({ error }: Readonly<{ error: unknown }>) {
   if (isNothingToSync(error)) {
-    return (
-      <StatusBanner tone="destructive" icon={ErrorIcon}>
-        {NOTHING_TO_SYNC}
-      </StatusBanner>
-    );
+    return null;
   }
   if (isPlexNotConfigured(error)) {
     return (
@@ -762,6 +782,7 @@ function PlexTargetRow({
   playlist: PlaylistDetail;
   onToggle: () => void;
 }>) {
+  const statusId = useId();
   let status: SyncStatus | null = null;
   if (checked) {
     status = syncStatus(state, playlist, "Not synced yet");
@@ -769,12 +790,26 @@ function PlexTargetRow({
     status = REMOVED_AT_NEXT_SYNC;
   }
   return (
-    <li className="flex items-center justify-between gap-3 text-sm">
-      <label className="flex items-center gap-2">
-        <Checkbox checked={checked} onCheckedChange={onToggle} aria-label={name} />
-        <span className="font-medium">{name}</span>
+    // `items-start` with the box in a one-line-tall slot (StatusLine's recipe):
+    // a name with no break point (`wrap-anywhere`) may wrap at 375px, and the
+    // box stays beside its first line instead of drifting to the middle.
+    <li className="flex items-start justify-between gap-3 text-sm">
+      <label className="flex min-w-0 cursor-pointer items-start gap-2">
+        <span className="flex h-lh shrink-0 items-center">
+          <Checkbox
+            checked={checked}
+            onCheckedChange={onToggle}
+            aria-label={name}
+            aria-describedby={status ? statusId : undefined}
+          />
+        </span>
+        <span className="font-medium wrap-anywhere">{name}</span>
       </label>
-      {status && <StatusLine status={status} />}
+      {status && (
+        <span id={statusId}>
+          <StatusLine status={status} />
+        </span>
+      )}
     </li>
   );
 }
@@ -804,15 +839,15 @@ function PlexTargetList({
   toggleOwner: (name: string) => void;
 }>) {
   const users = plexUsers.data?.users ?? [];
-  const ownerName = users.find((user) => user.owner)?.name ?? OWNER_FALLBACK_NAME;
+  const ownerName = users.find((user) => user.owner)?.name;
   return (
     <ul className="flex flex-col gap-2">
       <PlexTargetRow
-        name={ownerName}
+        name={ownerName ?? OWNER_FALLBACK_NAME}
         checked={ownerChecked}
         state={playlist.plex?.admin}
         playlist={playlist}
-        onToggle={() => toggleOwner(ownerName)}
+        onToggle={() => toggleOwner(ownerName ?? OWNER_FALLBACK_NAME.toLowerCase())}
       />
       {plexUsers.isError ? (
         <PlexUsersErrorLine
@@ -838,25 +873,30 @@ function PlexTargetList({
 }
 
 /** What the live region says when an account is ticked or unticked. Unticking
- * one that has a copy says what the row now shows: the next sync removes it. */
+ * one that has a copy says what the row now shows: the next sync removes it
+ * ("Unticked", so the sentence does not say "remove" twice). */
 function toggleAnnouncement(name: string, wasChecked: boolean, hasCopy: boolean): string {
   if (!wasChecked) {
     return `Added ${name} to Plex sync`;
   }
   return hasCopy
-    ? `Removed ${name} from Plex sync. ${REMOVED_AT_NEXT_SYNC.label}`
+    ? `Unticked ${name}. ${REMOVED_AT_NEXT_SYNC.label}`
     : `Removed ${name} from Plex sync`;
 }
 
 /** What the live region says after a sync. With the owner ticked it is the
  * owner's copy, in the words its row shows. With the owner unticked it is the
  * playlist's whole Plex state, in the list row's aggregate (read on the detail
- * wire); and when no copy is left at all, the sync's one job was removing them. */
-function syncOutcomeLabel(updated: PlaylistDetail): string {
+ * wire); and when no copy is left at all, the sync's one job was removing the
+ * `copiesBefore` copies recorded when it started. */
+function syncOutcomeLabel(updated: PlaylistDetail, copiesBefore: number): string {
   if (updated.sync_to_owner) {
     return syncStatus(updated.plex?.admin, updated, "Not synced to Plex").label;
   }
-  return playlistSyncStatus(updated, "detail")?.label ?? "Copies removed";
+  return (
+    playlistSyncStatus(updated, "detail")?.label ??
+    `${copiesBefore} ${plural(copiesBefore, "copy", "copies")} removed`
+  );
 }
 
 export function PlaylistDetailPage() {
@@ -952,20 +992,41 @@ function PlaylistDetailView({ playlist }: Readonly<{ playlist: PlaylistDetail }>
   const targetsDirty = useRef(false); // a change is scheduled or mid-save
   const targetsInFlight = useRef(false); // a PATCH is currently running
   const targetsTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The same "scheduled or mid-save" fact as `targetsDirty`, as render state:
+  // Sync is unavailable while it holds, because the server would sync the
+  // ticks it last SAVED, not the boxes on screen (an owner re-ticked during
+  // the debounce had its copy deleted that way).
+  const [targetsUnsaved, setTargetsUnsaved] = useState(false);
+  const markTargetsDirty = (dirty: boolean) => {
+    targetsDirty.current = dirty;
+    setTargetsUnsaved(dirty);
+  };
+  // The playlist as last rendered, for the save's error arm, which runs after
+  // the render that scheduled it.
+  const playlistRef = useRef(playlist);
+  playlistRef.current = playlist;
+
+  /** Show the server's SAVED ticks: the boxes and the desired set both. */
+  function reseedTargets(saved: PlaylistDetail) {
+    const fromServer = new Set(saved.target_plex_users);
+    desiredTargets.current = fromServer;
+    setTargetIds(fromServer);
+    desiredOwner.current = saved.sync_to_owner;
+    setOwnerChecked(saved.sync_to_owner);
+  }
 
   // Re-seed the optimistic set from the server ONLY when we've no change of our
   // own outstanding. Otherwise a settle/refetch that lands a stale subset would
   // revert a checkbox the user just toggled (the dropped-target bug). Once our
   // save is fully persisted (targetsDirty cleared) the next refetch reseeds.
+  // A FAILED save reseeds from its own error arm (`flushTargets`): its settle
+  // refetch returns equal data, which TanStack's structural sharing hands back
+  // as the same references, so this effect does not re-run for it.
   useEffect(() => {
     if (targetsDirty.current) {
       return;
     }
-    const fromServer = new Set(playlist.target_plex_users);
-    desiredTargets.current = fromServer;
-    setTargetIds(fromServer);
-    desiredOwner.current = playlist.sync_to_owner;
-    setOwnerChecked(playlist.sync_to_owner);
+    reseedTargets(playlistRef.current);
   }, [playlist.target_plex_users, playlist.sync_to_owner]);
 
   // Drop any pending debounce on unmount.
@@ -1040,17 +1101,29 @@ function PlaylistDetailView({ playlist }: Readonly<{ playlist: PlaylistDetail }>
     setTargets.mutate(
       { targetPlexUsers: sending, syncToOwner: sendingOwner },
       {
-      onSettled: () => {
-        targetsInFlight.current = false;
-        if (
-          sameSet(desiredTargets.current, new Set(sending)) &&
-          desiredOwner.current === sendingOwner
-        ) {
-          targetsDirty.current = false; // server caught up — reseed may resume
-        } else {
-          flushTargets(); // desired moved on mid-flight — converge with another save
-        }
-      },
+        onSettled: (_saved, error) => {
+          targetsInFlight.current = false;
+          if (error) {
+            // The save failed, so the server still holds what it held: show
+            // that, and drop any later toggle waiting behind this one. A box
+            // left ticked over a saved "unticked" is what a Sync then acts on.
+            if (targetsTimer.current) {
+              clearTimeout(targetsTimer.current);
+              targetsTimer.current = null;
+            }
+            markTargetsDirty(false);
+            reseedTargets(playlistRef.current);
+            return;
+          }
+          if (
+            sameSet(desiredTargets.current, new Set(sending)) &&
+            desiredOwner.current === sendingOwner
+          ) {
+            markTargetsDirty(false); // server caught up — reseed may resume
+          } else {
+            flushTargets(); // desired moved on mid-flight — converge with another save
+          }
+        },
       },
     );
   }
@@ -1059,7 +1132,7 @@ function PlaylistDetailView({ playlist }: Readonly<{ playlist: PlaylistDetail }>
    * the final set. Marks the target set dirty up front so the reseed effect
    * won't clobber the in-progress change. */
   function scheduleTargetSave() {
-    targetsDirty.current = true;
+    markTargetsDirty(true);
     if (targetsTimer.current) {
       clearTimeout(targetsTimer.current);
     }
@@ -1254,9 +1327,12 @@ function PlaylistDetailView({ playlist }: Readonly<{ playlist: PlaylistDetail }>
   // is any recorded account, not only those with a ratingKey: the server
   // de-targets every recorded entry. Read off the optimistic ticks, so the
   // button follows the boxes the moment they change.
-  const nothingToSync =
-    !ownerChecked && targetIds.size === 0 && Object.keys(playlist.plex ?? {}).length === 0;
+  const recordedCopies = Object.keys(playlist.plex ?? {}).length;
+  const nothingToSync = !ownerChecked && targetIds.size === 0 && recordedCopies === 0;
   const nothingToSyncId = useId();
+  // The same hint when the server's 409 said it first (the page's record was
+  // stale): the quiet words beside the boxes, not a red alert.
+  const showTickHint = nothingToSync || (sync.isError && isNothingToSync(sync.error));
 
   return (
     <section className="flex flex-col gap-6" aria-label="Playlist">
@@ -1353,7 +1429,8 @@ function PlaylistDetailView({ playlist }: Readonly<{ playlist: PlaylistDetail }>
           <Button
             variant="outline"
             size="sm"
-            onClick={() =>
+            onClick={() => {
+              const copiesBefore = recordedCopies;
               sync.mutate(undefined, {
                 // Announce the real outcome (synced / N not in Plex / no
                 // matching tracks) instead of a blanket "complete" — derived
@@ -1362,7 +1439,7 @@ function PlaylistDetailView({ playlist }: Readonly<{ playlist: PlaylistDetail }>
                 // did not adds nothing, so the healthy case is announced in
                 // exactly the words it always was.
                 onSuccess: (updated) => {
-                  const label = syncOutcomeLabel(updated);
+                  const label = syncOutcomeLabel(updated, copiesBefore);
                   const note = matchAnnouncement(matchBreakdown(updated));
                   // Exactly one full stop at the seam. Most labels are
                   // fragments ("Synced") that need one; a server-authored error
@@ -1372,9 +1449,11 @@ function PlaylistDetailView({ playlist }: Readonly<{ playlist: PlaylistDetail }>
                   const head = label.endsWith(".") ? label : `${label}.`;
                   announce(note ? `Plex sync: ${head} ${note}` : `Plex sync: ${label}`);
                 },
-              })
-            }
-            disabled={sync.isPending || nothingToSync}
+              });
+            }}
+            // Also unavailable while a tick change is unsaved or mid-save: the
+            // server syncs the ticks it has SAVED, not the boxes on screen.
+            disabled={sync.isPending || nothingToSync || targetsUnsaved}
             aria-describedby={nothingToSync ? nothingToSyncId : undefined}
           >
             {sync.isPending ? (
@@ -1438,7 +1517,7 @@ function PlaylistDetailView({ playlist }: Readonly<{ playlist: PlaylistDetail }>
       {sync.isError && <SyncErrorBanner error={sync.error} />}
       {setTargets.isError && (
         <StatusBanner tone="destructive" icon={ErrorIcon}>
-          Couldn&rsquo;t save the Plex targets. Try again.
+          Couldn&rsquo;t save the Plex accounts. Try again.
         </StatusBanner>
       )}
 
@@ -1455,11 +1534,12 @@ function PlaylistDetailView({ playlist }: Readonly<{ playlist: PlaylistDetail }>
           toggleTarget={toggleTarget}
           toggleOwner={toggleOwner}
         />
-        {/* Why "Sync to Plex" is disabled, beside the boxes that change it
-            (and named by the button's aria-describedby). */}
-        {nothingToSync && (
+        {/* Why "Sync to Plex" is disabled (or why the server refused it),
+            beside the boxes that change it, and named by the button's
+            aria-describedby. */}
+        {showTickHint && (
           <p id={nothingToSyncId} className="text-muted-foreground text-sm">
-            Tick an account to sync.
+            {TICK_AN_ACCOUNT}
           </p>
         )}
         {/* Sits below the per-target list because it describes the one library
@@ -1716,12 +1796,13 @@ function sameRowProps(prev: PlaylistTrackRowProps, next: PlaylistTrackRowProps):
  * allows or excludes when that is known, else carries the sentence itself.
  *
  * Names and labels come from Plex and may hold anything, markup or right-to-
- * left text included: they are rendered as React text, never as HTML, and each
- * sits in a `<bdi>` so one in another direction cannot reorder the words
- * around it. */
+ * left text included: they are rendered as React text, never as HTML. In the
+ * popover's account list each name and label sits in a `<bdi>`, so one in
+ * another direction cannot reorder the words around it. The chip's label and
+ * the sentence (the description, and the popover when no filter is known) are
+ * plain strings and NOT isolated. */
 function NotSharedChipButton({ chip }: Readonly<{ chip: NotSharedChip }>) {
   const descriptionId = useId();
-  const shares = chip.accounts?.length === 1 ? "share" : "shares";
   return (
     <>
       <Popover>
@@ -1729,11 +1810,16 @@ function NotSharedChipButton({ chip }: Readonly<{ chip: NotSharedChip }>) {
           {/* Capped, unlike the miss badge: an account name can be an email
               of any length, and Badge's `whitespace-nowrap` would widen the
               Title column until the row's actions scroll off (measured at
-              768px). The label truncates; the popover carries it whole. */}
+              768px). The label truncates; the popover carries it whole.
+              Badge's outline variant hovers only as a link and keeps the
+              browser outline beside its own focus ring, so a button chip
+              adds its hover wash and drops the outline; `min-h-6` makes it
+              the 24px target the app's controls keep (a `before:` hit area
+              would be clipped by Badge's `overflow-hidden`). */}
           <Badge
             asChild
             variant="outline"
-            className="border-warning text-warning max-w-48 shrink-0 text-xs font-normal"
+            className="border-warning text-warning hover:bg-warning/10 max-w-48 min-h-6 shrink-0 text-xs font-normal outline-none"
           >
             <button type="button" aria-describedby={descriptionId}>
               <span className="truncate">{chip.label}</span>
@@ -1761,9 +1847,7 @@ function NotSharedChipButton({ chip }: Readonly<{ chip: NotSharedChip }>) {
                   </li>
                 ))}
               </ul>
-              <p className="text-muted-foreground">
-                Change the {shares} in Plex to include this album.
-              </p>
+              <p className="text-muted-foreground">{shareRemedy(chip.accounts.length)}</p>
             </>
           ) : (
             <p className="break-words">{chip.title}</p>
@@ -1778,27 +1862,32 @@ function NotSharedChipButton({ chip }: Readonly<{ chip: NotSharedChip }>) {
 }
 
 /** What one account's share filter allows or excludes, as the tail of its
- * line: " — allows only label “X”; excludes label “Y”". Nothing when the share
- * has no Music filter we know of. */
+ * line: " — allows only label “X”; excludes label “Y”". With no Music filter we
+ * know of (it may hide the album some other way), the tail says only that the
+ * share hides it. Repeats are dropped BEFORE counting, so `["A", "A"]` reads
+ * "label “A”", not "labels". */
 function ShareFilter({
   labels,
   excluded,
 }: Readonly<{ labels: readonly string[]; excluded: readonly string[] }>) {
-  if (labels.length === 0 && excluded.length === 0) {
-    return null;
+  const allowed = [...new Set(labels)];
+  const blocked = [...new Set(excluded)];
+  if (allowed.length === 0 && blocked.length === 0) {
+    return <span className="text-muted-foreground"> — share hides it</span>;
   }
   return (
     <span className="text-muted-foreground">
       {" — "}
-      {labels.length > 0 && (
+      {allowed.length > 0 && (
         <>
-          allows only {plural(labels.length, "label")} <QuotedLabels labels={labels} joiner="or" />
+          allows only {plural(allowed.length, "label")}{" "}
+          <QuotedLabels labels={allowed} joiner="or" />
         </>
       )}
-      {labels.length > 0 && excluded.length > 0 && "; "}
-      {excluded.length > 0 && (
+      {allowed.length > 0 && blocked.length > 0 && "; "}
+      {blocked.length > 0 && (
         <>
-          excludes {plural(excluded.length, "label")} <QuotedLabels labels={excluded} joiner="and" />
+          excludes {plural(blocked.length, "label")} <QuotedLabels labels={blocked} joiner="and" />
         </>
       )}
     </span>
@@ -1806,12 +1895,12 @@ function ShareFilter({
 }
 
 /** Labels as a quoted English list ("A", "A or B", "A, B or C"), each isolated
- * in a `<bdi>`. Keyed by the label itself, so repeats are dropped first. */
+ * in a `<bdi>`. Keyed by the label itself, so the caller passes them without
+ * repeats. */
 function QuotedLabels({
-  labels,
+  labels: unique,
   joiner,
 }: Readonly<{ labels: readonly string[]; joiner: "or" | "and" }>) {
-  const unique = [...new Set(labels)];
   return unique.map((label, at) => {
     let separator = "";
     if (at > 0) {

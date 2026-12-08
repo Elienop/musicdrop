@@ -131,7 +131,7 @@ export function ReleaseSearchRow({
               <Info aria-hidden="true" />
             </Button>
           </PopoverTrigger>
-          <PopoverContent align="start" className="w-80 text-sm">
+          <PopoverContent align="start" className="w-80 p-3 text-sm">
             If the album keeps matching a Various Artists compilation, paste
             the exact release URL. Artist pages won&rsquo;t work; open the
             release and copy its link.

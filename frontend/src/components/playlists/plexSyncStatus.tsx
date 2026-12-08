@@ -285,10 +285,10 @@ const TONE_RANK: Record<StatusTone, number> = {
  * that target's status: one clean badge. A lone failure is named by its own
  * error text rather than buried, and so is a lone warning on the copy that
  * speaks for the playlist: the TICKED owner's ("Out of date; re-sync", …), or
- * the only copy there is. A warning on any other account is counted ("1 target
+ * the only copy there is. A warning on any other account is counted ("1 account
  * needs attention"): beside other copies, its words describe that account's
  * copy, not the playlist. SEVERAL problem targets get the same neutral
- * "N targets …" phrase, since their labels (and, for partial, their exact
+ * "N accounts …" phrase, since their labels (and, for partial, their exact
  * misses) differ per target.
  *
  * `mode` is the wire the states came off (see `SyncStatusMode`); the list
@@ -324,7 +324,7 @@ export function playlistSyncStatus(
     const failed = per.filter((s) => s.tone === "destructive");
     return failed.length === 1
       ? failed[0]
-      : { label: `Sync failed on ${failed.length} targets`, tone: "destructive" };
+      : { label: `Sync failed on ${failed.length} accounts`, tone: "destructive" };
   }
   if (TONE_RANK[worst.tone] === 2) {
     // No failure; out-of-date / partial / unmatched copies are the problem.
@@ -341,7 +341,7 @@ export function playlistSyncStatus(
       return per[warned[0]];
     }
     return {
-      label: `${warned.length} ${plural(warned.length, "target needs", "targets need")} attention`,
+      label: `${warned.length} ${plural(warned.length, "account needs", "accounts need")} attention`,
       tone: "warning",
     };
   }
