@@ -895,6 +895,12 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   reasoned, not measured). The handler snapshots the record at start and `replace_plex_states`
   replaces the whole map at the end. Fix shape: a per-playlist sync lock, or merging under the
   store lock.
+- **Low: a stale page re-sends its whole shared-account list on its next tick** (2026-12-08,
+  frontend round on `feat/plex-owner-optional`; older than it). That branch sends the owner flag
+  only when changed on the page; the shared list is still sent whole. A tab loaded before another
+  tab ticked and synced an account unticks it on its next tick, and the next sync deletes that
+  copy (re-ticking recreates it). Fix shapes named, not decided: a per-account diff, or an
+  `updated_at` precondition on the PATCH.
 - **Low: the Sync button drops keyboard focus when it disables itself** (2026-12-08, UI/UX seat;
   older than `feat/plex-owner-optional`, which adds a case: a removal-only sync leaves it
   disabled). Fix shape: the app's `aria-disabled` idiom (`ReorganizeControl`).
