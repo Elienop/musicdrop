@@ -138,10 +138,10 @@ function analyzerBundleVersions(): Record<string, string> | null {
 
 // Real, existing files: `lintText` supplies the CONTENT, but typescript-eslint's project
 // service still resolves the PATH against the tsconfig to build type information, and the
-// three type-aware rules here (`deprecation`, `prefer-read-only-props`,
-// `prefer-optional-chain`) go dead without it. A path that does not exist fails as a
-// parse error, which surfaces as "rule did not fire" — a false red, but an opaque one, so
-// both files are asserted below.
+// type-aware rules here (`deprecation`, `prefer-read-only-props`, `prefer-optional-chain`,
+// `no-floating-promises` and `require-await` among them) go dead without it. A path that
+// does not exist fails as a parse error, which surfaces as "rule did not fire" — a false
+// red, but an opaque one, so both files are asserted below.
 const MAIN_FILE = path.join(FRONTEND_ROOT, "src/App.tsx");
 const TEST_FILE = path.join(FRONTEND_ROOT, "src/App.test.tsx");
 
@@ -776,8 +776,9 @@ describe("eslint.config.js", () => {
   });
 
   test("the mirrored plugins are still at the exact versions the analyzer runs", () => {
-    // Five of the enabled rules are justified as "raw is faithful" — the claim that a
-    // `decorated` Sonar rule reports the same set as the bare ESLint rule. Every one of
+    // Six of the enabled rules are justified as "raw is faithful" — the claim that Sonar's
+    // registration (`external`, or `decorated` without a suppression) reports the same set
+    // as the bare ESLint rule. Every one of
     // those claims was read out of ONE build of the analyzer bundle and holds only at the
     // versions that build ships. `package.json` carries caret ranges, so a routine minor
     // satisfies them; nothing else in this file would notice.

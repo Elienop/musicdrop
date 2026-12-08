@@ -17,20 +17,25 @@
 // opinion. Turning on a preset would flag code nobody has agreed to change and would make
 // the gate impossible to land.
 //
-// The carve-outs are three families raised and fixed on a feature branch, never on `main`,
-// so the server reports 0 of them ever: `sonarjs/no-alphabetical-sort` (S2871; BACKLOG
-// says why), and SonarQube 26.11's `@typescript-eslint/no-floating-promises` (S9383) and
-// `@typescript-eslint/require-await` (S7503). Those two arrived with the server's
-// 2026-11-19 update and were fixed on #278's branch before it merged (6 and 1 issues).
+// The carve-outs are three families the server has never raised on `main`, so it reports
+// 0 of them ever. `sonarjs/no-alphabetical-sort` (S2871) was raised and fixed on a feature
+// branch before its code could reach `main` (BACKLOG says why). SonarQube 26.11's
+// `@typescript-eslint/no-floating-promises` (S9383) and `@typescript-eslint/require-await`
+// (S7503) are different: they arrived with the server's 2026-11-19 update, after `main`'s
+// last analysis (2026-09-11), so #278's branch scan was the first to run them, on code
+// already on `main`, and #278 fixed it before merging (6 and 1 issues). A branch project
+// is deleted after its scan, so re-derive those from the fix diff, `git show 3f661c9e`.
 // The same update added `css:S9423` ("!important" should not be used, 4 issues on that
 // branch), which is not mirrored: the analyzer runs a decorated copy of stylelint's
 // `declaration-no-important` for it, and this repo runs no CSS linter.
 //
 // Re-derive those numbers rather than quoting them; they move whenever a family is
 // cleared or regrows. The rule count is the one nothing re-runs — `eslint.config.test.ts`
-// pins coverage, never arity — so it went stale once already:
+// pins coverage, never arity — so it went stale once already. Count it through the config
+// API, from `frontend/`; a grep for `"error"` lines double-counts the rules repeated in the
+// `eslint.config.js` block and misses the array-form entries, and agreed only by accident:
 //
-//   grep -cP '^\s*"[^"]+": "error"' frontend/eslint.config.js
+//   node -e 'const {ESLint}=require("eslint");const e=new ESLint();Promise.all(["src/App.tsx","src/App.test.tsx"].map(f=>e.calculateConfigForFile(f))).then(cs=>console.log(new Set(cs.flatMap(c=>Object.entries(c.rules).filter(([,v])=>v[0]>0).map(([k])=>k))).size))'
 //
 // The Sonar side needs the server's token:
 //
@@ -226,17 +231,18 @@ const { getProp, getLiteralPropValue } = jsxAstUtils;
 // shadcn primitives nobody here hand-edits.
 //
 // Mirroring that split is what keeps this config honest. Without it the gate fails on
-// 19 findings that Sonar is not merely tolerating but is incapable of raising — 15
-// `no-clear-text-protocols` on the `http://plex:PORT` and `http://slskd:PORT` fixtures in
-// the settings-panel tests, and 4 `prefer-read-only-props` on test-local prop types — and
-// a gate that reports what the thing it mirrors cannot report is a different gate wearing
-// its name. (Not localhost: the rule's own SAFE_HOSTS exempts loopback, which is why
+// findings that Sonar is not merely tolerating but is incapable of raising: 19 when the
+// split was made (15 `no-clear-text-protocols` on the `http://plex:PORT` and
+// `http://slskd:PORT` fixtures in the settings-panel tests, 4 `prefer-read-only-props` on
+// test-local prop types), and 87 on 2026-12-08, 53 of them the two 26.11 rules. A gate
+// that reports what the thing it mirrors cannot report is a different gate wearing its
+// name. (Not localhost: the rule's own SAFE_HOSTS exempts loopback, which is why
 // production code is clean on both sides.)
 //
-// Scopes were read per rule from `api/rules/show`, not guessed: of the 19 enabled below,
-// 16 are MAIN and THREE are TEST — S9020, S5906 and S5976. That is not deducible from the
-// names, which is the whole reason the split is per-rule; `no-clear-text-protocols` fires
-// only on test fixtures here and is still MAIN.
+// Scopes were read per rule from `api/rules/show`, not guessed: the TEST block holds the
+// only three TEST-scope rules, S9020, S5906 and S5976, and every other rule is MAIN. That
+// is not deducible from the names, which is the whole reason the split is per-rule;
+// `no-clear-text-protocols` fires only on test fixtures here and is still MAIN.
 // Both globs are `**`, matching `sonar.sources=.`, and the narrowing is expressed ONLY as
 // `ignores`. An earlier version listed `src/**` plus `vite.config.ts` and `vitest.config.ts`
 // by name, which is the same shape as an allowlist of directories and fails the same way:
@@ -666,20 +672,22 @@ export default defineConfig(
         "error",
         { allow: ["arrowFunctions", "constructors", "private-constructors"] },
       ],
-      // S9383 — 6 issues, on #278's branch only (see the carve-outs in the header). Run RAW
+      // S9383 — 6 issues, raised only by #278's branch scan (carve-outs, header). Run RAW
       // with no options, as the analyzer passes none (`S9383.class` is a bare
       // `MainFileCheck`), so typescript-eslint's defaults apply on both sides, `ignoreVoid`
       // among them: `void navigate(...)` is how #278 fixed all six. Sonar also runs it on
       // `.js`; this block is `.ts`/`.tsx` only, which is narrower and so safe. Sonar's
       // decorator (`yrc` at analyzer 14.3) adds ONE suppression arm, not ported: it drops a
-      // `floatingUselessRejectionHandler` (or `…Void`) report when the `.catch(h)` or
-      // `.then(_, h)` handler's type is exactly `any`. The raw rule reports that shape and Sonar does not,
-      // so it is a KNOWN over-fire. Nothing in the tree has it today; if it ever fires, add
-      // the arm here, as for S6819, not a disable comment at the call site.
+      // `floatingUselessRejectionHandlerVoid` report (`…Handler` without `ignoreVoid`) when
+      // the statement's OUTERMOST call is `.catch(h)` or `.then(_, h)` and `h`'s type is
+      // exactly `any`, so `p.catch(h).finally(f)` is still reported there. The raw rule
+      // reports the suppressed shape and Sonar does not, so it is a KNOWN over-fire. Nothing
+      // in the tree has it today; if it ever fires, add the arm here, as for S6819, not a
+      // disable comment at the call site.
       "@typescript-eslint/no-floating-promises": "error",
-      // S7503 — 1 issue, on #278's branch only. Main scope and `.ts`/`.tsx` only at Sonar,
-      // which is this block. Its decorator (`t0l` at 14.3) only merges `meta`, so the raw
-      // rule is FAITHFUL; it takes no options and the analyzer passes none.
+      // S7503 — 1 issue, raised only by #278's branch scan. Main scope and `.ts`/`.tsx` only
+      // at Sonar, which is this block. Its decorator (`t0l` at 14.3) only merges `meta`, so
+      // the raw rule is FAITHFUL; it takes no options and the analyzer passes none.
       "@typescript-eslint/require-await": "error",
 
       // --- sonarjs twins, highest-volume first ------------------------------

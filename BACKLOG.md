@@ -1050,7 +1050,11 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   choice (2026-09-26) while `openapi-typescript` peers `typescript: ^5.x`, so 6 waits with 7.
   Measured: ESLint's core `no-empty-function`, under `sonar-mirror/no-empty-function`, is
   logic-identical in 9.39.5 and 10.15.0. UNMEASURED: the rules driven by the TypeScript checker
-  (`prefer-optional-chain`, S6582's contextual-type arms) across 5.9 and 6.0. Not re-read at
+  (`prefer-optional-chain`, S6582's contextual-type arms) across 5.9 and 6.0, and since
+  `chore/lint-sonar-26-11` `no-floating-promises` (S9383) and `require-await` (S7503), whose
+  verdict is the checker's promise-like test. Their lib half was diffed 2026-12-08: no ES or DOM
+  method declared in both libs changes between returning a Promise and not (a line-based parse,
+  so multi-line signatures are not covered). The checker itself is unmeasured. Not re-read at
   analyzer 14.3: the S6819, S6478, S9020, S7780 and S6481 decorators, nor the two
   deliberately-off notes (S7755, S6479); S6582's and S1186's were, and match. Minified ids change
   between builds, so re-read them by logic, not by name. Recorded, not built.
