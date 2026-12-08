@@ -24,7 +24,7 @@ class YubalConfig(BaseModel):
     # the session gate (app/auth/gate.py) requires a cookie, and
     # ``MUSICDROP_YUBAL_URL`` is the operator's own deployment input. Do NOT
     # restrict it with ``assert_public_url``: every self-hosted yubal is a
-    # private address (the owner's is ``http://192.168.8.123:3010``).
+    # private address (e.g. ``http://192.168.1.10:3010``).
     #
     # What reaches the browser from yubal's answers is only typed fields: the
     # test reports ok or one line (a status code at most), a send returns the

@@ -147,7 +147,8 @@ def test_non_ascii_text_matches_itself_and_across_case(
     client: TestClient, beets_library: LibraryHandle, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # SQLite's LIKE folds ASCII only, and casefold makes "Straße" "strasse":
-    # neither may hide a track the library holds.
+    # both cases here ride on an ASCII word in the artist ("sigur"); the tests
+    # below cover text whose every word is non-ASCII.
     _track(beets_library.lib, "Straße", "Sigur Rós")
     _track(beets_library.lib, "Hoppípolla", "SIGUR RÓS")
     body = _find(
@@ -156,6 +157,44 @@ def test_non_ascii_text_matches_itself_and_across_case(
         songs=[_song("Straße", "Sigur Rós"), _song("HOPPÍPOLLA", "Sigur Rós")],
     )
     assert _song_states(body) == ["in_library", "in_library"]
+
+
+def test_a_cased_non_ascii_word_is_never_a_like_word(
+    client: TestClient, beets_library: LibraryHandle, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # SQLite's LIKE folds ASCII letters only, so the lowercased fallback word
+    # "ísjaki" cannot find the library's "Ísjaki": such a word is dropped and
+    # the artist's ASCII words fetch the rows instead.
+    _track(beets_library.lib, "Ísjaki", "Sigur Rós")
+    _track(beets_library.lib, "Über", "Rammstein")
+    body = _find(
+        client,
+        monkeypatch,
+        songs=[_song("Ísjaki", "Sigur Rós"), _song("Über", "Rammstein")],
+    )
+    assert _song_states(body) == ["in_library", "in_library"]
+
+
+def test_a_word_with_no_case_at_all_still_matches_itself(
+    client: TestClient, beets_library: LibraryHandle, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Japanese letters have no case, so LIKE compares the longest-word fallback
+    # exactly; this pins that fallback, which the test above removes for
+    # cased scripts.
+    _track(beets_library.lib, "夜に駆ける", "ヨルシカ")
+    body = _find(client, monkeypatch, songs=[_song("夜に駆ける", "ヨルシカ")])
+    assert _song_states(body) == ["in_library"]
+
+
+def test_a_result_with_no_like_findable_word_is_not_checked(
+    client: TestClient, beets_library: LibraryHandle, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Cyrillic has case and SQLite folds ASCII only, so neither the title nor
+    # the artist offers a word LIKE can find: the result comes back unchecked
+    # rather than claiming "not_in_library" from a query that fetches nothing.
+    _track(beets_library.lib, "Кукушка", "Кино")
+    body = _find(client, monkeypatch, songs=[_song("Кукушка", "Кино")])
+    assert _song_states(body) == [None]
 
 
 def test_an_album_matches_by_album_artist_and_name(
@@ -178,6 +217,21 @@ def test_an_album_matches_by_album_artist_and_name(
         "other_version",
         "not_in_library",
     ]
+
+
+def test_a_punctuation_only_album_title_keys_on_its_own_text(
+    client: TestClient, beets_library: LibraryHandle, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Both titles empty the bracket-free key, so without _full_key's raw-text
+    # fallback they would key as "" and compare EQUAL: "=" would be claimed
+    # in_library just because "÷" is.
+    _record(beets_library.lib, "÷", "Ed Sheeran")
+    body = _find(
+        client,
+        monkeypatch,
+        albums=[_album("=", "Ed Sheeran"), _album("÷", "Ed Sheeran")],
+    )
+    assert [a["library"] for a in body["albums"]] == ["not_in_library", "in_library"]
 
 
 def test_an_album_is_matched_by_albums_not_by_tracks(

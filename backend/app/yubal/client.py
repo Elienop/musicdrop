@@ -19,7 +19,7 @@ from datetime import datetime
 from typing import Final, Literal
 
 import httpx
-from pydantic import BaseModel
+from pydantic import BaseModel, FiniteFloat
 
 from app.models.yubal import YubalJobStatus
 
@@ -49,7 +49,11 @@ class Job(BaseModel):
     id: str
     url: str
     status: YubalJobStatus
-    progress: float = 0.0
+    # Finite only: a bare ``NaN`` or ``Infinity`` passes a plain ``float`` and
+    # fails only when the response is rendered, a 500 on the whole downloads
+    # list. Failing validation here gives the service's one "unreadable" line.
+    # A genuine yubal sends NaN as null; a broken or hostile server need not.
+    progress: FiniteFloat = 0.0
     content_info: ContentInfo | None = None
     created_at: datetime
     completed_at: datetime | None = None

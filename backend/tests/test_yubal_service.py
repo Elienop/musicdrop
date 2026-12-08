@@ -244,6 +244,19 @@ def test_list_is_newest_first(monkeypatch: pytest.MonkeyPatch) -> None:
     assert [j.id for j in service.list_jobs(_configured())] == ["new", "mid", "old"]
 
 
+def test_mixed_naive_and_aware_created_at_still_sorts(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A broken or hostile server at the saved address can send an offset-less
+    # time next to ``Z`` ones; the sort keys on epoch seconds so the two kinds
+    # cannot raise TypeError on being compared.
+    jobs = [
+        _job(id="old", created_at="2026-12-04T10:00:00Z"),
+        _job(id="naive", created_at="2026-12-06T10:00:00"),
+        _job(id="new", created_at="2026-12-07T10:00:00Z"),
+    ]
+    _serve(monkeypatch, lambda r: httpx.Response(200, json={"jobs": jobs}))
+    assert [j.id for j in service.list_jobs(_configured())] == ["new", "naive", "old"]
+
+
 def test_a_pending_job_has_no_content_info_yet(monkeypatch: pytest.MonkeyPatch) -> None:
     pending = _job(status="pending", progress=0.0, content_info=None, completed_at=None)
     _serve(monkeypatch, lambda r: httpx.Response(200, json={"jobs": [pending]}))
@@ -314,6 +327,27 @@ def test_list_error_status(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_list_unreadable_reply(monkeypatch: pytest.MonkeyPatch) -> None:
     _serve(monkeypatch, lambda r: httpx.Response(200, json={"jobs": [{"id": 1}]}))
+    with pytest.raises(YubalError) as exc:
+        service.list_jobs(_configured())
+    assert str(exc.value) == service.UNREADABLE
+
+
+def test_a_non_finite_progress_is_an_unreadable_reply(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Python's JSON reader takes a bare ``NaN`` (a genuine yubal sends null),
+    # but no response can render it: ``progress`` is a ``FiniteFloat``, so
+    # the body fails at the seam and the list reports its one unreadable
+    # line instead of the response render 500ing later.
+    _serve(
+        monkeypatch,
+        lambda r: httpx.Response(
+            200,
+            content=(
+                b'{"jobs": [{"id": "x", "url": "u", "status": "downloading",'
+                b' "progress": NaN, "created_at": "2026-12-04T10:00:00Z"}]}'
+            ),
+            headers={"content-type": "application/json"},
+        ),
+    )
     with pytest.raises(YubalError) as exc:
         service.list_jobs(_configured())
     assert str(exc.value) == service.UNREADABLE

@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 from app.yubal import client as yubal_client
 from app.yubal import service
 
-_BASE = "http://192.168.8.123:3010"
+_BASE = "http://192.168.1.10:3010"
 _LINK = "https://music.youtube.com/watch?v=aBc123"
 
 

@@ -32,7 +32,7 @@ class YubalSettings(BaseModel):
 
 
 class YubalSettingsUpdate(BaseModel):
-    """PUT body: yubal's base URL, e.g. ``http://192.168.8.123:3010``. Empty clears it."""
+    """PUT body: yubal's base URL, e.g. ``http://192.168.1.10:3010``. Empty clears it."""
 
     base_url: Annotated[str, StringConstraints(strip_whitespace=True, max_length=MAX_URL_LENGTH)]
 

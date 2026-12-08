@@ -5852,7 +5852,7 @@ export interface components {
         };
         /**
          * YubalSettingsUpdate
-         * @description PUT body: yubal's base URL, e.g. ``http://192.168.8.123:3010``. Empty clears it.
+         * @description PUT body: yubal's base URL, e.g. ``http://192.168.1.10:3010``. Empty clears it.
          */
         YubalSettingsUpdate: {
             /** Base Url */

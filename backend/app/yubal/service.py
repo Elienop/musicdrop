@@ -97,7 +97,11 @@ def list_jobs(config: YubalConfig) -> list[YubalJob]:
     except (httpx.HTTPError, httpx.InvalidURL) as exc:
         raise YubalError(_failure_line(exc)) from exc
     trimmed = [_trim(job) for job in jobs]
-    trimmed.sort(key=lambda job: job.created_at, reverse=True)
+    # Sort on the epoch seconds, not the datetimes: comparing a naive
+    # ``created_at`` with a timezone-aware one raises TypeError, past every
+    # except arm above. A genuine yubal sends ``Z`` times; a broken or hostile
+    # server at the saved address can mix the two.
+    trimmed.sort(key=lambda job: job.created_at.timestamp(), reverse=True)
     return trimmed
 
 

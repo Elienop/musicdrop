@@ -81,14 +81,24 @@ def _words(text: str) -> tuple[str, ...]:
     all of them loses no match. Only words found as-is in ``text.lower()`` are
     kept (casefold turns "Straße" into "strasse", which ``LIKE`` would not find
     in "Straße"). All-ASCII words when there are any, since SQLite folds case
-    for ASCII letters only ("RÓS" does not find "rós"); else the longest word.
+    for ASCII letters only ("RÓS" does not find "rós"). Otherwise the longest
+    word with no case at all ("ヨルシカ", where ``w.upper() == w.lower()``),
+    which ``LIKE`` compares exactly; a cased non-ASCII word is never used,
+    because SQLite would not fold it and the lowercased form cannot find a
+    capital the library stores ("ísjaki" does not find "Ísjaki"). When every
+    word is such a cased non-ASCII word, no usable word exists and this
+    returns nothing; the caller then widens the query with the other side's
+    words or reports the result as unchecked.
     """
     lowered = text.lower()
     words = [w for w in _fuzzy_part(text).split() if w in lowered]
     ascii_words = tuple(w for w in words if w.isascii())
     if ascii_words or not words:
         return ascii_words
-    return (max(words, key=len),)
+    caseless = [w for w in words if w.upper() == w.lower()]
+    if caseless:
+        return (max(caseless, key=len),)
+    return ()
 
 
 def _wanted(artists: Sequence[str], title: str) -> _Wanted | None:
