@@ -76,6 +76,8 @@ _PLAYLIST_NOT_FOUND = "Playlist not found"
 _PLAYLIST_ENTRY_NOT_FOUND = "Playlist entry not found"
 # A sync with no account ticked and no Plex copy left to remove.
 _NOTHING_TO_SYNC = "Tick a Plex account first."
+# A sync with no account ticked whose only job, removing the copies, did not all land.
+_NOT_REMOVED = "Couldn't remove the Plex copy."
 
 #: The OpenAPI entry for a route that 404s ONLY because the named playlist does
 #: not exist (see app/models/errors.py for why the model must be named). Named
@@ -377,7 +379,11 @@ async def reorder_tracks_endpoint(
         },
         502: {
             "model": ErrorDetail,
-            "description": "Plex could not be reached, or the library files could not be read.",
+            "description": (
+                "Plex could not be reached, the library files could not be read, or, with"
+                " no account ticked, a Plex copy could not be removed (the record is still"
+                " updated)."
+            ),
         },
         500: {
             "model": ErrorDetail,
@@ -419,7 +425,9 @@ async def sync_playlist_endpoint(
     states = await _sync_states(record, handle, config, artwork) if wanted else {}
 
     # `record` still holds the PRE-sync plex state map. The owner's copy goes
-    # through the same path as a user's, deleted on the owner's own server.
+    # through the same path as a user's, deleted on the owner's own server. Its
+    # marker fallback there cannot reach a user's copy: each account's
+    # `/playlists` lists only its own playlists (measured live 2026-12-08).
     removed_keys = {target: record.plex[target].rating_key for target in removed}
     delete_results = await _best_effort_plex_delete(
         config, removed_keys, f"de-target {playlist_id}", playlist_id=record.id
@@ -431,17 +439,17 @@ async def sync_playlist_endpoint(
     # delete did NOT confirm removal. Otherwise the whole-map replace below drops
     # the mapping, and a transient failure (e.g. a user's token lookup failing
     # before the ratingKey/marker delete can run) would orphan the still-existing
-    # Plex copy forever — no later op references an unticked account. Keeping the entry
-    # leaves a retry path: the next sync re-lists it in `removed` and tries again;
+    # Plex copy forever — no later op references an unticked account. Keeping the
+    # entry leaves a retry path: the next sync re-lists it in `removed` and tries again;
     # a confirmed deleted/absent target is correctly dropped. The retained state
     # is also truthful — a copy really does still exist on that account. Its miss
     # IDENTITIES are dropped though: the entry survives only as a delete handle
     # for an account we no longer sync, so pinning up to 200 track identities to
     # the record for it (indefinitely — nothing refreshes them) buys nothing. The
     # `missing` count stays, so the entry still reads honestly.
-    for target in removed:
-        if delete_results.get(target) not in ("deleted", "absent"):
-            states[target] = record.plex[target].model_copy(update={"missing_tracks": []})
+    unconfirmed = [t for t in removed if delete_results.get(t) not in ("deleted", "absent")]
+    for target in unconfirmed:
+        states[target] = record.plex[target].model_copy(update={"missing_tracks": []})
     try:
         record = await run_in_threadpool(
             store.replace_plex_states, playlists_dir, playlist_id, states
@@ -450,6 +458,11 @@ async def sync_playlist_endpoint(
         raise HTTPException(status_code=500, detail="Failed to record sync state.") from exc
     if record is None:  # deleted mid-flight
         raise HTTPException(status_code=404, detail=_PLAYLIST_NOT_FOUND)
+    # With nothing ticked, the removal IS the sync: a 200 over a copy still in
+    # Plex would say it went. The record above already keeps that copy's entry
+    # for the next try.
+    if not wanted and unconfirmed:
+        raise HTTPException(status_code=502, detail=_NOT_REMOVED)
     return await _detail_response(record, handle)
 
 

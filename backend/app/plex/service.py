@@ -75,6 +75,7 @@ def _owner_info(account: Any) -> PlexUserInfo:
             or getattr(account, "email", "")
             or "Owner"
         ),
+        # MyPlexAccount.home (myplex.py:177): this owner runs a Plex Home.
         home=bool(getattr(account, "home", False)),
         owner=True,
     )

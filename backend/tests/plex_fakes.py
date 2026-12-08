@@ -79,16 +79,20 @@ STRICTER branch: a fake that forgives more than Plex does is worse than no fake.
   (plexapi's ``X_PLEX_CONTAINER_SIZE``, 100 unless configured,
   ``__init__.py:23``); a server with ``reports_total_size`` off answers with
   ``size`` only, which ends plexapi's read after the first page.
-- Reaching a SHARED account goes through plex.tv, as ``switchUser`` does
-  (``server.py:263-269``): ``myPlexAccount().user(uid)`` (``myplex.py:675``),
-  then ``get_token(machineIdentifier)`` (``myplex.py:1254-1260``), which
-  returns ``None`` for a uid in ``tokenless`` or for another server's machine
-  id, never raising. ``server_for_token`` is what a ``PlexServer`` built with a
-  token sees: that user's server for a token ``get_token`` issued, and the
-  ADMIN's for anything else, ``None`` included. That last arm models the
-  dangerous case — a server that lets MusicDrop's address in without auth —
-  so a request sent with no token lands on the admin's playlists where a test
-  can see it. Test helpers route ``client.connect`` through it.
+- Reaching a SHARED account goes through plex.tv: ``myPlexAccount().users()``
+  (``myplex.py:693-697``, ONE request listing ``friends``) and then
+  ``get_token(machineIdentifier)`` (``myplex.py:1254-1260``), which returns
+  ``None`` for a uid in ``tokenless`` or for another server's machine id, never
+  raising. The roster is strict: an account is on it only once a test adds it
+  (``add_friend``) or gives it a server (``switchUser``), so a lookup of an id
+  nobody shares with finds nothing. ``user(name)`` is plexapi's own rule,
+  title first (``myplex.py:675-691``), kept so a regression to it is caught.
+  ``server_for_token`` is what a ``PlexServer`` built with a token sees: that
+  user's server for a token ``get_token`` issued, and the ADMIN's for anything
+  else, ``None`` included. That last arm models the dangerous case — a server
+  that lets MusicDrop's address in without auth — so a request sent with no
+  token lands on the admin's playlists where a test can see it. Test helpers
+  route ``client.connect`` through it.
 
 Method and attribute names are camelCase because they mirror plexapi's own
 surface — production code calls them by those names.
@@ -665,6 +669,8 @@ class FakeServer:
         # Shared accounts plex.tv returns no token for (a removed share, or a
         # plex.tv error get_token swallowed).
         self.tokenless: set[str] = set()
+        # plex.tv's list of the accounts this owner shares with, by id.
+        self.friends: dict[str, FakeUser] = {}
         # The plex.tv requests reaching an account cost, in order: one
         # "user <uid>" lookup and one "token <uid>" request per account.
         self.plex_tv_calls: list[str] = []
@@ -774,11 +780,36 @@ class FakeServer:
             return self.switchUser(token.removeprefix(_USER_TOKEN))
         return self
 
+    def add_friend(
+        self,
+        uid: str,
+        *,
+        title: str | None = None,
+        username: str | None = None,
+        email: str | None = None,
+    ) -> FakeUser:
+        """Put an account on plex.tv's roster with the fields plexapi matches
+        on. ``None`` keeps a plain default; pass ``""`` for a managed Home user,
+        which has no username or email. Its server is not touched, so a test
+        whose ``switchUser`` raises can still list the account."""
+        user = FakeUser(
+            self,
+            uid,
+            title=f"user {uid}" if title is None else title,
+            username=f"user{uid}" if username is None else username,
+            email=f"{uid}@example.com" if email is None else email,
+        )
+        self.friends[uid] = user
+        return user
+
     def switchUser(self, uid: str) -> FakeServer:
         # Real plexapi returns a NEW PlexServer per call (server.py:269); the fake
         # keeps one per uid so a test can reach the playlists it created. The
         # library, the ratingKey space and how the server treats a duplicate add
-        # are the SERVER's, so all three are shared.
+        # are the SERVER's, so all three are shared. An account with a server
+        # here is one the owner shares with, so it joins the roster.
+        if uid not in self.friends:
+            self.add_friend(uid)
         if uid not in self.users:
             self.users[uid] = FakeServer(
                 self._tracks,
@@ -795,11 +826,18 @@ _USER_TOKEN = "user-token:"
 
 
 class FakeUser:
-    """``MyPlexUser`` as ``switchUser`` uses it: an id and ``get_token``."""
+    """``MyPlexUser`` as plex.tv lists it: the fields plexapi matches on, and
+    ``get_token``. ``id`` is an int, as ``utils.cast(int, ...)`` makes it
+    (``myplex.py:1241``) when the id is numeric."""
 
-    def __init__(self, server: FakeServer, uid: str) -> None:
+    def __init__(
+        self, server: FakeServer, uid: str, *, title: str, username: str, email: str
+    ) -> None:
         self._server = server
-        self.id = uid
+        self.id: int | str = int(uid) if uid.isdigit() else uid
+        self.title = title
+        self.username = username
+        self.email = email
 
     def get_token(self, machineIdentifier: str) -> str | None:
         # plexapi swallows every failure here and returns None, as it does when
@@ -807,17 +845,33 @@ class FakeUser:
         self._server.plex_tv_calls.append(f"token {self.id}")
         if machineIdentifier != self._server.machineIdentifier:
             return None
-        if self.id in self._server.tokenless:
+        if str(self.id) in self._server.tokenless:
             return None
         return f"{_USER_TOKEN}{self.id}"
 
 
 class FakeAccount:
-    """``MyPlexAccount`` as ``switchUser`` uses it: ``user(uid)``."""
+    """``MyPlexAccount``: ``users()`` and plexapi's own ``user()`` lookup."""
 
     def __init__(self, server: FakeServer) -> None:
         self._server = server
 
+    def users(self) -> list[FakeUser]:
+        self._server.plex_tv_calls.append("users")
+        return list(self._server.friends.values())
+
     def user(self, username: str) -> FakeUser:
-        self._server.plex_tv_calls.append(f"user {username}")
-        return FakeUser(self._server, str(username))
+        """plexapi's rule (``myplex.py:675-691``): a TITLE match first, and an
+        id match only for a user with a username AND an email."""
+        wanted = str(username).lower()
+        for user in self.users():
+            if wanted == user.title.lower():
+                return user
+            if (
+                user.username
+                and user.email
+                and user.id
+                and wanted in (user.username.lower(), user.email.lower(), str(user.id))
+            ):
+                return user
+        raise FakeNotFound(f"Unable to find user {username}")

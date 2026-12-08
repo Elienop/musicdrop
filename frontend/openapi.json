@@ -7296,7 +7296,7 @@
             }
           },
           "502": {
-            "description": "Plex could not be reached, or the library files could not be read.",
+            "description": "Plex could not be reached, the library files could not be read, or, with no account ticked, a Plex copy could not be removed (the record is still updated).",
             "content": {
               "application/json": {
                 "schema": {
@@ -16063,7 +16063,7 @@
           "home"
         ],
         "title": "PlexUserInfo",
-        "description": "One account a playlist can sync to.\n\n``owner`` marks the Plex owner's own account, whose ``id`` is \"admin\" (its\nkey in a playlist's ``plex`` map) and whose ``name`` is their Plex username.\n``labels`` / ``excluded_labels`` are a shared account's Music share filter\n(\"allow only label X\" / \"exclude label Y\"), for display only; both are empty\nfor the owner and for an unfiltered share."
+        "description": "One account a playlist can sync to.\n\n``owner`` marks the Plex owner's own account, whose ``id`` is \"admin\" (its\nkey in a playlist's ``plex`` map) and whose ``name`` is their Plex username.\n``home`` differs by kind: a shared account is a member of the owner's Plex\nHome; the owner runs a Plex Home.\n``labels`` / ``excluded_labels`` are a shared account's Music share filter\n(\"allow only label X\" / \"exclude label Y\"), for display only; both are empty\nfor the owner and for an unfiltered share."
       },
       "PlexUserList": {
         "properties": {

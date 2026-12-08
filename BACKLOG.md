@@ -813,16 +813,22 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     Workaround until then: label the album in Plex.
 - ~~**Medium (older than this branch): a Plex user whose token plex.tv does not return is synced,
   and un-ticked, with no token at all**~~ — **CLOSED 2026-12-08 on `feat/plex-owner-optional`.**
-  A shared user is now reached through `connect_as_user` (`app/plex/client.py`): the same plex.tv
-  lookup and token request `switchUser` makes, and with no token nothing is sent. That one target
-  fails ("Plex gave no access token for this account." on a sync, `failed` on a delete or
-  de-target, so its entry is kept for a retry); the other targets are unaffected. Original record:
-  (2026-12-07, security seat on `fix/plex-restricted-account-sync`). plexapi 4.18.3's
+  A shared user is now reached through `connect_as_user` (`app/plex/client.py`): the same two
+  plex.tv requests `switchUser` makes, the account picked by id alone (plexapi's `user()` matched
+  a title first, `myplex.py:675-691`), and with no token nothing is sent. That one target fails
+  and the other targets are unaffected: a sync says "Plex gave no access token for this account.",
+  and a de-target delete reads `failed`, so its entry is kept for a retry. A playlist delete or
+  merge-delete also reads `failed`, but its record is gone, so that copy stays in Plex, as before
+  this branch. Original record: (2026-12-07, security seat on
+  `fix/plex-restricted-account-sync`). plexapi 4.18.3's
   `MyPlexUser.get_token` returns `None` when plex.tv errors (it logs and swallows the exception)
   or lists no share for this server (`myplex.py:1254-1260`). `switchUser` passes that `None` to
-  `PlexServer` (`server.py:263-269`), which then sends no `X-Plex-Token` header
-  (`server.py:159-160`); measured against a stand-in server. On a default Plex server that request
-  is expected to get a 401 (not measured), so only that target fails. If Plex
+  `PlexServer` (`server.py:263-269`), which first falls back to the plexapi config's
+  `auth.server_token` (`server.py:105`), read from the env var `PLEXAPI_AUTH_SERVER_TOKEN` at call
+  time (`config.py:33-34`). Measured by the security seat on 2026-12-08: with that variable set,
+  the old code sent the ADMIN's token for a friend whose share was removed and deleted the owner's
+  copy, on a default server. Without it, no `X-Plex-Token` header is sent (`server.py:159-160`;
+  measured against a stand-in server), and a default server's answer was never measured. If Plex
   lists MusicDrop's address under "List of IP addresses and networks that are allowed without
   auth" (documented as admin-level access; not measured here), the request runs as the admin:
   the share read sees everything, the reconcile finds the ADMIN's copy by its marker and rewrites
@@ -832,10 +838,9 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   consequence (measured with the test fakes): such a user target adopts the admin's copy, and a
   404 on its share read from any other cause then drops that chunk's rows from the ADMIN's copy
   on every sync while the admin target still reads `ok`. Fix shape, a new guard (plexapi only
-  leaves the header off, `server.py:159`, and never refuses a missing token; it would first fall
-  back to a plexapi config `auth.server_token`, `server.py:105`, which the image does not set):
-  resolve `user.get_token(admin.machineIdentifier)` in MusicDrop and fail the target on `None`, on
-  the sync and delete paths alike.
+  leaves the header off, `server.py:159`, and never refuses a missing token): resolve
+  `user.get_token(admin.machineIdentifier)` in MusicDrop and fail the target on `None`, on the sync
+  and delete paths alike.
 - ~~**Low: the share read assumes plexapi's default page size**~~ — **CLOSED 2026-12-08 on
   `feat/plex-owner-optional`.** Each chunk is read with `container_size=len(chunk) + 1`, so it is
   one page whatever `PLEXAPI_PLEXAPI_CONTAINER_SIZE` says. The test fake now pages the way
@@ -852,6 +857,26 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   hidden. Fix shape if a server ever omits `totalSize`: pass `container_size=len(chunk) + 1` on
   that read (a `fetchItems` keyword, `base.py:248`) so a chunk is always one page, and teach the
   test fake the keyword.
+- **Low: a hand-edited "admin" inside `target_plex_users` overwrites the owner's state**
+  (2026-12-08, security seat on `feat/plex-owner-optional`). `store.py` does no cleaning (only the
+  PATCH model drops "admin"), so the user path runs after the owner's under the same key and
+  replaces the owner's fresh state. Since the by-id lookup, that is a `failed` "account" error over
+  a copy that synced. Operator-only, through a hand edit of the record.
+- **Unmeasured: does a WRONG token get a 401 or owner access on a no-auth address?** (2026-12-08,
+  security seat). On a server that lets MusicDrop's address in without auth, a missing token is
+  documented to run as the admin; whether a wrong one is refused or also let in is not known. One
+  request settles it.
+- **Needs a decision: recorded Plex keys are not tied to a server** (2026-12-08, security seat).
+  A target state keeps a ratingKey but not the server's `machineIdentifier` (`server.py:124`).
+  After pointing MusicDrop at another server, an unmarked playlist whose key collides is adopted
+  and rewritten, and since `feat/plex-owner-optional`, unticking the owner could delete it.
+- **Needs a decision: a user plex.tv no longer lists stays `failed` for ever** (2026-12-08, code
+  seat; predates this branch). An un-friended account is retried, and fails, on every sync, and
+  its entry is kept on every de-target. Dropping it automatically is not safe as is: "not listed"
+  can also be a partial plex.tv answer.
+- **Unmeasured: managed Plex Home users** (2026-12-08). Since `feat/plex-owner-optional` they are
+  found by id (plexapi's lookup never found one by id: no username or email), but whether plex.tv
+  issues one a token for this server is unmeasured, so they are not known to sync end to end.
 - ~~**Low: SonarQube 26.11's new rules flag 11 sites in code older than this branch**~~ —
   **CLOSED 2026-12-07 on `fix/plex-restricted-account-sync`**, fixed in code with no suppression
   (the rules arrived with the server's 2026-11-19 update; `musicdrop` was last analysed

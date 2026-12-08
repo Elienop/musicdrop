@@ -638,7 +638,9 @@ def test_a_user_is_reached_through_plex_tv_and_a_missing_token_is_the_admin() ->
     # None rather than raising (myplex.py:1254-1260), and a request with no token
     # from an address the server lets in without auth runs as the admin.
     server = FakeServer([_t(1)])
-    user = server.myPlexAccount().user("u1")
+    assert server.myPlexAccount().users() == []  # nobody is shared with yet
+    server.add_friend("u1")
+    [user] = server.myPlexAccount().users()
     token = user.get_token(server.machineIdentifier)
     assert token is not None
     assert server.server_for_token(token) is server.switchUser("u1")
@@ -647,4 +649,22 @@ def test_a_user_is_reached_through_plex_tv_and_a_missing_token_is_the_admin() ->
     assert user.get_token(server.machineIdentifier) is None
     assert server.server_for_token(None) is server
     assert server.server_for_token("t") is server
-    assert server.plex_tv_calls == ["user u1", "token u1", "token u1", "token u1"]
+    assert server.plex_tv_calls == ["users", "users", "token u1", "token u1", "token u1"]
+
+
+def test_the_fake_lookup_by_name_is_the_plexapi_title_first_rule() -> None:
+    # myplex.py:675-691, measured by the security seat with the real code: a
+    # title equal to another account's id wins, a Home user with no username or
+    # email is never found by id, and "admin" finds a friend titled "Admin".
+    server = FakeServer([])
+    server.add_friend("111", title="222")
+    server.add_friend("222", title="bob")
+    server.add_friend("333", title="Kid", username="", email="")
+    server.add_friend("444", title="Admin")
+    account = server.myPlexAccount()
+    assert account.user("222").id == 111
+    assert account.user("admin").id == 444
+    with pytest.raises(FakeNotFound):
+        account.user("333")
+    with pytest.raises(FakeNotFound):
+        account.user("999")

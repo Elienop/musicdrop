@@ -4673,6 +4673,8 @@ export interface components {
          *
          *     ``owner`` marks the Plex owner's own account, whose ``id`` is "admin" (its
          *     key in a playlist's ``plex`` map) and whose ``name`` is their Plex username.
+         *     ``home`` differs by kind: a shared account is a member of the owner's Plex
+         *     Home; the owner runs a Plex Home.
          *     ``labels`` / ``excluded_labels`` are a shared account's Music share filter
          *     ("allow only label X" / "exclude label Y"), for display only; both are empty
          *     for the owner and for an unfiltered share.
@@ -11316,7 +11318,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorDetail"];
                 };
             };
-            /** @description Plex could not be reached, or the library files could not be read. */
+            /** @description Plex could not be reached, the library files could not be read, or, with no account ticked, a Plex copy could not be removed (the record is still updated). */
             502: {
                 headers: {
                     [name: string]: unknown;
