@@ -85,14 +85,25 @@ export function ourRefusalSentence(body: unknown): string | null {
  * `detail` (the Find music and yubal routes: 409 not set up, 502 upstream
  * failed). A failure throws an Error whose message is that line, or `fallback`
  * when there is none: a proxy's bodyless 502, an HTML error page, FastAPI's own
- * validation array, or no response at all (the request itself rejected). So a
- * caller can always show `error.message` and never shows a raw status or an
- * empty line.
+ * validation array, or no response at all. So a caller can always show
+ * `error.message` and never shows a raw status or an empty line.
  *
- * Why not `unwrap` + `throwIfRefused`: `unwrap` drops the server's line, and
- * `throwIfRefused` reads only 409/422/503 into the import errors, not a 502.
- * An `UnauthenticatedError` passes through untouched: the query client's retry
- * policy and the sign-in bounce both read its class. */
+ * The app already has the inline form of this: after the `await`,
+ * `throw new Error(detailMessage(error) ?? fallback)` (`usePlaylistImport.ts`
+ * `fetchPlexPlaylists`, and more). This helper exists for the one arm that
+ * idiom cannot reach: a request that fails outright (server down, network
+ * gone) rejects before any line after the `await` runs, so the page would show
+ * the browser's own "Failed to fetch". Here it becomes `fallback`, the original
+ * kept as `cause`. An `UnauthenticatedError` passes through untouched: the
+ * query client's retry policy and the sign-in bounce both read its class.
+ *
+ * It reads `detail` with `ourRefusalSentence`, not `detailMessage`, and on these
+ * routes the difference shows in one case only: a search query that
+ * JavaScript's `trim` keeps and pydantic's `strip_whitespace` empties gets
+ * FastAPI's own 422, and the page shows `fallback` rather than "String should
+ * have at least 1 character". Measured 2026-12-08: U+0085 (NEXT LINE) is one,
+ * from a hand-typed `?q=%C2%85`; U+001C–U+001F are not (pydantic keeps them,
+ * though Python's `str.strip` would not). */
 export async function unwrapLine<T>(
   request: Promise<{ data?: T; error?: unknown; response: Response }>,
   fallback: string,

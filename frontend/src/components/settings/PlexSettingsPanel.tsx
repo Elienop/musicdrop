@@ -10,6 +10,7 @@ import {
 } from "@/api/usePlex";
 import type { components } from "@/api/schema";
 import { Spinner, Success, Warning } from "@/components/icons";
+import { ErrorState } from "@/components/system/ErrorState";
 import { SettingsSection } from "@/components/system/SettingsSection";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -91,9 +92,11 @@ export function PlexSettingsPanel() {
   if (settings.isError || !settings.data) {
     return (
       <Panel>
-        <p className="text-destructive text-sm" role="alert">
-          Could not load Plex settings.
-        </p>
+        <ErrorState
+          variant="inline"
+          message="Could not load Plex settings."
+          onRetry={() => void settings.refetch()}
+        />
       </Panel>
     );
   }
@@ -229,6 +232,9 @@ function PlexSettingsEditor({ initial }: Readonly<{ initial: PlexSettings }>) {
   }
 
   function handleSave() {
+    // Pending is `aria-disabled`, not `disabled` (see the buttons), so a
+    // second press reaches here and must do nothing.
+    if (save.isPending) return;
     // Clear any prior success line and stale test result before a new attempt,
     // so at most one outcome (this save's) is ever on screen — never a green
     // "saved"/"connected" next to a fresh red failure.
@@ -259,6 +265,7 @@ function PlexSettingsEditor({ initial }: Readonly<{ initial: PlexSettings }>) {
   }
 
   function handleTest() {
+    if (test.isPending) return;
     // Clear a prior save/test success line AND a prior save failure so this
     // test's outcome stands alone (never a red "couldn't save" beside a green).
     setStatusMsg("");
@@ -411,7 +418,14 @@ function PlexSettingsEditor({ initial }: Readonly<{ initial: PlexSettings }>) {
       </div>
 
       <div className="border-border flex flex-wrap items-center gap-3 border-t pt-4">
-        <Button onClick={handleSave} disabled={save.isPending}>
+        {/* Pending is the button's own press: `aria-disabled`, so keyboard
+            focus stays on it (`disabled` drops it to <body>). Test is
+            `disabled` only while it is not allowed yet, the form being dirty. */}
+        <Button
+          onClick={handleSave}
+          aria-disabled={save.isPending}
+          className="aria-disabled:opacity-50"
+        >
           {save.isPending ? (
             <>
               <Spinner className="size-4 animate-spin" aria-hidden="true" />
@@ -424,7 +438,9 @@ function PlexSettingsEditor({ initial }: Readonly<{ initial: PlexSettings }>) {
         <Button
           variant="outline"
           onClick={handleTest}
-          disabled={test.isPending || dirty}
+          disabled={dirty}
+          aria-disabled={test.isPending}
+          className="aria-disabled:opacity-50"
         >
           {test.isPending ? (
             <>

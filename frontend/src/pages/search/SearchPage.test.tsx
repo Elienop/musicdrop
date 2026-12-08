@@ -331,6 +331,21 @@ describe("SearchPage", () => {
     const message = await screen.findByText(/no results for/i);
     expect(message).toBeInTheDocument();
     expect(message).toHaveTextContent("zzz");
+    // The escape: the same query, on Find music.
+    expect(screen.getByRole("link", { name: "Search YouTube Music" })).toHaveAttribute(
+      "href",
+      "/find?q=zzz",
+    );
+  });
+
+  test("a typed view with no results offers the same query on Find music", async () => {
+    server.use(typedTracksHandler(0));
+    renderAt("/search?q=sigur%20r%C3%B3s&type=tracks");
+    await screen.findByText(/no results for/i);
+    expect(screen.getByRole("link", { name: "Search YouTube Music" })).toHaveAttribute(
+      "href",
+      `/find?${new URLSearchParams({ q: "sigur rós" }).toString()}`,
+    );
   });
 
   test("shows a loading state while the query is in flight", () => {

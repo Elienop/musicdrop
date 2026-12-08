@@ -7,6 +7,7 @@ const EXACT_TITLES = new Map<string, string>([
   ["/artists", "Artists"],
   ["/search", "Search"],
   ["/browse", "Browse"],
+  ["/find", "Find music"],
   ["/review", "Review"],
   ["/import", "Add from folder"],
   ["/settings", "Settings"],

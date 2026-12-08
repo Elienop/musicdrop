@@ -7,11 +7,12 @@ import {
   useYubalSettings,
 } from "@/api/useYubal";
 import { Spinner, Success } from "@/components/icons";
+import { ErrorState } from "@/components/system/ErrorState";
 import { SettingsSection } from "@/components/system/SettingsSection";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
-/** Settings → Integrations → yubal: the address of the yubal that Find music
+/** Settings → Sources → yubal: the address of the yubal that Find music
  * sends links to, and a connection test. The Plex and slskd panels' shape:
  * Save persists, Test checks the SAVED address and answers in one line —
  * connected, or the server's own reason. yubal has no key, so there is no
@@ -31,9 +32,11 @@ export function YubalPanel() {
   if (settings.isError) {
     return (
       <Panel>
-        <p className="text-destructive text-sm" role="alert">
-          Couldn’t load yubal settings.
-        </p>
+        <ErrorState
+          variant="inline"
+          message="Couldn’t load yubal settings."
+          onRetry={() => void settings.refetch()}
+        />
       </Panel>
     );
   }
@@ -64,6 +67,9 @@ function YubalSettingsEditor({ initial }: Readonly<{ initial: YubalSettings }>) 
   const dirty = baseUrl !== initial.base_url;
 
   function handleSave() {
+    // Pending is `aria-disabled`, not `disabled` (see the buttons), so a
+    // second press reaches here and must do nothing.
+    if (save.isPending) return;
     setStatusMsg("");
     test.reset();
     save.mutate(baseUrl, {
@@ -72,6 +78,7 @@ function YubalSettingsEditor({ initial }: Readonly<{ initial: YubalSettings }>) 
   }
 
   function handleTest() {
+    if (test.isPending) return;
     setStatusMsg("");
     save.reset();
     test.mutate(undefined, {
@@ -99,7 +106,14 @@ function YubalSettingsEditor({ initial }: Readonly<{ initial: YubalSettings }>) 
       </div>
 
       <div className="border-border flex flex-wrap items-center gap-3 border-t pt-4">
-        <Button onClick={handleSave} disabled={save.isPending}>
+        {/* Pending is the button's own press: `aria-disabled`, so keyboard
+            focus stays on it (`disabled` drops it to <body>). Test is
+            `disabled` only while it is not allowed yet, the form being dirty. */}
+        <Button
+          onClick={handleSave}
+          aria-disabled={save.isPending}
+          className="aria-disabled:opacity-50"
+        >
           {save.isPending ? (
             <>
               <Spinner className="size-4 animate-spin" aria-hidden="true" />
@@ -112,7 +126,9 @@ function YubalSettingsEditor({ initial }: Readonly<{ initial: YubalSettings }>) 
         <Button
           variant="outline"
           onClick={handleTest}
-          disabled={test.isPending || dirty}
+          disabled={dirty}
+          aria-disabled={test.isPending}
+          className="aria-disabled:opacity-50"
         >
           {test.isPending ? (
             <>

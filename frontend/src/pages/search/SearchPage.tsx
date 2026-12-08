@@ -43,6 +43,17 @@ export function SearchPage() {
   return <SectionedSearchView q={q} />;
 }
 
+/** Library search found nothing: run the same query on Find music. The label
+ * leaves the query out (the title above already shows it), so a long one can
+ * never widen the button past a phone's width. */
+function FindMusicLink({ q }: Readonly<{ q: string }>) {
+  return (
+    <Button variant="outline" size="sm" asChild>
+      <Link to={`/find?${new URLSearchParams({ q }).toString()}`}>Search YouTube Music</Link>
+    </Button>
+  );
+}
+
 function SectionedSearchView({ q }: Readonly<{ q: string }>) {
   const [searchParams] = useSearchParams();
   const { data, isPending, isError, isFetching, isPlaceholderData, refetch } =
@@ -94,13 +105,13 @@ function SectionedSearchView({ q }: Readonly<{ q: string }>) {
     return (
       <PageBody>
         <PageHeader title={`Results for “${q}”`} meta="0 results" />
-        {/* Future (slskd project): the "Search Soulseek for “{q}”" escape
-            renders in this EmptyState's `action` slot when the Find music
-            page ships (spec §0 search model). */}
+        {/* The escape the design guide reserved (§0 search model): the same
+            query, on Find music. */}
         <EmptyState
           icon={Search}
           title={`No results for “${q}”`}
           body="Try a different term."
+          action={<FindMusicLink q={q} />}
         />
       </PageBody>
     );
@@ -330,6 +341,7 @@ function TypedSearchView({ q, type }: Readonly<{ q: string; type: SearchType }>)
           icon={Search}
           title={`No results for “${q}”`}
           body="Try a different term."
+          action={<FindMusicLink q={q} />}
         />
       );
     } else if (shown === 0) {

@@ -1,12 +1,12 @@
-import { isActiveJob, type YubalJob, useYubalJobs } from "@/api/useYubal";
+import { type YubalJob, useYubalJobs } from "@/api/useYubal";
 import { AlbumRow } from "@/components/system/AlbumRow";
 import { ErrorState } from "@/components/system/ErrorState";
 import { PageSkeleton } from "@/components/system/PageSkeleton";
 import { SectionLabel } from "@/components/system/SectionLabel";
 import { Progress } from "@/components/ui/progress";
-import { Skeleton } from "@/components/ui/skeleton";
 import { SEGMENT_SEP } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { LIST_CLASS, ResultsSkeleton } from "@/pages/find/ResultsSkeleton";
 
 /** yubal's status, in words. */
 const STATUS_WORDS: Record<YubalJob["status"], string> = {
@@ -40,20 +40,32 @@ function audioLine(job: YubalJob): string | null {
   return parts.length > 0 ? parts.join(SEGMENT_SEP) : null;
 }
 
+/** A link yubal has not read yet, without its origin, so two link-only rows
+ * differ where they differ: `watch?v=…`, `playlist?list=…`. Only an http(s)
+ * link is shortened; anything else is shown whole. */
+function linkText(url: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return url;
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return url;
+  const rest = `${parsed.pathname}${parsed.search}`.replace(/^\//, "");
+  return rest === "" ? url : rest;
+}
+
 /** yubal's downloads, newest first, as MusicDrop's list route returns them. The
  * list refreshes itself while one is active (see `useYubalJobs`). Rendered
  * only once yubal is set up, so it never asks a yubal that isn't there. */
 export function YubalDownloads() {
-  const jobs = useYubalJobs(true);
+  const jobs = useYubalJobs();
 
   let body;
   if (jobs.isPending) {
     body = (
       <PageSkeleton announce="Loading downloads…">
-        <div className="border-border flex flex-col gap-3 rounded-xl border p-4">
-          <Skeleton className="h-4 w-2/3" />
-          <Skeleton className="h-4 w-1/2" />
-        </div>
+        <ResultsSkeleton rows={2} />
       </PageSkeleton>
     );
   } else if (jobs.isError) {
@@ -68,7 +80,7 @@ export function YubalDownloads() {
     body = <p className="text-muted-foreground text-sm">No downloads yet.</p>;
   } else {
     body = (
-      <ul className="border-border divide-border divide-y overflow-hidden rounded-xl border">
+      <ul className={LIST_CLASS}>
         {jobs.data.jobs.map((job) => (
           <DownloadRow key={job.id} job={job} />
         ))}
@@ -87,8 +99,11 @@ export function YubalDownloads() {
 function DownloadRow({ job }: Readonly<{ job: YubalJob }>) {
   // Until yubal has read the link, the link is the only label the job has. It
   // came from yubal, so it is shown as text and never made a link.
-  const label = job.title ?? job.url;
-  const active = isActiveJob(job);
+  const label = job.title ?? linkText(job.url);
+  // The bar and the percent show only while yubal is downloading: queued and
+  // reading the link have no progress yet, and what yubal's `progress` holds
+  // while it finishes (`importing`) could not be confirmed from its API.
+  const downloading = job.status === "downloading";
   const percent = Math.min(100, Math.max(0, Math.round(job.progress)));
   const audio = audioLine(job);
 
@@ -103,18 +118,25 @@ function DownloadRow({ job }: Readonly<{ job: YubalJob }>) {
           // own flex item would lose the space before its middot.
           <span>
             {/* The status word is the row's live region: a transition
-                (Downloading → Done) is announced, the per-poll percent is not. */}
+                (Downloading → Done) is announced, the per-poll percent is not.
+                The title inside it, unseen, says which download moved. */}
             <output className={cn(job.status === "failed" && "text-destructive")}>
+              <span className="sr-only">{label}: </span>
               {STATUS_WORDS[job.status]}
             </output>
-            {active && job.status !== "pending" && `${SEGMENT_SEP}${percent}%`}
+            {downloading && `${SEGMENT_SEP}${percent}%`}
             {audio !== null && `${SEGMENT_SEP}${audio}`}
           </span>
         }
       />
-      {active && (
+      {downloading && (
         <div className="px-4 pb-3">
-          <Progress value={percent} aria-label={`${label} progress`} />
+          {/* JobProgress's bar (design guide §4): one concept, one look. */}
+          <Progress
+            value={percent}
+            aria-label={`${label} progress`}
+            className="bg-muted h-1.5"
+          />
         </div>
       )}
     </li>

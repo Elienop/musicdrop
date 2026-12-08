@@ -23,7 +23,7 @@ from app.yubal.errors import YubalError, YubalNotConfigured
 
 logger = logging.getLogger(__name__)
 
-NOT_CONFIGURED: Final = "yubal isn’t set up. Add its address in Settings → Integrations."
+NOT_CONFIGURED: Final = "yubal isn’t set up. Add its address in Settings → Sources."
 UNREACHABLE: Final = "Couldn’t reach yubal. Check it’s running and its address in Settings."
 UNREADABLE: Final = "yubal sent a reply MusicDrop couldn’t read."
 #: A 2xx to ``POST /api/jobs`` whose body could not be read: yubal may already

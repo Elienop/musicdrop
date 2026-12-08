@@ -32,7 +32,7 @@ const ACTIVE_STATUSES: ReadonlySet<YubalJob["status"]> = new Set([
   "importing",
 ]);
 
-export function isActiveJob(job: YubalJob): boolean {
+function isActiveJob(job: YubalJob): boolean {
   return ACTIVE_STATUSES.has(job.status);
 }
 
@@ -66,19 +66,19 @@ export function useTestYubal() {
   });
 }
 
-/** yubal's downloads, newest first. `enabled` is false while yubal is not set
- * up: the route would only answer 409, so it is not asked at all.
+/** yubal's downloads, newest first. Call it only once yubal is set up (the
+ * page mounts the list only then): before that the route would only answer
+ * 409.
  *
  * Refreshes while any download is still active, and stops once none is:
  * yubal's own live feed (`/api/jobs/sse`) is not proxied, so this poll is the
  * only way the list moves. It also stops after a failed read, which leaves the
  * error line and its Retry on screen rather than hammering a yubal that is
  * down; a successful Retry starts it again. */
-export function useYubalJobs(enabled: boolean) {
+export function useYubalJobs() {
   return useQuery({
     queryKey: JOBS_KEY,
     queryFn: () => unwrapLine(client.GET("/api/yubal/jobs"), "Couldn’t load downloads."),
-    enabled,
     refetchInterval: (query) => {
       if (query.state.status === "error") return false;
       return query.state.data?.jobs.some(isActiveJob) ? JOBS_POLL_MS : false;
