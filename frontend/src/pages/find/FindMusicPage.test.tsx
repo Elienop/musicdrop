@@ -540,13 +540,13 @@ describe("FindMusicPage", () => {
   });
 
   describe("library", () => {
-    test("a song in the library says so on its meta line", async () => {
+    test("a song in the library says so on a line of its own", async () => {
       serve({ songs: [song({ library: "in_library" })], albums: [] });
       renderPage("/find?q=linger");
       const songs = await screen.findByRole("region", { name: "Songs" });
       const badge = within(songs).getByText("In your library");
-      // The meta line, not the title line: the badge sits beside the length.
-      expect(badge.parentElement).toHaveTextContent("3:06");
+      // A line of its own under the row: not the title line, not the length's.
+      expect(badge.parentElement).toHaveTextContent(/^In your library$/);
       expect(within(songs).queryByText("Other version in library")).not.toBeInTheDocument();
     });
 

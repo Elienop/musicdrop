@@ -351,17 +351,12 @@ function ResultRow({
   const send = useSendToYubal();
   const inert = send.isPending || send.isSuccess;
 
-  // The library badge rides the meta line: the title line is the title's.
+  // The library badge takes a line of its own under the row (owner,
+  // 2026-12-08): at 320 px the text column is 105 px and "Other version in
+  // library" is 139 px, so on the meta line it was clipped. The line starts
+  // where the title starts (px-4 + the 40 px cover + gap-3 = 68 px, `pl-17`)
+  // and may run under Add, which sits beside the lines above.
   const badge = libraryBadge(library);
-  const metaLine =
-    badge === undefined ? (
-      meta
-    ) : (
-      <span className="flex items-center gap-2">
-        {meta}
-        {badge}
-      </span>
-    );
 
   function handleAdd() {
     // An aria-disabled button still takes Enter and Space: this is what stops a
@@ -397,7 +392,7 @@ function ResultRow({
         cover={cover}
         title={title}
         subtitle={subtitle}
-        meta={metaLine}
+        meta={meta}
         badge={
           explicit ? (
             <Badge variant="secondary">
@@ -408,6 +403,7 @@ function ResultRow({
         }
         action={action}
       />
+      {badge !== undefined && <div className="-mt-2 pr-4 pb-3 pl-17">{badge}</div>}
       {/* Always mounted, so "Sent" is announced when it lands (the
           AddToPlaylistMenu idiom). */}
       {available && (
