@@ -100,6 +100,9 @@ class StoredPlaylist(BaseModel):
     track_ids: list[int] = []  # legacy (pre-entries) — migrated on read, always []
     entries: list[StoredEntry] = []
     target_plex_users: list[str] = []
+    # True when absent, so every record written before the owner could untick
+    # themselves keeps syncing to the owner's account, with no migration.
+    sync_to_owner: bool = True
     plex: dict[str, PlexTargetState] = {}
     artwork: ArtworkInfo | None = None
     created_at: str
@@ -277,6 +280,7 @@ def update_playlist(
     name: str | None = None,
     description: str | None = None,
     target_plex_users: list[str] | None = None,
+    sync_to_owner: bool | None = None,
 ) -> StoredPlaylist | None:
     with _LOCK:
         record = get_playlist(playlists_dir, playlist_id)
@@ -288,6 +292,8 @@ def update_playlist(
             record.description = description
         if target_plex_users is not None:
             record.target_plex_users = target_plex_users
+        if sync_to_owner is not None:
+            record.sync_to_owner = sync_to_owner
         record.updated_at = _now()
         _write_atomic(_record_path(playlists_dir, playlist_id), record)
         return record
@@ -509,8 +515,9 @@ def merge_playlists(
     - Every copied row gets a FRESH ``uuid4().hex`` uid. Uids are per-playlist
       handles: reusing the source's would break "duplicate tracks are
       individually addressable" and could collide with ``legacy-<i>-<id>``.
-    - The target keeps its OWN ``artwork`` and ``target_plex_users``. Both are
-      properties of the playlist you are keeping, not of its contents.
+    - The target keeps its OWN ``artwork``, ``target_plex_users`` and
+      ``sync_to_owner``. All are properties of the playlist you are keeping, not
+      of its contents.
     - ``plex`` state is untouched; only ``updated_at`` bumps, so the editor's
       existing "updated_at > synced_at => out of date" rule asks for a re-sync
       instead of merge fanning out to every target account on its own.

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { client } from "@/api/client";
-import { apiFetch, errorDetail, unwrap } from "@/api/lib";
+import { apiFetch, detailMessage, errorDetail, unwrap } from "@/api/lib";
 import type { components } from "@/api/schema";
 
 export type Playlist = components["schemas"]["Playlist"];
@@ -81,17 +81,45 @@ export function useRenamePlaylist(id: string) {
   });
 }
 
+/** Who a sync writes to: the shared accounts by Plex user id, and whether the
+ * owner's own account gets a copy. `syncToOwner` is left out (undefined, so the
+ * PATCH omits it and the server keeps its value) unless the owner's box was
+ * changed on this page: a page loaded before another tab changed the flag
+ * must not write its stale copy back. */
+export interface PlexTargets {
+  targetPlexUsers: string[];
+  syncToOwner?: boolean;
+}
+
 export function useSetTargets(id: string) {
   const queryClient = useQueryClient();
-  return useMutation<Playlist, Error, string[]>({
-    mutationFn: async (targetPlexUsers) =>
+  return useMutation<Playlist, Error, PlexTargets>({
+    mutationFn: async ({ targetPlexUsers, syncToOwner }) =>
       unwrap(
         await client.PATCH("/api/playlists/{playlist_id}", {
           params: { path: { playlist_id: id } },
-          body: { target_plex_users: targetPlexUsers },
+          body: { target_plex_users: targetPlexUsers, sync_to_owner: syncToOwner },
         }),
         "Failed to save targets",
       ),
+    // Write what the server SAVED into the cached detail at once, rather than
+    // waiting on the settle refetch (which resolves the whole tracklist and
+    // can land after a FOLLOW-UP save has already failed). The page reseeds a
+    // failed save from this cache, so it must hold the last saved ticks, not
+    // the ones from before this save. Only the fields the echo is the
+    // authority on are taken; the rest of the detail stays as it was.
+    onSuccess: (saved) => {
+      queryClient.setQueryData<PlaylistDetail>(["playlist", id], (old) =>
+        old
+          ? {
+              ...old,
+              target_plex_users: saved.target_plex_users,
+              sync_to_owner: saved.sync_to_owner,
+              updated_at: saved.updated_at,
+            }
+          : old,
+      );
+    },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ["playlist", id] });
       void queryClient.invalidateQueries({ queryKey: ["playlists"] });
@@ -177,10 +205,14 @@ export function useSyncPlaylist(id: string) {
         "/api/playlists/{playlist_id}/sync",
         { params: { path: { playlist_id: id } } },
       );
-      // Tag the error with the HTTP status so the detail page can tell the
-      // "Plex not connected" 409 apart from a generic failure.
+      // Tag the error with the HTTP status and the server's `detail` so the
+      // detail page can tell its two 409s apart ("Plex not connected" vs.
+      // nothing ticked) and both from a generic failure.
       if (error || !response.ok || !data) {
-        throw Object.assign(new Error("Sync failed"), { status: response.status });
+        throw Object.assign(new Error("Sync failed"), {
+          status: response.status,
+          detail: detailMessage(error),
+        });
       }
       return data;
     },

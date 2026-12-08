@@ -74,7 +74,25 @@ STRICTER branch: a fake that forgives more than Plex does is worse than no fake.
   account, so the fake keeps none. A row stored BEFORE the restriction stays
   server state (``live_keys``) and is simply invisible to ``items()``. ``fetchItems`` takes a
   list of ints the way plexapi does, joining it into ONE path
-  (``base.py:334-335``).
+  (``base.py:334-335``). It pages the way plexapi's loop does
+  (``base.py:337-377``): by the call's ``container_size``, else ``page_size``
+  (plexapi's ``X_PLEX_CONTAINER_SIZE``, 100 unless configured,
+  ``__init__.py:23``); a server with ``reports_total_size`` off answers with
+  ``size`` only, which ends plexapi's read after the first page.
+- Reaching a SHARED account goes through plex.tv: ``myPlexAccount().users()``
+  (``myplex.py:693-697``, ONE request listing ``friends``) and then
+  ``get_token(machineIdentifier)`` (``myplex.py:1254-1260``), which returns
+  ``None`` for a uid in ``tokenless`` or for another server's machine id, never
+  raising. The roster is strict: an account is on it only once a test adds it
+  (``add_friend``) or gives it a server (``switchUser``), so a lookup of an id
+  nobody shares with finds nothing. ``user(name)`` is plexapi's own rule,
+  title first (``myplex.py:675-691``), kept so a regression to it is caught.
+  ``server_for_token`` is what a ``PlexServer`` built with a token sees: that
+  user's server for a token ``get_token`` issued, and the ADMIN's for anything
+  else, ``None`` included. That last arm models the dangerous case — a server
+  that lets MusicDrop's address in without auth — so a request sent with no
+  token lands on the admin's playlists where a test can see it. Test helpers
+  route ``client.connect`` through it.
 
 Method and attribute names are camelCase because they mirror plexapi's own
 surface — production code calls them by those names.
@@ -647,6 +665,20 @@ class FakeServer:
         self.create_calls: list[list[int]] = []
         self._playlists: list[FakePlaylist] = []
         self.users: dict[str, FakeServer] = {}
+        self.machineIdentifier = "fake-machine"
+        # Shared accounts plex.tv returns no token for (a removed share, or a
+        # plex.tv error get_token swallowed).
+        self.tokenless: set[str] = set()
+        # plex.tv's list of the accounts this owner shares with, by id.
+        self.friends: dict[str, FakeUser] = {}
+        # The plex.tv requests reaching an account cost, in order: one
+        # "user <uid>" lookup and one "token <uid>" request per account.
+        self.plex_tv_calls: list[str] = []
+        # How plexapi pages a read when the call names no container_size, and
+        # whether the server reports totalSize (else only size). Set them on
+        # the account whose reads the test is about, as with `hidden`.
+        self.page_size = 100
+        self.reports_total_size = True
         # This account's share filter: the ratingKeys it may NOT see. Empty for
         # the admin and for an unrestricted user. A test restricts a user with
         # ``server.switchUser(uid).hidden.update(...)``; every playlist this
@@ -666,22 +698,24 @@ class FakeServer:
             playlist.hidden = self.hidden  # read AS this account
         return alive
 
-    def fetchItems(self, ekey: str | list[int]) -> list[FakeTrack]:
+    def fetchItems(
+        self, ekey: str | list[int], *, container_size: int | None = None
+    ) -> list[FakeTrack]:
         """``PlexObject.fetchItems`` on ``/library/metadata/k1,k2,...``, as THIS
         account reads it: a hidden key is absent from the answer, and when no
         named key is left PMS answers 404, raised as NotFound (measured for
-        all-hidden; an unknown key is assumed to behave the same). The request is
-        recorded either way. A list of ints becomes that one path exactly as
-        plexapi builds it (``base.py:334-335``); anything else plexapi would send
-        on as a raw key, which the fake refuses rather than guess at. No other
-        keyword is modelled, so production passing one fails here first.
+        all-hidden; an unknown key is assumed to behave the same). One request is
+        recorded per page plexapi asks for. A list of ints becomes that one path
+        exactly as plexapi builds it (``base.py:334-335``); anything else plexapi
+        would send on as a raw key, which the fake refuses rather than guess at.
+        No keyword but ``container_size`` is modelled, so production passing
+        another one fails here first.
         """
         if isinstance(ekey, list) and all(isinstance(key, int) for key in ekey):
             ekey = f"/library/metadata/{','.join(str(key) for key in ekey)}"
         prefix = "/library/metadata/"
         if not isinstance(ekey, str) or not ekey.startswith(prefix):
             raise NotImplementedError(f"the fake models batched metadata reads only: {ekey!r}")
-        self.fetch_calls.append(ekey)
         library = {
             track.ratingKey: track
             for section in self.library.sections()
@@ -690,8 +724,16 @@ class FakeServer:
         wanted = [int(key) for key in ekey[len(prefix) :].split(",")]
         found = [library[key] for key in wanted if key in library and key not in self.hidden]
         if not found:
+            self.fetch_calls.append(ekey)
             raise FakeNotFound(f"(404) not_found; {ekey}")
-        return found
+        # plexapi's loop: container_size or X_PLEX_CONTAINER_SIZE (base.py:338).
+        # With totalSize (the FILTERED count, as measured) it reads page after
+        # page until it has them all; with only `size`, the first page's own
+        # length is the total and the loop ends there (base.py:353-377).
+        page = container_size or self.page_size
+        pages = -(-len(found) // page) if self.reports_total_size else 1
+        self.fetch_calls.extend([ekey] * pages)
+        return found[: pages * page]
 
     def fetchItem(self, ekey: int | str) -> FakeTrack:
         """``PlexObject.fetchItem``: the first of ``fetchItems`` (``base.py:399-406``).
@@ -726,11 +768,48 @@ class FakeServer:
         self._playlists.append(pl)
         return pl
 
+    def myPlexAccount(self) -> FakeAccount:
+        return FakeAccount(self)
+
+    def server_for_token(self, token: str | None) -> FakeServer:
+        """What a ``PlexServer`` built on this server with ``token`` reads as:
+        the user's own server for a token ``get_token`` issued, else the
+        ADMIN's — which is what PMS serves a request with no token from an
+        address it lets in without auth."""
+        if token is not None and token.startswith(_USER_TOKEN):
+            return self.switchUser(token.removeprefix(_USER_TOKEN))
+        return self
+
+    def add_friend(
+        self,
+        uid: str,
+        *,
+        title: str | None = None,
+        username: str | None = None,
+        email: str | None = None,
+    ) -> FakeUser:
+        """Put an account on plex.tv's roster with the fields plexapi matches
+        on. ``None`` keeps a plain default; pass ``""`` for a managed Home user,
+        which has no username or email. Its server is not touched, so a test
+        whose ``switchUser`` raises can still list the account."""
+        user = FakeUser(
+            self,
+            uid,
+            title=f"user {uid}" if title is None else title,
+            username=f"user{uid}" if username is None else username,
+            email=f"{uid}@example.com" if email is None else email,
+        )
+        self.friends[uid] = user
+        return user
+
     def switchUser(self, uid: str) -> FakeServer:
         # Real plexapi returns a NEW PlexServer per call (server.py:269); the fake
         # keeps one per uid so a test can reach the playlists it created. The
         # library, the ratingKey space and how the server treats a duplicate add
-        # are the SERVER's, so all three are shared.
+        # are the SERVER's, so all three are shared. An account with a server
+        # here is one the owner shares with, so it joins the roster.
+        if uid not in self.friends:
+            self.add_friend(uid)
         if uid not in self.users:
             self.users[uid] = FakeServer(
                 self._tracks,
@@ -739,3 +818,60 @@ class FakeServer:
                 _keys=self._keys,
             )
         return self.users[uid]
+
+
+# The token ``FakeUser.get_token`` issues; ``FakeServer.server_for_token`` reads
+# the uid back out of it.
+_USER_TOKEN = "user-token:"
+
+
+class FakeUser:
+    """``MyPlexUser`` as plex.tv lists it: the fields plexapi matches on, and
+    ``get_token``. ``id`` is an int, as ``utils.cast(int, ...)`` makes it
+    (``myplex.py:1241``) when the id is numeric."""
+
+    def __init__(
+        self, server: FakeServer, uid: str, *, title: str, username: str, email: str
+    ) -> None:
+        self._server = server
+        self.id: int | str = int(uid) if uid.isdigit() else uid
+        self.title = title
+        self.username = username
+        self.email = email
+
+    def get_token(self, machineIdentifier: str) -> str | None:
+        # plexapi swallows every failure here and returns None, as it does when
+        # plex.tv lists no share of THIS server for the user (myplex.py:1254-1260).
+        self._server.plex_tv_calls.append(f"token {self.id}")
+        if machineIdentifier != self._server.machineIdentifier:
+            return None
+        if str(self.id) in self._server.tokenless:
+            return None
+        return f"{_USER_TOKEN}{self.id}"
+
+
+class FakeAccount:
+    """``MyPlexAccount``: ``users()`` and plexapi's own ``user()`` lookup."""
+
+    def __init__(self, server: FakeServer) -> None:
+        self._server = server
+
+    def users(self) -> list[FakeUser]:
+        self._server.plex_tv_calls.append("users")
+        return list(self._server.friends.values())
+
+    def user(self, username: str) -> FakeUser:
+        """plexapi's rule (``myplex.py:675-691``): a TITLE match first, and an
+        id match only for a user with a username AND an email."""
+        wanted = str(username).lower()
+        for user in self.users():
+            if wanted == user.title.lower():
+                return user
+            if (
+                user.username
+                and user.email
+                and user.id
+                and wanted in (user.username.lower(), user.email.lower(), str(user.id))
+            ):
+                return user
+        raise FakeNotFound(f"Unable to find user {username}")

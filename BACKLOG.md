@@ -792,9 +792,9 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   any 404 on that read means "none of these", so a 404 with another cause (a misbehaving reverse
   proxy) would report that chunk not shared and drop it from that account's copy for as long as
   the cause lasts. The admin TARGET never makes the read; a token-less user target that Plex
-  serves as the admin does (next entry). Follow-ups are the next entries. Original record:
-  (2026-12-07, seen on the live install; owner: *"yes we would need to fix this in
-  musicdrop as well later"*).
+  served as the admin did (next entry, closed 2026-12-08). Follow-ups are the next entries.
+  Original record: (2026-12-07, seen on the live install; owner: *"yes we would need to fix this
+  in musicdrop as well later"*).
   - **Trigger:** a target user whose Plex share filters Music (here "allow only label X"), and a
     playlist holding a track whose album is outside that filter. The admin copy and an unrestricted
     user's copy synced 99/99, while the restricted user's copy failed every sync with "Plex did not
@@ -811,14 +811,24 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   - **Before building:** check what Plex and plexapi already expose about a user's share filter,
     against simply diffing what the user's own read returns, and cite `path:line`.
     Workaround until then: label the album in Plex.
-- **Medium (older than this branch): a Plex user whose token plex.tv does not return is synced,
-  and un-ticked, with no token at all** (2026-12-07, security seat on
-  `fix/plex-restricted-account-sync`). plexapi 4.18.3's `MyPlexUser.get_token` returns `None` when
-  plex.tv errors (it logs and swallows the exception) or lists no share for this server
-  (`myplex.py:1254-1260`). `switchUser` passes that `None` to `PlexServer` (`server.py:263-269`),
-  which then sends no `X-Plex-Token` header (`server.py:159-160`); measured against a stand-in
-  server. On a default Plex server that request is expected to get a 401 (not measured), so only
-  that target fails. If Plex
+- ~~**Medium (older than this branch): a Plex user whose token plex.tv does not return is synced,
+  and un-ticked, with no token at all**~~ — **CLOSED 2026-12-08 on `feat/plex-owner-optional`.**
+  A shared user is now reached through `connect_as_user` (`app/plex/client.py`): the same two
+  plex.tv requests `switchUser` makes, the account picked by id alone (plexapi's `user()` matched
+  a title first, `myplex.py:675-691`), and with no token nothing is sent. That one target fails
+  and the other targets are unaffected: a sync says "Plex gave no access token for this account.",
+  and a de-target delete reads `failed`, so its entry is kept for a retry. A playlist delete or
+  merge-delete also reads `failed`, but its record is gone, so that copy stays in Plex, as before
+  this branch. Original record: (2026-12-07, security seat on
+  `fix/plex-restricted-account-sync`). plexapi 4.18.3's
+  `MyPlexUser.get_token` returns `None` when plex.tv errors (it logs and swallows the exception)
+  or lists no share for this server (`myplex.py:1254-1260`). `switchUser` passes that `None` to
+  `PlexServer` (`server.py:263-269`), which first falls back to the plexapi config's
+  `auth.server_token` (`server.py:105`), read from the env var `PLEXAPI_AUTH_SERVER_TOKEN` at call
+  time (`config.py:33-34`). Measured by the security seat on 2026-12-08: with that variable set,
+  the old code sent the ADMIN's token for a friend whose share was removed and deleted the owner's
+  copy, on a default server. Without it, no `X-Plex-Token` header is sent (`server.py:159-160`;
+  measured against a stand-in server), and a default server's answer was never measured. If Plex
   lists MusicDrop's address under "List of IP addresses and networks that are allowed without
   auth" (documented as admin-level access; not measured here), the request runs as the admin:
   the share read sees everything, the reconcile finds the ADMIN's copy by its marker and rewrites
@@ -828,11 +838,15 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   consequence (measured with the test fakes): such a user target adopts the admin's copy, and a
   404 on its share read from any other cause then drops that chunk's rows from the ADMIN's copy
   on every sync while the admin target still reads `ok`. Fix shape, a new guard (plexapi only
-  leaves the header off, `server.py:159`, and never refuses a missing token; it would first fall
-  back to a plexapi config `auth.server_token`, `server.py:105`, which the image does not set):
-  resolve `user.get_token(admin.machineIdentifier)` in MusicDrop and fail the target on `None`, on
-  the sync and delete paths alike.
-- **Low: the share read assumes plexapi's default page size** (2026-12-07, same seat). One
+  leaves the header off, `server.py:159`, and never refuses a missing token): resolve
+  `user.get_token(admin.machineIdentifier)` in MusicDrop and fail the target on `None`, on the sync
+  and delete paths alike.
+- ~~**Low: the share read assumes plexapi's default page size**~~ — **CLOSED 2026-12-08 on
+  `feat/plex-owner-optional`.** Each chunk is read with `container_size=len(chunk) + 1`, so it is
+  one page whatever `PLEXAPI_PLEXAPI_CONTAINER_SIZE` says. The test fake now pages the way
+  plexapi's loop does, and a test pins a 50-key page on a server without `totalSize`. The `+ 1`
+  matters only if a server reports the unfiltered count, which no fake models, so it is unpinned.
+  Original record: (2026-12-07, same seat). One
   100-key chunk is one page only while `X_PLEX_CONTAINER_SIZE` is at least 100 (`__init__.py:23`,
   overridable by `PLEXAPI_PLEXAPI_CONTAINER_SIZE`). Measured against a stand-in server: page size
   50, plus a server that reports only `size` and not `totalSize`, returned 50 of 100 keys with no
@@ -843,6 +857,63 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   hidden. Fix shape if a server ever omits `totalSize`: pass `container_size=len(chunk) + 1` on
   that read (a `fetchItems` keyword, `base.py:248`) so a chunk is always one page, and teach the
   test fake the keyword.
+- **Low: a hand-edited "admin" inside `target_plex_users` overwrites the owner's state**
+  (2026-12-08, security seat on `feat/plex-owner-optional`). `store.py` does no cleaning (only the
+  PATCH model drops "admin"), so the user path runs after the owner's under the same key and
+  replaces the owner's fresh state. Since the by-id lookup, that is a `failed` "account" error over
+  a copy that synced. Operator-only, through a hand edit of the record.
+- **Unmeasured: does a WRONG token get a 401 or owner access on a no-auth address?** (2026-12-08,
+  security seat). On a server that lets MusicDrop's address in without auth, a missing token is
+  documented to run as the admin; whether a wrong one is refused or also let in is not known. One
+  request settles it.
+- **Needs a decision: recorded Plex keys are not tied to a server** (2026-12-08, security seat).
+  A target state keeps a ratingKey but not the server's `machineIdentifier` (`server.py:124`).
+  After pointing MusicDrop at another server, an unmarked playlist whose key collides is adopted
+  and rewritten, and since `feat/plex-owner-optional`, unticking the owner could delete it.
+- **Needs a decision: a user plex.tv no longer lists stays `failed` for ever** (2026-12-08, code
+  seat; predates this branch). An un-friended account is retried, and fails, on every sync, and
+  its entry is kept on every de-target. Dropping it automatically is not safe as is: "not listed"
+  can also be a partial plex.tv answer.
+  - **The playlist page hides it too** (2026-12-08, code seat on `feat/plex-owner-optional`). A
+    copy whose removal keeps failing reads "Next sync removes its copy" for ever, and nothing says
+    the last try failed. An account Plex no longer lists has no row at all, yet its entry still
+    counts, so Sync stays on with nothing else ticked, and each press answers the 502 "Couldn't
+    remove the Plex copy." as the generic red sync error; nothing on the page names the account.
+  - **A friend still listed but with no share on this server sticks the same way** (2026-12-08,
+    security seat). Its removal cannot land either, so its entry and the 502 return on every sync.
+- **Low: re-ticking an account during its removal sync deletes and recreates its copy**
+  (2026-12-08, code seat). The sync works from the record as it was when it started, so the copy
+  is deleted, and the next sync makes a new one with a new ratingKey. Fix shape: lock the boxes
+  while a sync runs.
+- **Low: a friend's self-chosen Plex title is the only identity on screen** (2026-12-08, security
+  seat). A friend can retitle to another friend's name or the owner's, and the operator ticks the
+  wrong row or follows the chip's advice for the wrong account; this branch adds an owner row a
+  friend can copy exactly. Fix shape: show the username as secondary text, or tell duplicate
+  names apart. plexapi returns `username`/`email` in the same answer (`myplex.py:1233`, `:1246`);
+  Home users lack them (`myplex.py:683`).
+- **Low: two overlapping syncs of one playlist can orphan a copy** (2026-12-08, code seat;
+  reasoned, not measured). The handler snapshots the record at start and `replace_plex_states`
+  replaces the whole map at the end. Fix shape: a per-playlist sync lock, or merging under the
+  store lock.
+- **Low: a stale page re-sends its whole shared-account list on its next tick** (2026-12-08,
+  frontend round on `feat/plex-owner-optional`; older than it). That branch sends the owner flag
+  only when changed on the page; the shared list is still sent whole. A tab loaded before another
+  tab ticked and synced an account unticks it on its next tick, and the next sync deletes that
+  copy (re-ticking recreates it). Fix shapes named, not decided: a per-account diff, or an
+  `updated_at` precondition on the PATCH.
+- **Low: the Sync button drops keyboard focus when it disables itself** (2026-12-08, UI/UX seat;
+  older than `feat/plex-owner-optional`, which adds a case: a removal-only sync leaves it
+  disabled). Fix shape: the app's `aria-disabled` idiom (`ReorganizeControl`).
+- **Low: the 502 "Couldn't remove the Plex copy." shows as the generic sync error** (2026-12-08,
+  UI/UX seat). The server's sentence is dropped, so the user is not told it was the removal.
+- **Low: the "Tick a Plex account first." match has no drift guard** (2026-12-08, code seat). The
+  playlist page reads that 409 by its exact words, and the frontend and backend tests each pin
+  their own copy of the sentence, so a reworded backend reads as "Connect Plex" again.
+- **Low: a smart-playlist failure can be the row badges' source** (2026-12-08, code seat). It keeps
+  its tally and misses, so it can rank first and drop the "In Plex once" badges. Barely reachable.
+- **Unmeasured: managed Plex Home users** (2026-12-08). Since `feat/plex-owner-optional` they are
+  found by id (plexapi's lookup never found one by id: no username or email), but whether plex.tv
+  issues one a token for this server is unmeasured, so they are not known to sync end to end.
 - ~~**Low: SonarQube 26.11's new rules flag 11 sites in code older than this branch**~~ —
   **CLOSED 2026-12-07 on `fix/plex-restricted-account-sync`**, fixed in code with no suppression
   (the rules arrived with the server's 2026-11-19 update; `musicdrop` was last analysed
@@ -856,19 +927,24 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   loader 0.2 s transitions all to 0.01 ms, and the focused cursor's `cm-blink` paused. The branch
   scan then showed only the accepted `docker:S6471`. Still open as its own decision: whether the
   ESLint gate should mirror these families (see the header of `frontend/eslint.config.js`).
-- **Low: "Not shared with 2 accounts" names the accounts only on hover** (2026-12-07, UI/UX seat).
-  The chip is `aria-hidden` and the names live in its `title`; a screen reader hears them through
-  the sr-only text, but a touch or keyboard user cannot reach them. With three or more accounts
-  ticked nothing on screen says which ones a row is hidden from. The miss badges use the same
-  hover-only idiom, but there the hidden part is the remedy, here it is the fact. Fix shape, a new
-  mechanism: a Popover carrier (`ui/popover.tsx`; Radix Tooltip does not open on touch).
-- **Low: when the admin's sync failed, a hidden repeat loses its "In Plex once" badge**
-  (2026-12-07, code seat). The row badges read one account's miss list (`resolvedTargetState`,
-  `PlaylistDetailPage.tsx`), the admin's first. If the admin failed and a restricted account's
-  list is read, a track it cannot see that the playlist lists twice is two `not_shared` rows
-  there, not one `duplicate_collapsed`, so the badge is missing; a capped list can also drop
-  collapsed rows an unrestricted account would carry. Nothing false is shown. Fix shape, a new
-  mechanism: prefer an unrestricted account as the badge source.
+- ~~**Low: "Not shared with 2 accounts" names the accounts only on hover**~~ — **CLOSED
+  2026-12-08 on `feat/plex-owner-optional`.** The chip is a button that opens a Popover naming
+  each account, so tap and keyboard reach the names; its sentence is the button's description.
+  Original record: (2026-12-07, UI/UX seat). The chip is `aria-hidden` and the names live in
+  its `title`; a screen reader hears them through the sr-only text, but a touch or keyboard user
+  cannot reach them. With three or more accounts ticked nothing on screen says which ones a row
+  is hidden from. The miss badges use the same hover-only idiom, but there the hidden part is the
+  remedy, here it is the fact. Fix shape, a new mechanism: a Popover carrier (`ui/popover.tsx`;
+  Radix Tooltip does not open on touch).
+- ~~**Low: when the admin's sync failed, a hidden repeat loses its "In Plex once" badge**~~ —
+  **CLOSED 2026-12-08 on `feat/plex-owner-optional`.** After the owner, the badges now read an
+  account whose miss list is complete and has no `not_shared` row, before any other account.
+  Original record: (2026-12-07, code seat). The row badges read one account's miss list
+  (`resolvedTargetState`, `PlaylistDetailPage.tsx`), the admin's first. If the admin failed and
+  a restricted account's list is read, a track it cannot see that the playlist lists twice is two
+  `not_shared` rows there, not one `duplicate_collapsed`, so the badge is missing; a capped list
+  can also drop collapsed rows an unrestricted account would carry. Nothing false is shown. Fix
+  shape, a new mechanism: prefer an unrestricted account as the badge source.
 - **Medium (older than this branch): on a phone the playlist's track list scrolls sideways and
   hides Move and Remove** (2026-12-07, UI/UX seat, measured in the browser at 375 px). The Title
   column takes the width of the meta line ("3 Doors Down · Time of My Life", 210 px), the table
@@ -878,7 +954,12 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   offers **Match…** adds 16 px of sideways scroll on its own (measured: 506 px with the button,
   490 px without; the capped "Not shared" chip adds none). Needs a layout choice first: a slack
   column, `table-fixed`, or hiding Length below `sm`.
-- **Idea, owner not asked yet: name the share's label in the "Not shared" tooltip** (2026-12-07).
+- ~~**Idea: name the share's label in the "Not shared" tooltip**~~ — **CLOSED 2026-12-08 on
+  `feat/plex-owner-optional`.** The chip's popover gives each account's filter, e.g. "allows only
+  label “George”". Original record: (2026-12-07). **Backend half
+  built 2026-12-08 on `feat/plex-owner-optional`:** `/api/plex/users` carries each shared
+  account's `labels` and `excluded_labels`, parsed from `filterMusic`. The tooltip is pending in
+  the frontend slice.
   plexapi exposes an account's share filter as an opaque string, `MyPlexUser.filterMusic`
   (`myplex.py:1236`; `app/plex/service.py` already loads `account.users()`). Display only: the
   sync must keep asking Plex as the user rather than evaluating the filter itself.
@@ -4993,6 +5074,15 @@ the condition it names has changed.
   not reproduced; end state is a refusal with an honest message, not damage.
 
 ## Deferred minors (cosmetic / self-healing — carried from earlier waves)
+
+### Seen on a scratch server (2026-12-08)
+
+- **A playlist's cover collage shows broken-image glyphs for albums with no cover.** Each tile
+  is a bare `<img>` (`frontend/src/components/playlists/PlaylistCover.tsx:76`) with no error
+  arm, so a tile whose `/api/albums/<id>/cover?size=thumb` answers 404 renders the browser's
+  broken-image icon. Seen on the scratch server for `feat/plex-owner-optional`, whose seeded
+  albums have no art; unchanged on `main`. The single-image path already falls back through
+  `CoverArt` (`frontend/src/components/system/CoverArt.tsx:77`, `onError`). Shape not decided.
 
 ### Seen live on v0.52.1 (2026-09-24)
 

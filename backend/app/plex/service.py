@@ -8,6 +8,10 @@ fake server and no network.
 
 from __future__ import annotations
 
+import re
+from typing import Any
+from urllib.parse import unquote
+
 from plexapi.exceptions import PlexApiException, Unauthorized
 from requests.exceptions import RequestException
 
@@ -39,26 +43,70 @@ def test_connection(config: PlexConfig) -> PlexConnection:
         return PlexConnection(ok=False, error=_friendly(exc))
 
 
+def _share_labels(filter_music: object) -> tuple[list[str], list[str]]:
+    """The labels a share's Music filter allows and excludes.
+
+    ``MyPlexUser.filterMusic`` (``myplex.py:1236``) is the string plexapi itself
+    writes with ``_filterDictToStr`` (``myplex.py:756-763``): ``key=v1%2Cv2``
+    segments joined by ``|``, the key one of ``label``, ``label!``,
+    ``contentRating``, ``contentRating!``. plexapi has no reader for it. Content
+    ratings are not returned. Values are split on the encoded comma, then
+    percent-decoded.
+    """
+    allowed: list[str] = []
+    excluded: list[str] = []
+    for segment in str(filter_music or "").split("|"):
+        key, _, values = segment.partition("=")
+        wanted = {"label": allowed, "label!": excluded}.get(key)
+        if wanted is None:
+            continue
+        wanted.extend(unquote(v) for v in re.split("%2c", values, flags=re.IGNORECASE) if v)
+    return allowed, excluded
+
+
+def _owner_info(account: Any) -> PlexUserInfo:
+    """The owner's own account, named by the same rule as every shared account
+    (title, then username, then email): the owner's choice was "use what Plex
+    provides naturally"."""
+    return PlexUserInfo(
+        id="admin",
+        name=str(
+            getattr(account, "title", "")
+            or getattr(account, "username", "")
+            or getattr(account, "email", "")
+            or "Owner"
+        ),
+        # MyPlexAccount.home (myplex.py:177): this owner runs a Plex Home.
+        home=bool(getattr(account, "home", False)),
+        owner=True,
+    )
+
+
+def _user_info(user: Any) -> PlexUserInfo:
+    labels, excluded = _share_labels(getattr(user, "filterMusic", None))
+    return PlexUserInfo(
+        id=str(user.id),
+        name=str(
+            getattr(user, "title", "")
+            or getattr(user, "username", "")
+            or getattr(user, "email", "")
+            or user.id
+        ),
+        home=bool(getattr(user, "home", False)),
+        labels=labels,
+        excluded_labels=excluded,
+    )
+
+
 def discover_users(config: PlexConfig) -> list[PlexUserInfo]:
-    """List the Plex accounts (for the per-playlist target picker)."""
+    """List the Plex accounts for the per-playlist target picker: the owner
+    first, then every shared account."""
     if not (config.base_url and config.token):
         raise PlexNotConfigured(_PLEX_NOT_CONFIGURED)
     try:
         server = client.connect(config.base_url, config.token)
         account = server.myPlexAccount()
-        return [
-            PlexUserInfo(
-                id=str(user.id),
-                name=str(
-                    getattr(user, "title", "")
-                    or getattr(user, "username", "")
-                    or getattr(user, "email", "")
-                    or user.id
-                ),
-                home=bool(getattr(user, "home", False)),
-            )
-            for user in account.users()
-        ]
+        return [_owner_info(account), *(_user_info(user) for user in account.users())]
     except (PlexApiException, RequestException) as exc:
         raise PlexConnectionError(_friendly(exc)) from exc
 

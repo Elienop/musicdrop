@@ -15,6 +15,9 @@ type PlexTargetState = Playlist["plex"][string];
 interface PlexPlaylistView {
   updated_at: string;
   plex?: Record<string, PlexTargetState>;
+  /** Whether the owner's own account ("admin") is ticked. Unticked, its copy is
+   * removed at the next sync, so it no longer speaks for the playlist. */
+  sync_to_owner?: boolean;
 }
 
 /** Visual tone for a sync status, mapped to a leading icon + a semantic text
@@ -219,12 +222,6 @@ export function syncStatus(
   }
 }
 
-/** The owner's own copy: the `admin` target, with a Plex-specific "not synced"
- * label. */
-export function adminSyncStatus(playlist: PlexPlaylistView): SyncStatus {
-  return syncStatus(playlist.plex?.admin, playlist, "Not synced to Plex");
-}
-
 /**
  * Render a sync status with a leading concept icon + semantic color. The text
  * label is always present (the color/icon are emphasis, not the only signal).
@@ -283,29 +280,35 @@ const TONE_RANK: Record<StatusTone, number> = {
  * quiet row would be noise, and a bad target is what actually needs surfacing.
  *
  * The rule is severity-first: the worst target always wins the badge
- * (destructive > warning > success > muted). A single target — the common
- * admin-only case — reads as exactly that target's status: one clean badge.
- * A lone failure is named by its own error text rather than buried, and so is
- * a lone warning on the ADMIN's copy ("Out of date; re-sync", …). A warning on
- * any other account is counted ("1 target needs attention"): its words describe
- * that account's copy, not the playlist. SEVERAL problem targets get the same
- * neutral "N targets …" phrase, since their labels (and, for partial, their
- * exact misses) differ per target.
+ * (destructive > warning > success > muted). A single target — the owner
+ * alone, or one shared account when the owner is unticked — reads as exactly
+ * that target's status: one clean badge. A lone failure is named by its own
+ * error text rather than buried, and so is a lone warning on the copy that
+ * speaks for the playlist: the TICKED owner's ("Out of date; re-sync", …), or
+ * the only copy there is. A warning on any other account is counted ("1 account
+ * needs attention"): beside other copies, its words describe that account's
+ * copy, not the playlist. SEVERAL problem targets get the same neutral
+ * "N accounts …" phrase, since their labels (and, for partial, their exact
+ * misses) differ per target.
+ *
+ * `mode` is the wire the states came off (see `SyncStatusMode`); the list
+ * reads the summary, the detail page's post-sync announcement the detail.
  *
  * Trade-off: for multi-target rows we deliberately do NOT try to stitch
  * target-specific wording (e.g. per-target partial counts) into one line — the
  * detail is reachable one click away and per-target labels would not compose
  * honestly. The invariant we keep is that trouble is never quieter than the
- * admin copy and the badge tone always reflects the worst target. */
+ * owner's copy and the badge tone always reflects the worst target. */
 export function playlistSyncStatus(
   playlist: PlexPlaylistView,
+  mode: SyncStatusMode = "summary",
 ): SyncStatus | undefined {
   const entries = Object.entries(playlist.plex ?? {});
   if (entries.length === 0) {
     return undefined;
   }
 
-  const per = entries.map(([, state]) => syncStatus(state, playlist, "Not synced", "summary"));
+  const per = entries.map(([, state]) => syncStatus(state, playlist, "Not synced", mode));
   const worst = per.reduce(
     (a, b) => (TONE_RANK[b.tone] > TONE_RANK[a.tone] ? b : a),
     per[0],
@@ -321,20 +324,24 @@ export function playlistSyncStatus(
     const failed = per.filter((s) => s.tone === "destructive");
     return failed.length === 1
       ? failed[0]
-      : { label: `Sync failed on ${failed.length} targets`, tone: "destructive" };
+      : { label: `Sync failed on ${failed.length} accounts`, tone: "destructive" };
   }
   if (TONE_RANK[worst.tone] === 2) {
     // No failure; out-of-date / partial / unmatched copies are the problem.
-    // A lone warning keeps its own words only when it is the ADMIN's: the row
-    // speaks for the playlist, and another account's outcome ("None shared…"
-    // on a label-restricted account) read word for word would claim it for
-    // the playlist while the owner's copy synced. Those are counted instead.
+    // A lone warning keeps its own words only on the copy that speaks for the
+    // playlist: the ticked owner's, or the only copy there is. Beside other
+    // copies, another account's outcome ("None shared…" on a label-restricted
+    // account) read word for word would claim it for the playlist while the
+    // rest synced. Those are counted instead. Beside other copies, an unticked
+    // owner's copy is on its way out at the next sync, so it is counted too.
     const warned = per.flatMap((s, i) => (s.tone === "warning" ? [i] : []));
-    if (warned.length === 1 && entries[warned[0]][0] === "admin") {
+    const speaksForPlaylist = (key: string) =>
+      entries.length === 1 || (key === "admin" && playlist.sync_to_owner !== false);
+    if (warned.length === 1 && speaksForPlaylist(entries[warned[0]][0])) {
       return per[warned[0]];
     }
     return {
-      label: `${warned.length} ${plural(warned.length, "target needs", "targets need")} attention`,
+      label: `${warned.length} ${plural(warned.length, "account needs", "accounts need")} attention`,
       tone: "warning",
     };
   }

@@ -5,9 +5,12 @@ from pathlib import Path
 import pytest
 from beets.library import Item
 from fastapi.testclient import TestClient
+from requests.exceptions import ConnectionError as ReqConnectionError
 
+from app.api import playlists as playlists_api
 from app.beets.library import LibraryHandle, _require_id
 from app.models.playlist import PendingTrack, Playlist, PlaylistDetail
+from app.models.plex import PlexTargetState
 from app.playlists import store
 from app.playlists.store import StoredEntry, get_playlists_dir
 from app.plex import sync as plex_sync
@@ -431,10 +434,14 @@ def _fake_plex(monkeypatch: pytest.MonkeyPatch, tracks: list[FakeTrack]) -> Fake
     second sync sees the first one's playlist and exercises the in-place
     reconcile rather than a fresh create. The double comes from
     ``tests.plex_fakes`` — see its module docstring for why a local one-off fake
-    (whose ``removeItems`` cleared everything) let wrong diffs pass.
+    (whose ``removeItems`` cleared everything) let wrong diffs pass. The owner
+    shares with account "7", the one these tests tick.
     """
     server = FakeServer(tracks)
-    monkeypatch.setattr(plex_sync.client, "connect", lambda base_url, token: server)
+    server.add_friend("7")
+    monkeypatch.setattr(
+        plex_sync.client, "connect", lambda base_url, token: server.server_for_token(token)
+    )
     return server
 
 
@@ -687,7 +694,7 @@ def test_sync_retains_detargeted_user_when_delete_unconfirmed(
     client: TestClient, beets_library: LibraryHandle, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # M24 residual: if the de-target delete does NOT confirm removal (e.g. a
-    # transient admin.switchUser failure), the user's entry + recorded ratingKey
+    # transient failure connecting as the user), the user's entry + recorded ratingKey
     # must be RETAINED so a later sync can retry — dropping it (the whole-map
     # replace) would orphan the still-existing Plex copy forever.
     t1 = _add_track(beets_library, "Alpha")
@@ -707,7 +714,7 @@ def test_sync_retains_detargeted_user_when_delete_unconfirmed(
     def _failed(
         config: object, rating_keys: dict[str, str | None], *, playlist_id: str
     ) -> dict[str, str]:
-        return {uid: "failed" for uid in rating_keys}  # switchUser threw -> NOT confirmed
+        return {uid: "failed" for uid in rating_keys}  # connecting as 7 failed -> NOT confirmed
 
     monkeypatch.setattr(plex_sync, "delete_playlist_on_targets", _failed)
     r = client.post(f"/api/playlists/{pid}/sync")
@@ -1351,3 +1358,191 @@ def test_routes_on_a_corrupt_playlist_404_not_500(client: TestClient) -> None:
     assert client.get(f"/api/playlists/{pid}").status_code == 404
     assert client.patch(f"/api/playlists/{pid}", json={"name": "X"}).status_code == 404
     assert client.post(f"/api/playlists/{pid}/tracks", json={"track_ids": [1]}).status_code == 404
+
+
+# --- The owner's own copy is optional per playlist ----------------------------
+
+
+def _synced_to_owner(
+    client: TestClient, beets_library: LibraryHandle, monkeypatch: pytest.MonkeyPatch
+) -> tuple[str, FakeServer]:
+    """A one-track playlist synced once to the owner only: plex == {"admin"}."""
+    t1 = _add_track(beets_library, "Alpha")
+    server = _fake_plex(monkeypatch, [FakeTrack(9, [_plex_path(beets_library, "Alpha")])])
+    client.put("/api/plex/settings", json={"base_url": "http://plex:32400", "token": "t"})
+    pid = client.post("/api/playlists", json={"name": "Mix"}).json()["id"]
+    client.post(f"/api/playlists/{pid}/tracks", json={"track_ids": [t1]})
+    assert set(client.post(f"/api/playlists/{pid}/sync").json()["plex"]) == {"admin"}
+    return pid, server
+
+
+def test_a_record_written_before_the_owner_toggle_still_syncs_to_the_owner(
+    client: TestClient, beets_library: LibraryHandle, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Every record on disk today lacks the field. It must read as ticked, with
+    # no migration step, or the next sync would delete the owner's copies.
+    t1 = _add_track(beets_library, "Alpha")
+    server = _fake_plex(monkeypatch, [FakeTrack(9, [_plex_path(beets_library, "Alpha")])])
+    client.put("/api/plex/settings", json={"base_url": "http://plex:32400", "token": "t"})
+    pid = client.post("/api/playlists", json={"name": "Mix"}).json()["id"]
+    client.post(f"/api/playlists/{pid}/tracks", json={"track_ids": [t1]})
+    path = _dir() / f"{pid}.json"
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    del raw["sync_to_owner"]
+    path.write_text(json.dumps(raw), encoding="utf-8")
+
+    assert client.get(f"/api/playlists/{pid}").json()["sync_to_owner"] is True
+    assert [p["sync_to_owner"] for p in client.get("/api/playlists").json()] == [True]
+    r = client.post(f"/api/playlists/{pid}/sync")
+    assert r.status_code == 200
+    assert r.json()["plex"]["admin"]["status"] == "ok"
+    assert [pl.live_keys() for pl in server.created] == [[9]]
+
+
+def test_the_list_and_detail_carry_sync_to_owner_and_a_patch_flips_it(
+    client: TestClient,
+) -> None:
+    created = client.post("/api/playlists", json={"name": "Mix"}).json()
+    pid = created["id"]
+    assert created["sync_to_owner"] is True
+    patched = client.patch(f"/api/playlists/{pid}", json={"sync_to_owner": False})
+    assert patched.status_code == 200
+    assert patched.json()["sync_to_owner"] is False
+    # A PATCH that does not name the field leaves it alone.
+    client.patch(f"/api/playlists/{pid}", json={"name": "Renamed"})
+    assert client.get(f"/api/playlists/{pid}").json()["sync_to_owner"] is False
+    assert [p["sync_to_owner"] for p in client.get("/api/playlists").json()] == [False]
+
+
+def test_unticking_the_owner_removes_the_owners_copy_on_the_next_sync(
+    client: TestClient, beets_library: LibraryHandle, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pid, server = _synced_to_owner(client, beets_library, monkeypatch)
+    owner_copy = server.created[0]
+    client.patch(f"/api/playlists/{pid}", json={"sync_to_owner": False, "target_plex_users": ["7"]})
+
+    r = client.post(f"/api/playlists/{pid}/sync")
+    assert r.status_code == 200
+    assert set(r.json()["plex"]) == {"7"}
+    # Deleted on the owner's own server, through the same path a user takes.
+    assert owner_copy.deleted is True
+    assert len(server.created) == 1  # nothing new written to the owner
+    assert [pl.live_keys() for pl in server.users["7"].created] == [[9]]
+
+
+def test_an_owner_copy_whose_delete_is_not_confirmed_is_kept_for_a_retry(
+    client: TestClient, beets_library: LibraryHandle, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pid, server = _synced_to_owner(client, beets_library, monkeypatch)
+    owner_key = str(server.created[0].ratingKey)
+    client.patch(f"/api/playlists/{pid}", json={"sync_to_owner": False, "target_plex_users": ["7"]})
+    captured: list[dict[str, str | None]] = []
+
+    def _failed(
+        config: object, rating_keys: dict[str, str | None], *, playlist_id: str
+    ) -> dict[str, str]:
+        captured.append(dict(rating_keys))
+        return {target: "failed" for target in rating_keys}
+
+    monkeypatch.setattr(plex_sync, "delete_playlist_on_targets", _failed)
+    plex = client.post(f"/api/playlists/{pid}/sync").json()["plex"]
+    assert captured == [{"admin": owner_key}]
+    assert set(plex) == {"admin", "7"}
+    assert plex["admin"]["rating_key"] == owner_key
+
+
+def test_a_sync_with_nothing_ticked_removes_the_copies_without_a_library_scan(
+    client: TestClient, beets_library: LibraryHandle, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pid, server = _synced_to_owner(client, beets_library, monkeypatch)
+    client.patch(f"/api/playlists/{pid}", json={"sync_to_owner": False})
+
+    def _no_scan(*args: object, **kwargs: object) -> object:
+        raise AssertionError("nothing is ticked: no library read and no Plex scan")
+
+    monkeypatch.setattr(playlists_api, "_plex_specs_for", _no_scan)
+    monkeypatch.setattr(plex_sync, "sync_playlist_to_targets", _no_scan)
+    r = client.post(f"/api/playlists/{pid}/sync")
+    assert r.status_code == 200
+    assert r.json()["plex"] == {}
+    assert server.created[0].deleted is True
+
+    # Nothing ticked and nothing left to remove: the sync has nothing to do.
+    again = client.post(f"/api/playlists/{pid}/sync")
+    assert again.status_code == 409
+    assert again.json()["detail"] == "Tick a Plex account first."
+
+
+def test_deleting_a_playlist_with_no_owner_copy_deletes_the_users_copies(
+    client: TestClient, beets_library: LibraryHandle, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    t1 = _add_track(beets_library, "Alpha")
+    server = _fake_plex(monkeypatch, [FakeTrack(9, [_plex_path(beets_library, "Alpha")])])
+    client.put("/api/plex/settings", json={"base_url": "http://plex:32400", "token": "t"})
+    pid = client.post("/api/playlists", json={"name": "Mix"}).json()["id"]
+    client.post(f"/api/playlists/{pid}/tracks", json={"track_ids": [t1]})
+    client.patch(f"/api/playlists/{pid}", json={"sync_to_owner": False, "target_plex_users": ["7"]})
+    assert set(client.post(f"/api/playlists/{pid}/sync").json()["plex"]) == {"7"}
+
+    r = client.delete(f"/api/playlists/{pid}")
+    assert r.status_code == 204
+    assert server.users["7"].created[0].deleted is True
+    assert server.created == []
+
+
+def test_with_nothing_ticked_an_unreachable_plex_is_a_502_and_the_copy_is_kept(
+    client: TestClient, beets_library: LibraryHandle, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Removing the copies is the whole sync here, so a removal that did not land
+    # must not read as success. The record keeps the entry for the next try.
+    pid, server = _synced_to_owner(client, beets_library, monkeypatch)
+    owner_copy = server.created[0]
+    client.patch(f"/api/playlists/{pid}", json={"sync_to_owner": False})
+
+    def _down(base_url: str, token: str) -> object:
+        raise ReqConnectionError("no route to host")
+
+    monkeypatch.setattr(plex_sync.client, "connect", _down)
+    r = client.post(f"/api/playlists/{pid}/sync")
+    assert r.status_code == 502
+    assert r.json()["detail"] == "Couldn't remove the Plex copy."
+    plex = client.get(f"/api/playlists/{pid}").json()["plex"]
+    assert set(plex) == {"admin"}
+    assert plex["admin"]["rating_key"] == str(owner_copy.ratingKey)
+    assert owner_copy.deleted is False
+
+
+def test_with_nothing_ticked_one_copy_of_two_not_removed_is_a_502_and_only_it_is_kept(
+    client: TestClient, beets_library: LibraryHandle, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pid, server = _synced_to_owner(client, beets_library, monkeypatch)
+    client.patch(f"/api/playlists/{pid}", json={"target_plex_users": ["7"]})
+    assert set(client.post(f"/api/playlists/{pid}/sync").json()["plex"]) == {"admin", "7"}
+    owner_copy, user_copy = server.created[0], server.users["7"].created[0]
+    server.tokenless.add("7")  # this user's delete cannot be sent
+    client.patch(f"/api/playlists/{pid}", json={"sync_to_owner": False, "target_plex_users": []})
+
+    r = client.post(f"/api/playlists/{pid}/sync")
+    assert r.status_code == 502
+    assert r.json()["detail"] == "Couldn't remove the Plex copy."
+    plex = client.get(f"/api/playlists/{pid}").json()["plex"]
+    assert set(plex) == {"7"}  # the confirmed removal dropped, the other kept
+    assert plex["7"]["rating_key"] == str(user_copy.ratingKey)
+    assert owner_copy.deleted is True
+    assert user_copy.deleted is False
+
+
+def test_an_unconfigured_plex_is_a_409_even_with_only_a_copy_to_remove(
+    client: TestClient,
+) -> None:
+    # Nothing ticked, an owner copy recorded: the only guard before the removal
+    # path is the "Connect Plex first" check, so pin its status AND its text.
+    pid = client.post("/api/playlists", json={"name": "Mix"}).json()["id"]
+    client.patch(f"/api/playlists/{pid}", json={"sync_to_owner": False})
+    store.replace_plex_states(
+        _dir(), pid, {"admin": PlexTargetState(rating_key="500", status="ok")}
+    )
+    r = client.post(f"/api/playlists/{pid}/sync")
+    assert r.status_code == 409
+    assert r.json()["detail"] == "Connect Plex first"
+    assert client.get(f"/api/playlists/{pid}").json()["plex"]["admin"]["rating_key"] == "500"

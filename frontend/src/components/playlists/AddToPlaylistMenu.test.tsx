@@ -17,6 +17,7 @@ function playlist() {
     description: "",
     track_count: 0,
     target_plex_users: [],
+    sync_to_owner: true,
     created_at: "2026-06-06T00:00:00+00:00",
     updated_at: "2026-06-06T00:00:00+00:00",
   };

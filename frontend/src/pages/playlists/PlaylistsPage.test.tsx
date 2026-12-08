@@ -18,6 +18,7 @@ function playlist(over: Partial<Record<string, unknown>> = {}) {
     description: "",
     track_count: 3,
     target_plex_users: [],
+    sync_to_owner: true,
     created_at: "2026-06-06T00:00:00+00:00",
     updated_at: "2026-06-06T00:00:00+00:00",
     artwork_hash: null,
@@ -262,9 +263,53 @@ describe("PlaylistsPage", () => {
       ),
     );
     renderWithProviders(<PlaylistsPage />);
-    expect(await screen.findByText("1 target needs attention")).toBeInTheDocument();
+    expect(await screen.findByText("1 account needs attention")).toBeInTheDocument();
     expect(screen.queryByText(words)).not.toBeInTheDocument();
     expect(screen.queryByText("Synced")).not.toBeInTheDocument();
+  });
+
+  // The owner's own copy is optional: a playlist synced only to shared
+  // accounts has no "admin" entry at all, and its row must still be honest.
+  test("a playlist synced only to a shared account reads as synced", async () => {
+    server.use(
+      http.get(URL, () =>
+        HttpResponse.json([playlist({ sync_to_owner: false, plex: { "1002": SYNCED } })]),
+      ),
+    );
+    renderWithProviders(<PlaylistsPage />);
+    expect(await screen.findByText("Synced")).toBeInTheDocument();
+    expect(screen.queryByText(/not synced/i)).not.toBeInTheDocument();
+  });
+
+  test("the only copy's warning keeps its own words, owner or not", async () => {
+    server.use(
+      http.get(URL, () =>
+        HttpResponse.json([
+          playlist({ sync_to_owner: false, plex: { "1002": listState("partial", 2, 3, "9003") } }),
+        ]),
+      ),
+    );
+    renderWithProviders(<PlaylistsPage />);
+    expect(await screen.findByText("2 not on the Plex copy")).toBeInTheDocument();
+    expect(screen.queryByText(/need(s)? attention/)).not.toBeInTheDocument();
+  });
+
+  test("an unticked owner's copy beside another is counted, not quoted", async () => {
+    // Its copy is removed at the next sync, so its words no longer speak for
+    // the playlist; the shared account's copy does.
+    server.use(
+      http.get(URL, () =>
+        HttpResponse.json([
+          playlist({
+            sync_to_owner: false,
+            plex: { admin: listState("partial", 2, 1, "9001"), "1002": SYNCED },
+          }),
+        ]),
+      ),
+    );
+    renderWithProviders(<PlaylistsPage />);
+    expect(await screen.findByText("1 account needs attention")).toBeInTheDocument();
+    expect(screen.queryByText("2 not on the Plex copy")).not.toBeInTheDocument();
   });
 
   test("a status that wraps keeps its icon on the first line", async () => {
@@ -299,7 +344,7 @@ describe("PlaylistsPage", () => {
       ),
     );
     renderWithProviders(<PlaylistsPage />);
-    expect(await screen.findByText("2 targets need attention")).toBeInTheDocument();
+    expect(await screen.findByText("2 accounts need attention")).toBeInTheDocument();
   });
 
   test("an out-of-date playlist beats its ok status", async () => {

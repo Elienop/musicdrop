@@ -7,15 +7,23 @@ from tests.plex_fakes import FakeSection, FakeServer
 
 
 class _FakeUser:
-    def __init__(self, uid: int, title: str, home: bool) -> None:
+    def __init__(self, uid: int, title: str, home: bool, filter_music: str | None = None) -> None:
         self.id = uid
         self.title = title
         self.username = title
         self.email = f"{title}@example.com"
         self.home = home
+        # plexapi reads the attrib with .get(), so a share plex.tv sent without
+        # one is None, not "" (myplex.py:1236).
+        self.filterMusic = filter_music
 
 
 class _FakeAccount:
+    title = "Sam Example"
+    username: str | None = "samx"
+    email = "sam@example.com"
+    home = False
+
     def __init__(self, users: list[_FakeUser]) -> None:
         self._users = users
 
@@ -69,9 +77,58 @@ def test_discover_users(monkeypatch: pytest.MonkeyPatch) -> None:
     server = _FakeServer([_FakeUser(1, "alice", True), _FakeUser(2, "bob", False)])
     _patch_connect(monkeypatch, server)
     users = service.discover_users(CONFIG)
-    assert [u.name for u in users] == ["alice", "bob"]
-    assert users[0].id == "1"
-    assert users[0].home is True
+    assert [u.name for u in users] == ["Sam Example", "alice", "bob"]
+    assert [u.owner for u in users] == [True, False, False]
+    assert users[1].id == "1"
+    assert users[1].home is True
+
+
+def test_the_owner_is_listed_first_by_title_under_the_admin_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The owner's ruling: "use what Plex provides naturally", so the owner is
+    # named by the same rule as every shared account (the title first, here a
+    # full name beside the username). The id is the key the owner's copy has in
+    # a playlist's `plex` map, so the picker and the sync state line up.
+    _patch_connect(monkeypatch, _FakeServer([_FakeUser(1, "alice", True)]))
+    owner = service.discover_users(CONFIG)[0]
+    assert (owner.id, owner.name, owner.owner) == ("admin", "Sam Example", True)
+    assert (owner.labels, owner.excluded_labels) == ([], [])
+
+
+def test_the_owner_falls_back_to_the_username_without_a_title(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(_FakeAccount, "title", "")
+    _patch_connect(monkeypatch, _FakeServer([]))
+    assert service.discover_users(CONFIG)[0].name == "samx"
+
+
+@pytest.mark.parametrize(
+    ("filter_music", "labels", "excluded"),
+    [
+        # Measured on the live install, 2026-12-08: a share allowing one label,
+        # and an unfiltered share.
+        ("label=George", ["George"], []),
+        ("", [], []),
+        (None, [], []),
+        # What the plexapi writer produces (myplex.py:756-763): values joined
+        # by an encoded comma, segments by `|`, content ratings not surfaced.
+        ("label=Rock%2CJazz|label!=Kids|contentRating=PG", ["Rock", "Jazz"], ["Kids"]),
+        ("contentRating!=R|label!=A%2cB", [], ["A", "B"]),
+        ("label=Hip%20Hop", ["Hip Hop"], []),
+        ("label=", [], []),
+    ],
+)
+def test_a_shared_accounts_music_labels_are_read_from_its_share_filter(
+    monkeypatch: pytest.MonkeyPatch,
+    filter_music: str | None,
+    labels: list[str],
+    excluded: list[str],
+) -> None:
+    _patch_connect(monkeypatch, _FakeServer([_FakeUser(1, "alice", False, filter_music)]))
+    user = service.discover_users(CONFIG)[1]
+    assert (user.labels, user.excluded_labels) == (labels, excluded)
 
 
 def test_discover_users_not_configured() -> None:

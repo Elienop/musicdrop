@@ -4208,6 +4208,11 @@ export interface components {
             /** Target Plex Users */
             target_plex_users: string[];
             /**
+             * Sync To Owner
+             * @description Whether a sync writes a copy to the Plex owner's own account ('admin'). Shared users are `target_plex_users`.
+             */
+            sync_to_owner: boolean;
+            /**
              * Plex
              * @description Per-target Plex sync state, keyed by target ('admin' or a Plex user id). On this summary view every target's `missing_tracks` is ALWAYS empty — an empty list here means 'not carried', never 'nothing missed'; `missing` is the true count either way. One target can hold up to 200 miss identities and a listing multiplies that by every playlist, so the identities are carried only on the playlist detail response (GET /api/playlists/{playlist_id}).
              */
@@ -4260,6 +4265,11 @@ export interface components {
             pending_count: number;
             /** Target Plex Users */
             target_plex_users: string[];
+            /**
+             * Sync To Owner
+             * @description Whether a sync writes a copy to the Plex owner's own account ('admin'). Shared users are `target_plex_users`.
+             */
+            sync_to_owner: boolean;
             /**
              * Plex
              * @description Per-target Plex sync state, keyed by target ('admin' or a Plex user id). Unlike the summary views, this one CARRIES `missing_tracks`: the identity of each playlist track the last sync could not find in Plex, in playlist order, capped at 200 per target (`missing` stays the true total, so `missing > len(missing_tracks)` means the rest were not listed).
@@ -4454,6 +4464,8 @@ export interface components {
             description?: string | null;
             /** Target Plex Users */
             target_plex_users?: string[] | null;
+            /** Sync To Owner */
+            sync_to_owner?: boolean | null;
         };
         /** PlexConnection */
         PlexConnection: {
@@ -4655,7 +4667,19 @@ export interface components {
             /** Error */
             error?: string | null;
         };
-        /** PlexUserInfo */
+        /**
+         * PlexUserInfo
+         * @description One account a playlist can sync to.
+         *
+         *     ``owner`` marks the Plex owner's own account, whose ``id`` is "admin" (its
+         *     key in a playlist's ``plex`` map). Every ``name`` follows one rule: the
+         *     account's Plex title, else its username, else its email.
+         *     ``home`` differs by kind: a shared account is a member of the owner's Plex
+         *     Home; the owner runs a Plex Home.
+         *     ``labels`` / ``excluded_labels`` are a shared account's Music share filter
+         *     ("allow only label X" / "exclude label Y"), for display only; both are empty
+         *     for the owner and for an unfiltered share.
+         */
         PlexUserInfo: {
             /** Id */
             id: string;
@@ -4663,6 +4687,21 @@ export interface components {
             name: string;
             /** Home */
             home: boolean;
+            /**
+             * Owner
+             * @default false
+             */
+            owner: boolean;
+            /**
+             * Labels
+             * @default []
+             */
+            labels: string[];
+            /**
+             * Excluded Labels
+             * @default []
+             */
+            excluded_labels: string[];
         };
         /** PlexUserList */
         PlexUserList: {
@@ -11253,7 +11292,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorDetail"];
                 };
             };
-            /** @description Plex is not connected on this install, so the sync cannot run. */
+            /** @description Plex is not connected on this install, or no account is ticked and no copy is left to remove, so the sync has nothing to do. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -11280,7 +11319,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorDetail"];
                 };
             };
-            /** @description Plex could not be reached, or the library files could not be read. */
+            /** @description Plex could not be reached, the library files could not be read, or, with no account ticked, a Plex copy could not be removed (the record is still updated). */
             502: {
                 headers: {
                     [name: string]: unknown;

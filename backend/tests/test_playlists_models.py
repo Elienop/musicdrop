@@ -19,6 +19,7 @@ def test_playlist_detail_extends_playlist() -> None:
         track_count=0,
         pending_count=0,
         target_plex_users=[],
+        sync_to_owner=True,
         plex={},
         created_at="2026-06-06T00:00:00+00:00",
         updated_at="2026-06-06T00:00:00+00:00",
