@@ -789,6 +789,10 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     total, stop past the cap). It is async (`aiter_bytes`) and both clients are sync, so this is
     a sync twin over `iter_bytes`, not a straight reuse. Engine check: beets has no HTTP client
     for these services; httpx has no body cap of its own (could not confirm one in 0.29.0).
+    A byte cap alone does not end a SLOW reply: measured by the final security seat
+    (2026-12-08), an SSE-like stream at about 20 B/s kept the list read open past 25 s under
+    httpx's per-step timeout, so the twin also needs a `time.monotonic()` deadline checked on
+    each chunk (could not confirm a whole-request deadline option in httpx 0.29.0).
   - **One unreadable job hides the whole Downloads list.** The list parses yubal's jobs as one
     model, so a single job that fails validation fails the list (after the fix round, with a
     logged warning). `kind` is already a plain string for that reason; `status` stays a
@@ -803,12 +807,23 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     files are 0600; the GET is behind the session gate. Fix shape, if wanted: return the URL
     with the password replaced, and keep the saved one when the PUT sends the masked form back
     (slskd's write-only token pattern, applied to one URL part).
+    Correction from the final security seat (2026-12-08): the PUT response echoes it too
+    (`app/api/yubal.py:70`), `/find` reads the settings on every visit and refocus, and the
+    Settings field is a plain text input that shows it (responses carry `Cache-Control:
+    no-store`). Masking stops only the echo: the URL with the password also reaches httpx's
+    INFO request line and a failed status check's error text (`httpx/_client.py:1025-1031`;
+    neither is logged under the shipped uvicorn config, measured). The better shape is a
+    write-only password field passed to httpx as `auth=` (`httpx/_client.py:449`), the shape of
+    slskd's and Plex's tokens (`app/models/slskd.py:16-21`, `app/models/plex.py:10-16`).
   - **yubal's `base_url` joins the Low path task below** (the entry starting "Both integration
     `base_url` fields"). Measured 2026-12-08 on httpx 0.29.0, which joins `base_url` and the
     route itself: `http://h/latest/meta-data/?` sends path `/latest/meta-data/` with the route
     pushed into the query. A trailing `#` does NOT retarget it (the route lands before the
     fragment), unlike slskd's f-string. No credential goes out (yubal has none), and after the
     fix round the Test button reports only whether the body was `{"status":"healthy"}`.
+    It also breaks the never-proxy-the-stream rule: a saved `http://host/api/jobs/sse?` sends
+    the list poll to `/api/jobs/sse?/api/jobs`, yubal's endless stream (measured by the final
+    security seat, 2026-12-08); only the operator can save that address.
   - **From the S2 (frontend) seats, 2026-12-08, recorded not built:**
     - **"Sent" lives only as long as the row.** Back to a cached search, a new search or a reload
       shows Add again on something already sent, so a double send is possible; and a send that
@@ -834,6 +849,33 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     - **Unmeasured:** a long pasted query with no spaces in the shared `EmptyState` ("No results
       for “q”") may overflow on a phone; and YouTube Music returning one `videoId` twice would give
       duplicate React keys (rows are keyed by link).
+  - **From the final seats over the whole branch (S3 included), 2026-12-08, recorded not built:**
+    - **The library check leaves some titles unmarked or calls them not in the library.** All
+      measured 2026-12-08 on a scratch beets library:
+      - A song whose artist AND title are written only in a cased non-Latin script (Cyrillic,
+        Greek: "Кукушка" by "Кино") comes back unchecked, no badge: SQLite's `LIKE` folds ASCII
+        only, so no word can fetch its rows. Engine answer: beets' `bareasc` plugin has
+        `BareascQuery` (`beetsplug/bareasc.py:25-48`, `lower(unidecode(field)) LIKE
+        unidecode(pattern)`), a new mechanism here: it runs Python once per row and does not
+        escape `%` or `_`. Same root, rarer: YouTube's "STRASSE" against the library's "Straße".
+      - A version written without brackets counts as not in the library: "Sofa King - Remastered
+        2024" against "Sofa King" (only bracketed text is set aside).
+      - An album counts as "In your library" when the library has an album of that name by that
+        album artist, however few of its tracks it holds (one track of "PRATTS & PAIN" was enough).
+        The owner's call whether a partial album should say so differently.
+    - **A yubal-reported `thumbnail_url` loads from any host.** The Downloads row passes it to
+      `CoverArt` (`YubalDownloads.tsx`), and the CSP allows `img-src https: http:` app-wide on
+      purpose (`app/security_headers.py:96`). A broken or hostile yubal, or someone on the plain-HTTP
+      LAN hop, could make the browser send blind GETs to LAN hosts. A genuine yubal reports YouTube's
+      image hosts. An https-only or allow-list rule on this one field would be a new guard.
+    - **The header's live line flashes "YouTube Music" on each new search.** The search query keeps
+      no previous data, so while a new query is pending the count drops out and a screen reader hears
+      the bare source line before the new count. TanStack's own `placeholderData: keepPreviousData`
+      would keep the old count; check what that does to the results' loading state first.
+    - **Unconfirmed:** ytmusicapi's client is built once per process, so its `clientVersion` stays
+      at the first search's date (`ytmusicapi/helpers.py:38`) and its visitor id is cached
+      (`ytmusic.py:165-176`). Whether YouTube ever rejects either was not confirmed; a restart
+      clears both.
 
 - ~~**Medium: a share-restricted Plex account fails the whole playlist sync instead of getting the
   tracks it can see**~~ — **CLOSED 2026-12-07 on `fix/plex-restricted-account-sync`.** Each target
