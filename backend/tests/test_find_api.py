@@ -68,8 +68,11 @@ def test_search_returns_songs_and_albums(
             "explicit": False,
             "thumbnail_url": None,
             "url": "https://music.youtube.com/playlist?list=OLAK5uy_1",
+            # No artist to check by: not checked, while the check itself ran.
+            "library": None,
         }
     ]
+    assert body["library_checked"] is True
     # The query reaches ytmusicapi trimmed.
     assert set(fake.queries) == {"Royel Otis"}
 

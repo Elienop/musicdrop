@@ -5681,7 +5681,9 @@ export interface components {
          *
          *     ``kind`` is YouTube Music's own label (``Album``, ``Single`` or ``EP``).
          *     ``url`` is the link Add sends to yubal. ``thumbnail_url`` is a list-row sized
-         *     image.
+         *     image. ``library`` is null when the album was not checked against the
+         *     library: the whole check did not run, or the album cannot be looked up, as
+         *     when it has no artist.
          */
         YoutubeMusicAlbum: {
             /** Title */
@@ -5698,16 +5700,24 @@ export interface components {
             thumbnail_url: string | null;
             /** Url */
             url: string;
+            /** Library */
+            library: ("in_library" | "other_version" | "not_in_library") | null;
         };
         /**
          * YoutubeMusicResults
          * @description GET /find/youtube-music: up to 10 songs and up to 10 albums, in YouTube Music's order.
+         *
+         *     ``library_checked`` is false when the library could not be read: the results
+         *     still come back, every ``library`` is null, and no row can be read as "not
+         *     in your library".
          */
         YoutubeMusicResults: {
             /** Songs */
             songs: components["schemas"]["YoutubeMusicSong"][];
             /** Albums */
             albums: components["schemas"]["YoutubeMusicAlbum"][];
+            /** Library Checked */
+            library_checked: boolean;
         };
         /**
          * YoutubeMusicSong
@@ -5717,6 +5727,9 @@ export interface components {
          *     YouTube Music greys out; such a song cannot be downloaded, so it is shown
          *     without Add. ``album`` is the album or single the song comes from, when
          *     YouTube Music names one. ``thumbnail_url`` is a list-row sized image.
+         *     ``library`` is null when the song was not checked against the library: the
+         *     whole check did not run, or the song cannot be looked up, as when it has no
+         *     artist.
          */
         YoutubeMusicSong: {
             /** Video Id */
@@ -5737,6 +5750,8 @@ export interface components {
             thumbnail_url: string | null;
             /** Url */
             url: string;
+            /** Library */
+            library: ("in_library" | "other_version" | "not_in_library") | null;
         };
         /**
          * YubalConnection

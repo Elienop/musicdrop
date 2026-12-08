@@ -95,6 +95,8 @@ def test_a_song_maps_to_the_row_the_page_needs(monkeypatch: pytest.MonkeyPatch) 
         "available": True,
         "thumbnail_url": "https://lh3.example/120",
         "url": "https://music.youtube.com/watch?v=aBc123",
+        # Not checked yet: the route asks the library after the search.
+        "library": None,
     }
 
 
@@ -109,6 +111,7 @@ def test_an_album_maps_to_the_row_the_page_needs(monkeypatch: pytest.MonkeyPatch
         "explicit": True,
         "thumbnail_url": "https://lh3.example/120",
         "url": "https://music.youtube.com/playlist?list=OLAK5uy_x",
+        "library": None,
     }
 
 

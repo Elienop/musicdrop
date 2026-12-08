@@ -32,6 +32,7 @@ function song(overrides: Partial<Song> = {}): Song {
     available: true,
     thumbnail_url: "https://lh3.googleusercontent.com/song=w120-h120",
     url: SONG_LINK,
+    library: null,
     ...overrides,
   };
 }
@@ -45,6 +46,7 @@ function album(overrides: Partial<Album> = {}): Album {
     explicit: false,
     thumbnail_url: "https://lh3.googleusercontent.com/album=w120-h120",
     url: ALBUM_LINK,
+    library: null,
     ...overrides,
   };
 }

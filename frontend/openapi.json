@@ -18522,6 +18522,22 @@
           "url": {
             "type": "string",
             "title": "Url"
+          },
+          "library": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "in_library",
+                  "other_version",
+                  "not_in_library"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Library"
           }
         },
         "type": "object",
@@ -18532,10 +18548,11 @@
           "kind",
           "explicit",
           "thumbnail_url",
-          "url"
+          "url",
+          "library"
         ],
         "title": "YoutubeMusicAlbum",
-        "description": "One album result.\n\n``kind`` is YouTube Music's own label (``Album``, ``Single`` or ``EP``).\n``url`` is the link Add sends to yubal. ``thumbnail_url`` is a list-row sized\nimage."
+        "description": "One album result.\n\n``kind`` is YouTube Music's own label (``Album``, ``Single`` or ``EP``).\n``url`` is the link Add sends to yubal. ``thumbnail_url`` is a list-row sized\nimage. ``library`` is null when the album was not checked against the\nlibrary: the whole check did not run, or the album cannot be looked up, as\nwhen it has no artist."
       },
       "YoutubeMusicResults": {
         "properties": {
@@ -18552,15 +18569,20 @@
             },
             "type": "array",
             "title": "Albums"
+          },
+          "library_checked": {
+            "type": "boolean",
+            "title": "Library Checked"
           }
         },
         "type": "object",
         "required": [
           "songs",
-          "albums"
+          "albums",
+          "library_checked"
         ],
         "title": "YoutubeMusicResults",
-        "description": "GET /find/youtube-music: up to 10 songs and up to 10 albums, in YouTube Music's order."
+        "description": "GET /find/youtube-music: up to 10 songs and up to 10 albums, in YouTube Music's order.\n\n``library_checked`` is false when the library could not be read: the results\nstill come back, every ``library`` is null, and no row can be read as \"not\nin your library\"."
       },
       "YoutubeMusicSong": {
         "properties": {
@@ -18623,6 +18645,22 @@
           "url": {
             "type": "string",
             "title": "Url"
+          },
+          "library": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "in_library",
+                  "other_version",
+                  "not_in_library"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Library"
           }
         },
         "type": "object",
@@ -18635,10 +18673,11 @@
           "explicit",
           "available",
           "thumbnail_url",
-          "url"
+          "url",
+          "library"
         ],
         "title": "YoutubeMusicSong",
-        "description": "One song result.\n\n``url`` is the link Add sends to yubal. ``available`` is false for a song\nYouTube Music greys out; such a song cannot be downloaded, so it is shown\nwithout Add. ``album`` is the album or single the song comes from, when\nYouTube Music names one. ``thumbnail_url`` is a list-row sized image."
+        "description": "One song result.\n\n``url`` is the link Add sends to yubal. ``available`` is false for a song\nYouTube Music greys out; such a song cannot be downloaded, so it is shown\nwithout Add. ``album`` is the album or single the song comes from, when\nYouTube Music names one. ``thumbnail_url`` is a list-row sized image.\n``library`` is null when the song was not checked against the library: the\nwhole check did not run, or the song cannot be looked up, as when it has no\nartist."
       },
       "YubalConnection": {
         "properties": {

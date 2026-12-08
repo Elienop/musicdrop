@@ -93,6 +93,26 @@ def normalize(text: str) -> str:
     return _WS_RE.sub(" ", _PUNCT_RE.sub(" ", _soft_normalize(text))).strip()
 
 
+# A featured-artist credit is a credit, not a version: "Song (feat. X)" is the
+# same title as "Song". A bracketed credit goes whole; an unbracketed one runs
+# to the next bracket, so "Song feat. X (Live)" keeps its "(Live)".
+_FEAT_GROUP_RE = re.compile(r"[\(\[]\s*(?:feat|ft|featuring)\b[^\)\]]*[\)\]]", re.IGNORECASE)
+_FEAT_TAIL_RE = re.compile(r"\b(?:feat|ft|featuring)\b[^\(\[]*", re.IGNORECASE)
+
+
+def normalize_keeping_brackets(text: str) -> str:
+    """:func:`normalize` without dropping bracketed text.
+
+    Lowercases, drops ``feat.`` credits, removes punctuation and collapses
+    whitespace, so "Linger (SiriusXM Session)" stays distinct from "Linger"
+    while "LINGER!" and "Linger" are equal. Find music's "In your library" key;
+    :func:`normalize` is its "Other version" key.
+    """
+    text = _FEAT_GROUP_RE.sub(" ", text.casefold())
+    text = _FEAT_TAIL_RE.sub(" ", text)
+    return _WS_RE.sub(" ", _PUNCT_RE.sub(" ", text)).strip()
+
+
 # Pure text -> text, so safe to memoize; the import gate's variant index re-runs
 # the ladder over every album title on each rebuild, and an applied import run
 # rebuilds per task — the memo turns those repeat rebuilds into dict hits. The

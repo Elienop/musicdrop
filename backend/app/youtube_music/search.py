@@ -149,6 +149,7 @@ def _song(raw: dict[str, object]) -> YoutubeMusicSong | None:
         available=result.isAvailable is not False,
         thumbnail_url=_row_thumbnail(result.thumbnails),
         url=_SONG_LINK.format(result.videoId),
+        library=None,
     )
 
 
@@ -169,6 +170,7 @@ def _album(raw: dict[str, object]) -> YoutubeMusicAlbum | None:
         explicit=bool(result.isExplicit),
         thumbnail_url=_row_thumbnail(result.thumbnails),
         url=url,
+        library=None,
     )
 
 
@@ -194,6 +196,8 @@ def search_youtube_music(query: str) -> YoutubeMusicResults:
         return YoutubeMusicResults(
             songs=_first_usable(songs, _song),
             albums=_first_usable(albums, _album),
+            # The route checks the library after the search (``app.api.find``).
+            library_checked=False,
         )
     except Exception as exc:
         # Deliberately broad: ytmusicapi raises its own errors, requests', and
