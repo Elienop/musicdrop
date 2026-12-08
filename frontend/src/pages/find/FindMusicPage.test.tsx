@@ -77,11 +77,13 @@ function serve({
   jobs = [] as Job[],
   songs = [song()],
   albums = [album()],
+  libraryChecked = true,
 }: {
   configured?: boolean;
   jobs?: Job[];
   songs?: Song[];
   albums?: Album[];
+  libraryChecked?: boolean;
 } = {}) {
   const calls = { search: [] as string[], jobs: 0 };
   server.use(
@@ -94,7 +96,7 @@ function serve({
     }),
     http.get(SEARCH, ({ request }) => {
       calls.search.push(new URL(request.url).searchParams.get("q") ?? "");
-      return HttpResponse.json({ songs, albums });
+      return HttpResponse.json({ songs, albums, library_checked: libraryChecked });
     }),
   );
   return calls;
@@ -535,6 +537,62 @@ describe("FindMusicPage", () => {
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Search" }));
     await waitFor(() => expect(calls.search).toEqual(["linger", "linger"]));
+  });
+
+  describe("library", () => {
+    test("a song in the library says so on its meta line", async () => {
+      serve({ songs: [song({ library: "in_library" })], albums: [] });
+      renderPage("/find?q=linger");
+      const songs = await screen.findByRole("region", { name: "Songs" });
+      const badge = within(songs).getByText("In your library");
+      // The meta line, not the title line: the badge sits beside the length.
+      expect(badge.parentElement).toHaveTextContent("3:06");
+      expect(within(songs).queryByText("Other version in library")).not.toBeInTheDocument();
+    });
+
+    test("a song whose other version is in the library says that instead", async () => {
+      serve({ songs: [song({ library: "other_version" })], albums: [] });
+      renderPage("/find?q=linger");
+      const songs = await screen.findByRole("region", { name: "Songs" });
+      expect(within(songs).getByText("Other version in library")).toBeInTheDocument();
+      expect(within(songs).queryByText("In your library")).not.toBeInTheDocument();
+    });
+
+    test("a song not in the library, or not checked, has no library badge", async () => {
+      serve({
+        songs: [
+          song({ library: "not_in_library" }),
+          song({ library: null, title: "Kool Aid", url: `${SONG_LINK}2` }),
+        ],
+        albums: [],
+      });
+      renderPage("/find?q=linger");
+      const songs = await screen.findByRole("region", { name: "Songs" });
+      expect(within(songs).getByText("Kool Aid")).toBeInTheDocument();
+      expect(within(songs).queryByText("In your library")).not.toBeInTheDocument();
+      expect(within(songs).queryByText("Other version in library")).not.toBeInTheDocument();
+    });
+
+    test("an album in the library says so", async () => {
+      serve({ songs: [], albums: [album({ library: "in_library" })] });
+      renderPage("/find?q=pratts");
+      const albums = await screen.findByRole("region", { name: "Albums" });
+      expect(within(albums).getByText("In your library")).toBeInTheDocument();
+    });
+
+    test("says so in one line when the library could not be checked", async () => {
+      serve({ libraryChecked: false });
+      renderPage("/find?q=linger");
+      await screen.findByRole("region", { name: "Songs" });
+      expect(screen.getByText("Couldn’t check your library.")).toBeInTheDocument();
+    });
+
+    test("says nothing about the library when it was checked", async () => {
+      serve();
+      renderPage("/find?q=linger");
+      await screen.findByRole("region", { name: "Songs" });
+      expect(screen.queryByText("Couldn’t check your library.")).not.toBeInTheDocument();
+    });
   });
 });
 

@@ -41,6 +41,16 @@ const SETUP_HINT_ID = "find-yubal-setup";
 /** The one source today, named in the header's line. */
 const SOURCE = "YouTube Music";
 
+/** The library check on a result (owner, 2026-12-08, decisions #124): the
+ * full title is in the library, or only another version of it is. */
+function libraryBadge(library: YoutubeMusicSong["library"]) {
+  if (library === "in_library") return <Badge variant="secondary">In your library</Badge>;
+  if (library === "other_version") {
+    return <Badge variant="outline">Other version in library</Badge>;
+  }
+  return undefined;
+}
+
 /**
  * /find — Find music. Searches YouTube Music (the one source today; the line
  * under the title names it, and is where a source switch goes once slskd joins
@@ -226,6 +236,9 @@ function YoutubeMusicResults({
   }
   return (
     <div className="flex flex-col gap-8">
+      {!search.data.library_checked && (
+        <p className="text-muted-foreground text-sm">Couldn’t check your library.</p>
+      )}
       {songs.length > 0 && (
         <section aria-labelledby="find-songs" className="flex flex-col gap-3">
           <SectionLabel id="find-songs">Songs</SectionLabel>
@@ -268,6 +281,7 @@ function SongRow({
       subtitle={songSubtitle(song)}
       meta={song.duration_seconds === null ? undefined : formatDuration(song.duration_seconds)}
       explicit={song.explicit}
+      library={song.library}
       url={song.url}
       available={song.available}
       canAdd={canAdd}
@@ -292,6 +306,7 @@ function AlbumResultRow({
       subtitle={album.artists.length > 0 ? album.artists.join(", ") : undefined}
       meta={meta || undefined}
       explicit={album.explicit}
+      library={album.library}
       url={album.url}
       available
       canAdd={canAdd}
@@ -316,6 +331,7 @@ function ResultRow({
   subtitle,
   meta,
   explicit,
+  library,
   url,
   available,
   canAdd,
@@ -326,6 +342,7 @@ function ResultRow({
   subtitle?: string;
   meta?: string;
   explicit: boolean;
+  library: YoutubeMusicSong["library"];
   url: string;
   available: boolean;
   canAdd: boolean;
@@ -333,6 +350,18 @@ function ResultRow({
 }>) {
   const send = useSendToYubal();
   const inert = send.isPending || send.isSuccess;
+
+  // The library badge rides the meta line: the title line is the title's.
+  const badge = libraryBadge(library);
+  const metaLine =
+    badge === undefined ? (
+      meta
+    ) : (
+      <span className="flex items-center gap-2">
+        {meta}
+        {badge}
+      </span>
+    );
 
   function handleAdd() {
     // An aria-disabled button still takes Enter and Space: this is what stops a
@@ -368,7 +397,7 @@ function ResultRow({
         cover={cover}
         title={title}
         subtitle={subtitle}
-        meta={meta}
+        meta={metaLine}
         badge={
           explicit ? (
             <Badge variant="secondary">
