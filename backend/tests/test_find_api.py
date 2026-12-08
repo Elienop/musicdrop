@@ -35,7 +35,15 @@ class _FakeYTMusic:
             raise self.error
         if filter == "songs":
             return [{"videoId": "v1", "title": "Linger", "artists": [{"name": "Royel Otis"}]}]
-        return [{"title": "Linger", "type": "Single", "year": "2024", "browseId": "MPREb_1"}]
+        return [
+            {
+                "title": "Linger",
+                "type": "Single",
+                "year": "2024",
+                "browseId": "MPREb_1",
+                "playlistId": "OLAK5uy_1",
+            }
+        ]
 
 
 def _use(monkeypatch: pytest.MonkeyPatch, fake: _FakeYTMusic) -> _FakeYTMusic:
@@ -59,7 +67,7 @@ def test_search_returns_songs_and_albums(
             "kind": "Single",
             "explicit": False,
             "thumbnail_url": None,
-            "url": "https://music.youtube.com/browse/MPREb_1",
+            "url": "https://music.youtube.com/playlist?list=OLAK5uy_1",
         }
     ]
     # The query reaches ytmusicapi trimmed.

@@ -1,3 +1,4 @@
+import stat
 from pathlib import Path
 
 from app.yubal.config import YubalConfig, YubalConfigStore
@@ -38,3 +39,11 @@ def test_unreadable_file_falls_back_to_env(tmp_path: Path) -> None:
     path.write_text("{not json", encoding="utf-8")
     env = YubalConfig(base_url="http://seed:3010")
     assert YubalConfigStore(path, env_defaults=env).get().base_url == "http://seed:3010"
+
+
+def test_the_saved_file_is_owner_only(tmp_path: Path) -> None:
+    # A base URL can carry a password (a basic-auth proxy in front of yubal).
+    path = tmp_path / "yubal.json"
+    store = YubalConfigStore(path, env_defaults=YubalConfig())
+    store.update(base_url="http://user:secret@yubal:3010")
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600

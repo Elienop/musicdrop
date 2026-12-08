@@ -156,16 +156,11 @@ def test_a_song_without_a_video_id_is_dropped(monkeypatch: pytest.MonkeyPatch) -
     assert search.search_youtube_music("q").songs == []
 
 
-def test_an_album_without_a_playlist_id_links_its_browse_page(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _use(monkeypatch, _FakeYTMusic(albums=[_album(playlistId=None)]))
-    (album,) = search.search_youtube_music("q").albums
-    assert album.url == "https://music.youtube.com/browse/MPREb_2"
-
-
-def test_an_album_with_no_usable_id_is_dropped(monkeypatch: pytest.MonkeyPatch) -> None:
-    _use(monkeypatch, _FakeYTMusic(albums=[_album(playlistId=None, browseId=None)]))
+def test_an_album_without_a_playlist_id_is_dropped(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Its browseId alone gives no link yubal can download: yubal v0.10.0 reads
+    # only ``v=`` and ``list=``, and answers a /browse/ link with a 422.
+    albums = [_album(playlistId=None), _album(playlistId="")]
+    _use(monkeypatch, _FakeYTMusic(albums=albums))
     assert search.search_youtube_music("q").albums == []
 
 

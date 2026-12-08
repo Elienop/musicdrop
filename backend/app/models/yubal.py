@@ -12,11 +12,12 @@ from pydantic import BaseModel, StringConstraints
 #: the base URL, which has no tighter natural limit.
 MAX_URL_LENGTH: Final = 2048
 
-#: yubal's ``JobStatus`` and ``ContentKind`` enums (v0.10.0 ``/openapi.json``).
+#: yubal's ``JobStatus`` enum (v0.10.0 ``/openapi.json``). Kept closed because
+#: the page polls while a job is pending through importing. Its ``ContentKind``
+#: is deliberately NOT mirrored: ``kind`` is only shown, so it stays plain text.
 YubalJobStatus = Literal[
     "pending", "fetching_info", "downloading", "importing", "completed", "failed", "cancelled"
 ]
-YubalContentKind = Literal["album", "playlist", "track"]
 
 
 class YubalSettings(BaseModel):
@@ -66,8 +67,10 @@ class YubalJob(BaseModel):
 
     ``url`` is the link that was sent: the only label a job has until yubal has
     read it (``title`` and the rest are null while ``status`` is ``pending``).
-    ``progress`` runs 0 to 100. ``audio_codec`` and ``audio_bitrate`` (kbps) are
-    null until the download has finished.
+    ``progress`` runs 0 to 100. ``kind`` is yubal's own word (``album``,
+    ``playlist``, ``track`` in v0.10.0), passed through as text. ``audio_codec``
+    and ``audio_bitrate`` (kbps) are yubal's values as it reports them; the page
+    shows them only on a ``completed`` job.
     """
 
     id: str
@@ -76,7 +79,7 @@ class YubalJob(BaseModel):
     progress: float
     title: str | None
     artist: str | None
-    kind: YubalContentKind | None
+    kind: str | None
     track_count: int | None
     thumbnail_url: str | None
     audio_codec: str | None

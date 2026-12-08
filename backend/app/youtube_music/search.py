@@ -44,7 +44,6 @@ _REQUEST_TIMEOUT_S: Final = 10.0
 
 _SONG_LINK: Final = "https://music.youtube.com/watch?v={}"
 _PLAYLIST_LINK: Final = "https://music.youtube.com/playlist?list={}"
-_BROWSE_LINK: Final = "https://music.youtube.com/browse/{}"
 
 
 class YoutubeMusicSearchError(Exception):
@@ -81,20 +80,22 @@ class _SongResult(BaseModel):
 
 
 class _AlbumResult(BaseModel):
-    browseId: str | None = None
     playlistId: str | None = None
     title: str | None = None
     type: str | None = None
     artists: list[_Named] | None = None
-    year: str | int | None = None
+    year: str | None = None
     isExplicit: bool | None = None
     thumbnails: list[_Thumbnail] | None = None
 
 
 # One lock around building the client: ``YTMusic.__init__`` calls
 # ``locale.setlocale`` (process-wide, not thread-safe), so it is built once and
-# shared. A search does not mutate the client (``_send_request`` copies the
-# context into its own body), so sharing it between threads is safe.
+# shared. What a search writes on it is small: the first one fills the cached
+# ``base_headers`` (two first searches at once may each fetch the visitor id;
+# the last write wins), and ``_send_request`` puts the client's nested
+# ``context`` dict into each body by reference, reading it, never editing it
+# (1.12.4 ``ytmusic.py:166-176,236-237``). So sharing it between threads is safe.
 _build_lock = threading.Lock()
 
 
@@ -127,9 +128,8 @@ def _row_thumbnail(thumbnails: list[_Thumbnail] | None) -> str | None:
     return (big_enough[0] if big_enough else by_width[-1]).url
 
 
-def _year(value: str | int | None) -> int | None:
-    if isinstance(value, int):
-        return value
+def _year(value: str | None) -> int | None:
+    # ytmusicapi gives the year as text (1.12.4 ``parsers/songs.py:56-57``).
     if value and value.isascii() and value.isdigit():
         return int(value)
     return None
@@ -152,21 +152,15 @@ def _song(raw: dict[str, object]) -> YoutubeMusicSong | None:
     )
 
 
-def _album_link(result: _AlbumResult) -> str | None:
-    # The playlist form is the one yubal's own job list records for an album;
-    # the browse form is the fallback when YouTube Music gives no playlist id.
-    if result.playlistId:
-        return _PLAYLIST_LINK.format(result.playlistId)
-    if result.browseId:
-        return _BROWSE_LINK.format(result.browseId)
-    return None
-
-
 def _album(raw: dict[str, object]) -> YoutubeMusicAlbum | None:
     result = _AlbumResult.model_validate(raw)
-    url = _album_link(result)
-    if url is None:
+    # The playlist form is the one yubal's own job list records for an album.
+    # Without a playlist id the album is dropped, like a song without a video
+    # id: yubal v0.10.0 reads only ``v=`` and ``list=`` (a ``/browse/`` link is
+    # a 422 ``playlist_parse_error`` from its ``/api/info``, measured live).
+    if not result.playlistId:
         return None
+    url = _PLAYLIST_LINK.format(result.playlistId)
     return YoutubeMusicAlbum(
         title=result.title or "",
         artists=_names(result.artists),

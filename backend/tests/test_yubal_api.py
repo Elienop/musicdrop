@@ -89,6 +89,16 @@ def test_test_endpoint_ok(client: TestClient, monkeypatch: pytest.MonkeyPatch) -
     assert str(seen[0].url) == f"{_BASE}/api/health"
 
 
+def test_test_endpoint_with_an_unencodable_host_answers_200(client: TestClient) -> None:
+    # httpx raises idna's ValueError building the request (no socket): the
+    # route still answers with the one line, never a 500.
+    r = client.put("/api/yubal/settings", json={"base_url": "http://xn--.com"})
+    assert r.status_code == 200
+    r = client.post("/api/yubal/test")
+    assert r.status_code == 200
+    assert r.json() == {"ok": False, "error": service.UNREACHABLE}
+
+
 # --- send -----------------------------------------------------------------
 
 

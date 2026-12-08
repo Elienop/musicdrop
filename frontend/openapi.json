@@ -18717,12 +18717,7 @@
           "kind": {
             "anyOf": [
               {
-                "type": "string",
-                "enum": [
-                  "album",
-                  "playlist",
-                  "track"
-                ]
+                "type": "string"
               },
               {
                 "type": "null"
@@ -18809,7 +18804,7 @@
           "completed_at"
         ],
         "title": "YubalJob",
-        "description": "One yubal download, trimmed to what the Downloads list shows.\n\n``url`` is the link that was sent: the only label a job has until yubal has\nread it (``title`` and the rest are null while ``status`` is ``pending``).\n``progress`` runs 0 to 100. ``audio_codec`` and ``audio_bitrate`` (kbps) are\nnull until the download has finished."
+        "description": "One yubal download, trimmed to what the Downloads list shows.\n\n``url`` is the link that was sent: the only label a job has until yubal has\nread it (``title`` and the rest are null while ``status`` is ``pending``).\n``progress`` runs 0 to 100. ``kind`` is yubal's own word (``album``,\n``playlist``, ``track`` in v0.10.0), passed through as text. ``audio_codec``\nand ``audio_bitrate`` (kbps) are yubal's values as it reports them; the page\nshows them only on a ``completed`` job."
       },
       "YubalJobList": {
         "properties": {

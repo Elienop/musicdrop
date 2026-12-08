@@ -7,6 +7,7 @@ JSON decoding); only the socket is replaced, through ``client.transport``.
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
@@ -20,6 +21,11 @@ from app.yubal.config import YubalConfig
 from app.yubal.errors import YubalError, YubalNotConfigured
 
 _BASE = "http://yubal:3010"
+#: httpx raises idna's ``IDNAError`` (a ``ValueError``, not ``httpx.InvalidURL``)
+#: building a request to this host: no socket is ever opened.
+_BAD_HOST = "http://xn--.com"
+#: httpx raises ``httpx.InvalidURL`` for this one (the port parse fails).
+_MALFORMED = "http://[::1"
 
 Handler = Callable[[httpx.Request], httpx.Response]
 
@@ -162,16 +168,38 @@ def test_send_timeout_reads_as_unreachable(monkeypatch: pytest.MonkeyPatch) -> N
     assert _send_failure(monkeypatch, slow) == service.UNREACHABLE
 
 
-def test_send_unreadable_reply(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_send_unreadable_2xx_says_check_the_downloads_and_logs(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # yubal said 2xx, so it may have queued the link: a plain "couldn't read"
+    # would invite a retry and a second download.
+    caplog.set_level(logging.WARNING, logger="app.yubal.service")
     line = _send_failure(monkeypatch, lambda r: httpx.Response(201, text="<html>"))
-    assert line == service.UNREADABLE
+    assert line == service.SENT_UNREADABLE
+    (record,) = caplog.records
+    assert record.levelno == logging.WARNING
+    assert record.exc_info is not None
 
 
 def test_send_to_a_malformed_base_url_reads_as_unreachable() -> None:
     # No transport patched: httpx refuses the URL before any socket exists.
     with pytest.raises(YubalError) as exc:
-        service.send(YubalConfig(base_url="http://[::1"), "https://music.youtube.com/watch?v=a")
+        service.send(YubalConfig(base_url=_MALFORMED), "https://music.youtube.com/watch?v=a")
     assert str(exc.value) == service.UNREACHABLE
+
+
+def test_send_to_an_unencodable_host_reads_as_unreachable_and_logs(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # No transport patched: idna refuses the host while httpx builds the
+    # request, before any socket exists. That ValueError is an address problem,
+    # not an unreadable reply.
+    caplog.set_level(logging.WARNING, logger="app.yubal.service")
+    with pytest.raises(YubalError) as exc:
+        service.send(YubalConfig(base_url=_BAD_HOST), "https://music.youtube.com/watch?v=a")
+    assert str(exc.value) == service.UNREACHABLE
+    (record,) = caplog.records
+    assert record.exc_info is not None
 
 
 def test_send_to_a_schemeless_base_url_reads_as_unreachable() -> None:
@@ -237,6 +265,36 @@ def test_every_yubal_status_is_accepted(monkeypatch: pytest.MonkeyPatch, status:
     assert service.list_jobs(_configured())[0].status == status
 
 
+def test_an_unknown_kind_does_not_fail_the_list(monkeypatch: pytest.MonkeyPatch) -> None:
+    # ``kind`` is only shown; a kind a newer yubal adds is passed through.
+    info = {**_job()["content_info"], "kind": "compilation"}
+    _serve(monkeypatch, lambda r: httpx.Response(200, json={"jobs": [_job(content_info=info)]}))
+    assert service.list_jobs(_configured())[0].kind == "compilation"
+
+
+def test_an_unknown_status_fails_the_list_with_a_log_line(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    # ``status`` stays closed (polling depends on it), so the list fails; the
+    # log says which value did it.
+    caplog.set_level(logging.WARNING, logger="app.yubal.service")
+    _serve(monkeypatch, lambda r: httpx.Response(200, json={"jobs": [_job(status="paused")]}))
+    with pytest.raises(YubalError) as exc:
+        service.list_jobs(_configured())
+    assert str(exc.value) == service.UNREADABLE
+    (record,) = caplog.records
+    assert record.levelno == logging.WARNING
+    assert record.exc_info is not None
+    assert "paused" in str(record.exc_info[1])
+
+
+@pytest.mark.parametrize("base_url", [_MALFORMED, _BAD_HOST])
+def test_list_from_a_bad_address_reads_as_unreachable(base_url: str) -> None:
+    with pytest.raises(YubalError) as exc:
+        service.list_jobs(YubalConfig(base_url=base_url))
+    assert str(exc.value) == service.UNREACHABLE
+
+
 def test_list_unreachable(monkeypatch: pytest.MonkeyPatch) -> None:
     def refuse(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("connection refused", request=request)
@@ -292,3 +350,58 @@ def test_connection_error_status(monkeypatch: pytest.MonkeyPatch) -> None:
     assert service.test_connection(_configured()) == YubalConnection(
         ok=False, error="yubal returned an error (HTTP 404)."
     )
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        # MusicDrop's own /api/health answers 200 with another status.
+        {"status": "ok"},
+        {},
+    ],
+)
+def test_connection_to_something_else_is_not_ok(
+    monkeypatch: pytest.MonkeyPatch, body: dict[str, Any]
+) -> None:
+    _serve(monkeypatch, lambda r: httpx.Response(200, json=body))
+    assert service.test_connection(_configured()) == YubalConnection(
+        ok=False, error=service.NOT_YUBAL
+    )
+
+
+def test_connection_to_an_html_page_is_not_ok(monkeypatch: pytest.MonkeyPatch) -> None:
+    # yubal's single-page app answers 200 HTML for an /api/* path it lacks.
+    _serve(monkeypatch, lambda r: httpx.Response(200, html="<!doctype html><html></html>"))
+    assert service.test_connection(_configured()) == YubalConnection(
+        ok=False, error=service.NOT_YUBAL
+    )
+
+
+@pytest.mark.parametrize("base_url", [_MALFORMED, _BAD_HOST])
+def test_connection_to_a_bad_address_is_a_result_not_a_raise(base_url: str) -> None:
+    assert service.test_connection(YubalConfig(base_url=base_url)) == YubalConnection(
+        ok=False, error=service.UNREACHABLE
+    )
+
+
+# --- the client ------------------------------------------------------------
+
+_TEN_SECONDS = {"connect": 10.0, "read": 10.0, "write": 10.0, "pool": 10.0}
+
+
+@pytest.mark.parametrize(
+    ("call", "reply"),
+    [
+        (lambda: client.health(_BASE), {"status": "healthy"}),
+        (lambda: client.create_job(_BASE, "https://music.youtube.com/watch?v=a"), {"id": "j"}),
+        (lambda: client.list_jobs(_BASE), {"jobs": []}),
+    ],
+    ids=["health", "create_job", "list_jobs"],
+)
+def test_every_request_has_a_timeout(
+    monkeypatch: pytest.MonkeyPatch, call: Callable[[], object], reply: dict[str, Any]
+) -> None:
+    seen = _serve(monkeypatch, lambda r: httpx.Response(200, json=reply))
+    call()
+    (request,) = seen
+    assert request.extensions["timeout"] == _TEN_SECONDS

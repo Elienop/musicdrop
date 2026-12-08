@@ -3,9 +3,10 @@
 Shapes are yubal v0.10.0's (``packages/api/src/yubal_api/api/routes/jobs.py``,
 its ``/openapi.json``). Each call raises ``httpx.HTTPStatusError`` on a non-2xx,
 ``httpx.RequestError`` when yubal is unreachable or slow, ``httpx.InvalidURL``
-for a base URL httpx cannot use, and ``ValueError`` (Pydantic's
-``ValidationError`` is one) for a reply it cannot read; the service turns each
-into one line.
+or a plain ``ValueError`` (``idna.IDNAError``, while building the request) for a
+base URL httpx cannot use, and Pydantic's ``ValidationError`` (also a
+``ValueError``) for a 2xx reply it cannot read; the service turns each into one
+line.
 
 ``transport`` is the test seam: tests set an ``httpx.MockTransport`` so the real
 request and response handling runs without a socket. ``/api/jobs/sse`` (an
@@ -15,12 +16,12 @@ endless stream) is deliberately never called.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Final
+from typing import Final, Literal
 
 import httpx
 from pydantic import BaseModel
 
-from app.models.yubal import YubalContentKind, YubalJobStatus
+from app.models.yubal import YubalJobStatus
 
 _TIMEOUT: Final = 10.0
 
@@ -37,7 +38,9 @@ class ContentInfo(BaseModel):
     thumbnail_url: str | None = None
     audio_codec: str | None = None
     audio_bitrate: int | None = None
-    kind: YubalContentKind | None = None
+    # Plain text, not yubal's enum: it is only shown, and one kind a newer yubal
+    # adds must not fail the whole list.
+    kind: str | None = None
 
 
 class Job(BaseModel):
@@ -50,6 +53,12 @@ class Job(BaseModel):
     content_info: ContentInfo | None = None
     created_at: datetime
     completed_at: datetime | None = None
+
+
+class _Health(BaseModel):
+    """yubal's ``HealthResponse``: ``status`` is the constant ``"healthy"``."""
+
+    status: Literal["healthy"]
 
 
 class _JobsResponse(BaseModel):
@@ -67,9 +76,16 @@ def _client(base_url: str) -> httpx.Client:
 
 
 def health(base_url: str) -> None:
-    """``GET /api/health``; returns when yubal answers 2xx."""
+    """``GET /api/health``; returns when the reply is yubal's own health body.
+
+    A 2xx alone is not enough: MusicDrop's own ``/api/health`` and yubal's
+    single-page app (200 HTML for an unknown ``/api/*`` path) both answer one.
+    Any other 2xx body raises ``ValidationError``.
+    """
     with _client(base_url) as http:
-        http.get("/api/health").raise_for_status()
+        response = http.get("/api/health")
+        response.raise_for_status()
+        _Health.model_validate_json(response.content)
 
 
 def create_job(base_url: str, url: str) -> str:

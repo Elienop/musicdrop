@@ -1,8 +1,9 @@
 """Persisted yubal configuration: its base URL, and nothing else.
 
 Mirrors ``app/slskd/config.py``: the env var seeds the INITIAL value; once saved
-via the UI the JSON file wins. Not a secret (yubal has no auth), so the file
-takes the shared writer's default mode rather than slskd's owner-only one.
+via the UI the JSON file wins. Written owner-only like slskd's: yubal has no auth
+of its own, but a base URL can carry a password (``http://user:pass@host``, for a
+basic-auth proxy in front of yubal).
 """
 
 from __future__ import annotations
@@ -12,6 +13,8 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from app.playlists.atomic import write_atomic_text
+
+_FILE_MODE = 0o600
 
 
 class YubalConfig(BaseModel):
@@ -23,9 +26,14 @@ class YubalConfig(BaseModel):
     # restrict it with ``assert_public_url``: every self-hosted yubal is a
     # private address (the owner's is ``http://192.168.8.123:3010``).
     #
-    # Its SSRF is narrower than slskd's: nothing yubal answers is reflected back
-    # whole. The test reports only ok or a status code, a send returns only the
-    # ``id`` field, and the list returns only fields parsed into typed models.
+    # What reaches the browser from yubal's answers is only typed fields: the
+    # test reports ok or one line (a status code at most), a send returns the
+    # ``id`` field, and the list returns fields parsed into typed models. The
+    # caller still chooses the request PATH, like slskd's: httpx appends the
+    # route after a ``?`` in the base URL, so ``http://h/x?`` requests
+    # ``/x?/api/jobs`` (a ``#`` does not do it here; httpx keeps the route in the
+    # path). The same gap as slskd's: BACKLOG.md files the fix as a raw-string
+    # check, because ``urlsplit`` misses a bare trailing ``?``.
     base_url: str = ""
 
 
@@ -52,5 +60,5 @@ class YubalConfigStore:
 
     def update(self, *, base_url: str) -> YubalConfig:
         self._config = YubalConfig(base_url=base_url)
-        write_atomic_text(self._path, self._config.model_dump_json(indent=2))
+        write_atomic_text(self._path, self._config.model_dump_json(indent=2), mode=_FILE_MODE)
         return self._config

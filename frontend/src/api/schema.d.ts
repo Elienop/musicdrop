@@ -5754,8 +5754,10 @@ export interface components {
          *
          *     ``url`` is the link that was sent: the only label a job has until yubal has
          *     read it (``title`` and the rest are null while ``status`` is ``pending``).
-         *     ``progress`` runs 0 to 100. ``audio_codec`` and ``audio_bitrate`` (kbps) are
-         *     null until the download has finished.
+         *     ``progress`` runs 0 to 100. ``kind`` is yubal's own word (``album``,
+         *     ``playlist``, ``track`` in v0.10.0), passed through as text. ``audio_codec``
+         *     and ``audio_bitrate`` (kbps) are yubal's values as it reports them; the page
+         *     shows them only on a ``completed`` job.
          */
         YubalJob: {
             /** Id */
@@ -5774,7 +5776,7 @@ export interface components {
             /** Artist */
             artist: string | null;
             /** Kind */
-            kind: ("album" | "playlist" | "track") | null;
+            kind: string | null;
             /** Track Count */
             track_count: number | null;
             /** Thumbnail Url */
