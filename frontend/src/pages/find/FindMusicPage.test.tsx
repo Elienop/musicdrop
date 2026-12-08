@@ -148,9 +148,12 @@ describe("FindMusicPage", () => {
     // One source: no tab bar with one tab.
     expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
     // The header has a search box too: this one says what it searches.
+    // The placeholder is only what to type — "Search YouTube Music" was
+    // clipped to "Search YouTube M" in the 320 px box and repeated the
+    // header, so the label does the naming and the hint stays short.
     expect(screen.getByRole("searchbox", { name: "Search YouTube Music" })).toHaveAttribute(
       "placeholder",
-      "Search YouTube Music",
+      "Song or album",
     );
   });
 
@@ -578,6 +581,17 @@ describe("FindMusicPage", () => {
       renderPage("/find?q=pratts");
       const albums = await screen.findByRole("region", { name: "Albums" });
       expect(within(albums).getByText("In your library")).toBeInTheDocument();
+    });
+
+    // The badge's line sits after the Add button, so the button names it in
+    // its description: tabbing Add to Add still hears which one is in the
+    // library.
+    test("the Add button of a song in the library describes the badge", async () => {
+      serve({ songs: [song({ library: "in_library" })], albums: [] });
+      renderPage("/find?q=linger");
+      expect(await screen.findByRole("button", { name: "Add Linger" })).toHaveAccessibleDescription(
+        "In your library",
+      );
     });
 
     test("says so in one line when the library could not be checked", async () => {

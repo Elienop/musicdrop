@@ -131,7 +131,10 @@ function DownloadRow({ job }: Readonly<{ job: YubalJob }>) {
       />
       {downloading && (
         <div className="px-4 pb-3">
-          {/* JobProgress's bar (design guide §4): one concept, one look. */}
+          {/* The shadcn Progress primitive's own bar, sized like
+              JobProgress's. The fill's leading edge stays square: that is
+              the primitive's default, and we do not override a primitive's
+              defaults for looks. */}
           <Progress
             value={percent}
             aria-label={`${label} progress`}

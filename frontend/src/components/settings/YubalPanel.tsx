@@ -73,7 +73,16 @@ function YubalSettingsEditor({ initial }: Readonly<{ initial: YubalSettings }>) 
     setStatusMsg("");
     test.reset();
     save.mutate(baseUrl, {
-      onSuccess: () => setStatusMsg("yubal settings saved."),
+      onSuccess: (saved) => {
+        // The server saves the address stripped, so this PUT can answer with
+        // exactly what was already saved (the saved address plus a typed
+        // trailing space). Nothing else moves the field back: the reseed
+        // effect only runs when the SAVED value changes, so without taking
+        // the reply here the field would keep the space, stay dirty, and
+        // Test connection would stay disabled forever.
+        setBaseUrl(saved.base_url);
+        setStatusMsg("yubal settings saved.");
+      },
     });
   }
 

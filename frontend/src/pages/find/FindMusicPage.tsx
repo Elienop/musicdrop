@@ -1,4 +1,4 @@
-import { type SubmitEvent, useState } from "react";
+import { type SubmitEvent, useId, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 
 import {
@@ -171,7 +171,7 @@ function SearchForm({
       <Input
         type="search"
         aria-label="Search YouTube Music"
-        placeholder="Search YouTube Music"
+        placeholder="Song or album"
         maxLength={MAX_QUERY_LENGTH}
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
@@ -214,7 +214,9 @@ function YoutubeMusicResults({
     return (
       <PageSkeleton announce="Searching…">
         <div className="flex flex-col gap-3">
-          <Skeleton className="h-4 w-16" />
+          <div className="flex h-5 items-center">
+            <Skeleton className="h-3 w-16" />
+          </div>
           <ResultsSkeleton rows={4} />
         </div>
       </PageSkeleton>
@@ -237,7 +239,9 @@ function YoutubeMusicResults({
   return (
     <div className="flex flex-col gap-8">
       {!search.data.library_checked && (
-        <p className="text-muted-foreground text-sm">Couldn’t check your library.</p>
+        <StatusBanner tone="neutral" icon={Info}>
+          Couldn’t check your library.
+        </StatusBanner>
       )}
       {songs.length > 0 && (
         <section aria-labelledby="find-songs" className="flex flex-col gap-3">
@@ -356,7 +360,17 @@ function ResultRow({
   // library" is 139 px, so on the meta line it was clipped. The line starts
   // where the title starts (px-4 + the 40 px cover + gap-3 = 68 px, `pl-17`)
   // and may run under Add, which sits beside the lines above.
+  const badgeId = useId();
   const badge = libraryBadge(library);
+
+  // The badge's line comes AFTER the Add button in the reading order, so
+  // tabbing from one Add to the next never hears it: a song and an album
+  // with the same title both sound like "Add Sofa King". Point the button
+  // at the ids that exist — the badge's, and the setup hint's when Add is
+  // disabled for want of yubal — so their text is read with the button.
+  const describeIds = [badge !== undefined ? badgeId : undefined, hintId].filter(
+    (id): id is string => id !== undefined,
+  );
 
   function handleAdd() {
     // An aria-disabled button still takes Enter and Space: this is what stops a
@@ -375,7 +389,7 @@ function ResultRow({
       onClick={handleAdd}
       disabled={!canAdd}
       aria-disabled={inert || undefined}
-      aria-describedby={hintId}
+      aria-describedby={describeIds.length > 0 ? describeIds.join(" ") : undefined}
       aria-label={send.isSuccess ? `Sent ${title}` : `Add ${title}`}
       className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
     >
@@ -403,7 +417,11 @@ function ResultRow({
         }
         action={action}
       />
-      {badge !== undefined && <div className="-mt-2 pr-4 pb-3 pl-17">{badge}</div>}
+      {badge !== undefined && (
+        <div id={badgeId} className="-mt-2 pr-4 pb-3 pl-17">
+          {badge}
+        </div>
+      )}
       {/* Always mounted, so "Sent" is announced when it lands (the
           AddToPlaylistMenu idiom). */}
       {available && (

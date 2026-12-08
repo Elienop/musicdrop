@@ -59,13 +59,13 @@ describe("YubalPanel", () => {
     renderWithProviders(<YubalPanel />);
     const user = userEvent.setup();
     const field = await screen.findByRole("textbox", { name: "Base URL" });
-    await user.type(field, "http://192.168.8.123:3010");
+    await user.type(field, "http://192.168.1.10:3010");
     // Test checks the SAVED address, so it waits for a Save.
     expect(screen.getByRole("button", { name: "Test connection" })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     expect(await screen.findByText("yubal settings saved.")).toBeInTheDocument();
-    expect(bodies).toEqual([{ base_url: "http://192.168.8.123:3010" }]);
+    expect(bodies).toEqual([{ base_url: "http://192.168.1.10:3010" }]);
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Test connection" })).toBeEnabled(),
     );
@@ -87,6 +87,27 @@ describe("YubalPanel", () => {
     const user = userEvent.setup();
     const field = await screen.findByRole("textbox", { name: "Base URL" });
     await user.type(field, "  http://yubal:8000  ");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(field).toHaveValue("http://yubal:8000"));
+    expect(screen.getByRole("button", { name: "Test connection" })).toBeEnabled();
+  });
+
+  // The stripped reply can EQUAL the address already saved, which changes no
+  // saved value and so never reseeds the editor: the field takes the reply
+  // itself, or it would keep the space, stay dirty, and Test connection
+  // would stay disabled forever.
+  test("saving the saved address with a space typed at the end clears the dirty state", async () => {
+    server.use(
+      http.get(SETTINGS, () => HttpResponse.json(settings("http://yubal:8000"))),
+      http.put(SETTINGS, async ({ request }) => {
+        const body = (await request.json()) as { base_url: string };
+        return HttpResponse.json(settings(body.base_url.trim()));
+      }),
+    );
+    renderWithProviders(<YubalPanel />);
+    const user = userEvent.setup();
+    const field = await screen.findByRole("textbox", { name: "Base URL" });
+    await user.type(field, " ");
     await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(field).toHaveValue("http://yubal:8000"));
     expect(screen.getByRole("button", { name: "Test connection" })).toBeEnabled();
