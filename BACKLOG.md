@@ -777,6 +777,39 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
 
 ## Open bugs / hardening
 
+- **What Find music's backend (S1, `feat/find-music-yubal`) leaves open (2026-12-08, from the
+  standing seats).** Each item is a NEW mechanism, so per the triage rule it is recorded here,
+  not built. One operator behind one password, and a yubal on that operator's LAN, is the threat
+  model for all of them.
+  - **yubal's and slskd's replies are read whole, with no size cap.** `app/yubal/client.py`
+    reads `response.content` and `app/slskd/client.py` calls `response.json()`; httpx's timeout
+    is per step, so a server that keeps sending is never cut off by it. Only the address the
+    operator saved can do this, and the Downloads list polls only while a job is active.
+    Pattern to copy: `_read_capped` at `app/artwork/download.py:104-118` (stream, keep a running
+    total, stop past the cap). It is async (`aiter_bytes`) and both clients are sync, so this is
+    a sync twin over `iter_bytes`, not a straight reuse. Engine check: beets has no HTTP client
+    for these services; httpx has no body cap of its own (could not confirm one in 0.29.0).
+  - **One unreadable job hides the whole Downloads list.** The list parses yubal's jobs as one
+    model, so a single job that fails validation fails the list (after the fix round, with a
+    logged warning). `kind` is already a plain string for that reason; `status` stays a
+    Literal because polling keys on it. If yubal adds a status, the list breaks until MusicDrop
+    learns it. Pydantic's own `OnErrorOmit` (`pydantic/types.py`, installed 2.x) drops a bad
+    item instead of failing the list: the owner's call whether a dropped download is better
+    than an error line.
+  - **A base URL carrying a password is echoed back by the settings GET**, for yubal and for
+    slskd and Plex too: `base_url` is returned as saved (`app/models/yubal.py:29`,
+    `app/models/slskd.py:38`, `app/models/plex.py:13`). yubal has no auth of its own, so a
+    `user:pass@` URL for a basic-auth proxy in front of it is the realistic case. The settings
+    files are 0600; the GET is behind the session gate. Fix shape, if wanted: return the URL
+    with the password replaced, and keep the saved one when the PUT sends the masked form back
+    (slskd's write-only token pattern, applied to one URL part).
+  - **yubal's `base_url` joins the Low path task below** (the entry starting "Both integration
+    `base_url` fields"). Measured 2026-12-08 on httpx 0.29.0, which joins `base_url` and the
+    route itself: `http://h/latest/meta-data/?` sends path `/latest/meta-data/` with the route
+    pushed into the query. A trailing `#` does NOT retarget it (the route lands before the
+    fragment), unlike slskd's f-string. No credential goes out (yubal has none), and after the
+    fix round the Test button reports only whether the body was `{"status":"healthy"}`.
+
 - ~~**Medium: a share-restricted Plex account fails the whole playlist sync instead of getting the
   tracks it can see**~~ — **CLOSED 2026-12-07 on `fix/plex-restricted-account-sync`.** Each target
   user's push is cut to what Plex shows that account: a batched metadata read made AS the user
@@ -4831,6 +4864,10 @@ the condition it names has changed.
   link-local metadata target specifically — so the anti-hardening argument is "wrong tool",
   not "no benefit". It stays wrong-tool because it also rejects every correct
   configuration, which disqualifies it regardless.
+
+  **yubal's `base_url` (2026-12-08) is a third field, and the path task covers it too.** It
+  sends no credential, and httpx's own `base_url` join means `?`, not `#`, retargets the path
+  (measured; see the Find music entry under *Open bugs*). The same raw-string check fixes it.
 
   **The structural fix worth filing above either** — re-confirm the password before writing
   a secret-bearing settings field (`plex_base_url`, `slskd_base_url`, `webhook_secret`,
