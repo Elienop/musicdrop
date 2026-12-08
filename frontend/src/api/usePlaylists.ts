@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { client } from "@/api/client";
-import { apiFetch, errorDetail, unwrap } from "@/api/lib";
+import { apiFetch, detailMessage, errorDetail, unwrap } from "@/api/lib";
 import type { components } from "@/api/schema";
 
 export type Playlist = components["schemas"]["Playlist"];
@@ -81,14 +81,22 @@ export function useRenamePlaylist(id: string) {
   });
 }
 
+/** Who a sync writes to: the shared accounts by Plex user id, and whether the
+ * owner's own account gets a copy. Saved together, as one full state, so the
+ * page's single-flight save always lands the latest of both. */
+export interface PlexTargets {
+  targetPlexUsers: string[];
+  syncToOwner: boolean;
+}
+
 export function useSetTargets(id: string) {
   const queryClient = useQueryClient();
-  return useMutation<Playlist, Error, string[]>({
-    mutationFn: async (targetPlexUsers) =>
+  return useMutation<Playlist, Error, PlexTargets>({
+    mutationFn: async ({ targetPlexUsers, syncToOwner }) =>
       unwrap(
         await client.PATCH("/api/playlists/{playlist_id}", {
           params: { path: { playlist_id: id } },
-          body: { target_plex_users: targetPlexUsers },
+          body: { target_plex_users: targetPlexUsers, sync_to_owner: syncToOwner },
         }),
         "Failed to save targets",
       ),
@@ -177,10 +185,14 @@ export function useSyncPlaylist(id: string) {
         "/api/playlists/{playlist_id}/sync",
         { params: { path: { playlist_id: id } } },
       );
-      // Tag the error with the HTTP status so the detail page can tell the
-      // "Plex not connected" 409 apart from a generic failure.
+      // Tag the error with the HTTP status and the server's `detail` so the
+      // detail page can tell its two 409s apart ("Plex not connected" vs.
+      // nothing ticked) and both from a generic failure.
       if (error || !response.ok || !data) {
-        throw Object.assign(new Error("Sync failed"), { status: response.status });
+        throw Object.assign(new Error("Sync failed"), {
+          status: response.status,
+          detail: detailMessage(error),
+        });
       }
       return data;
     },

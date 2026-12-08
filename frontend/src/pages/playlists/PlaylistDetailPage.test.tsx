@@ -84,6 +84,7 @@ function detail(tracks: Array<Record<string, unknown>>, name = "Late night") {
     track_count: tracks.length - pending,
     pending_count: pending,
     target_plex_users: [],
+    sync_to_owner: true,
     plex: {},
     created_at: "2026-06-06T00:00:00+00:00",
     updated_at: "2026-06-06T00:00:00+00:00",
@@ -180,6 +181,42 @@ function trackSearchPage(
     offset: 0,
   };
 }
+
+/** One account as `/api/plex/users` lists it, with every field the wire
+ * carries: a shared account with no Music share filter unless `extra` says
+ * otherwise. */
+function plexUser(
+  id: string,
+  name: string,
+  extra: Partial<{
+    home: boolean;
+    owner: boolean;
+    labels: string[];
+    excluded_labels: string[];
+  }> = {},
+) {
+  return {
+    id,
+    name,
+    home: true,
+    owner: false,
+    labels: [] as string[],
+    excluded_labels: [] as string[],
+    ...extra,
+  };
+}
+
+/** The account-list row (`<li>`) around one of its controls. */
+function listItemOf(el: HTMLElement): HTMLElement {
+  const item = el.closest("li");
+  if (!item) throw new Error("control outside a list item");
+  return item;
+}
+
+const PARTNER = plexUser("7", "Partner");
+const KID = plexUser("8", "Kid");
+/** The owner, as the server lists it: first, id "admin", their Plex username. */
+const OWNER = plexUser("admin", "Elienop", { owner: true });
 
 describe("PlaylistDetailPage", () => {
   // The detail page now discovers Plex users for the target picker. Default to
@@ -697,8 +734,9 @@ describe("PlaylistDetailPage", () => {
       path: "/playlists/:playlistId",
     });
     await screen.findByText("Alpha");
-    // Before syncing the status line reads "Not synced to Plex".
-    expect(screen.getByText(/not synced to plex/i)).toBeInTheDocument();
+    // Before syncing the owner's ticked row reads "Not synced yet", as a
+    // shared account's does.
+    expect(screen.getByText("Not synced yet")).toBeInTheDocument();
     await userEvent.click(
       screen.getByRole("button", { name: /sync to plex/i }),
     );
@@ -737,7 +775,7 @@ describe("PlaylistDetailPage", () => {
     server.use(
       http.get(USERS, () =>
         HttpResponse.json({
-          users: [{ id: "7", name: "Partner", home: true }],
+          users: [PARTNER],
         }),
       ),
       http.get(BASE, () =>
@@ -768,7 +806,7 @@ describe("PlaylistDetailPage", () => {
     server.use(
       http.get(USERS, () =>
         HttpResponse.json({
-          users: [{ id: "7", name: "Partner", home: true }],
+          users: [PARTNER],
         }),
       ),
       http.get(BASE, () =>
@@ -796,7 +834,7 @@ describe("PlaylistDetailPage", () => {
     expect(cb).toBeChecked();
     expect(cb).toBeEnabled();
     // A freshly-checked target with no sync state yet reads "Not synced yet".
-    expect(await screen.findByText(/not synced yet/i)).toBeInTheDocument();
+    expect(await within(listItemOf(cb)).findByText(/not synced yet/i)).toBeInTheDocument();
   });
 
   test("collapses rapid target toggles into a single PATCH carrying the final set", async () => {
@@ -807,8 +845,8 @@ describe("PlaylistDetailPage", () => {
       http.get(USERS, () =>
         HttpResponse.json({
           users: [
-            { id: "7", name: "Partner", home: true },
-            { id: "8", name: "Kid", home: true },
+            PARTNER,
+            KID,
           ],
         }),
       ),
@@ -867,8 +905,8 @@ describe("PlaylistDetailPage", () => {
       http.get(USERS, () =>
         HttpResponse.json({
           users: [
-            { id: "7", name: "Partner", home: true },
-            { id: "8", name: "Kid", home: true },
+            PARTNER,
+            KID,
           ],
         }),
       ),
@@ -936,7 +974,7 @@ describe("PlaylistDetailPage", () => {
     server.use(
       http.get(USERS, () =>
         HttpResponse.json({
-          users: [{ id: "7", name: "Partner", home: true }],
+          users: [PARTNER],
         }),
       ),
       http.get(BASE, () =>
@@ -951,10 +989,9 @@ describe("PlaylistDetailPage", () => {
       route: `/playlists/${ID}`,
       path: "/playlists/:playlistId",
     });
-    expect(
-      await screen.findByRole("checkbox", { name: /partner/i }),
-    ).toBeChecked();
-    expect(await screen.findByText(/not synced yet/i)).toBeInTheDocument();
+    const partner = await screen.findByRole("checkbox", { name: /partner/i });
+    expect(partner).toBeChecked();
+    expect(await within(listItemOf(partner)).findByText(/not synced yet/i)).toBeInTheDocument();
   });
 
   test("points the picker at Settings when Plex isn't configured (409)", async () => {
@@ -988,7 +1025,7 @@ describe("PlaylistDetailPage", () => {
         return calls === 1
           ? new HttpResponse(null, { status: 500 })
           : HttpResponse.json({
-              users: [{ id: "7", name: "Partner", home: true }],
+              users: [PARTNER],
             });
       }),
       http.get(BASE, () => HttpResponse.json(detail([track(1, "Alpha")]))),
@@ -1010,11 +1047,11 @@ describe("PlaylistDetailPage", () => {
     ).toBeInTheDocument();
   });
 
-  test("per-target sync status names admin and a user", async () => {
+  test("per-target sync status names the owner and a user", async () => {
     server.use(
       http.get(USERS, () =>
         HttpResponse.json({
-          users: [{ id: "7", name: "Partner", home: true }],
+          users: [OWNER, PARTNER],
         }),
       ),
       http.get(BASE, () =>
@@ -1055,8 +1092,284 @@ describe("PlaylistDetailPage", () => {
       route: `/playlists/${ID}`,
       path: "/playlists/:playlistId",
     });
-    expect(await screen.findByText(/you \(admin\)/i)).toBeInTheDocument();
-    expect(await screen.findByText(/partner/i)).toBeInTheDocument();
+    // The owner is a ticked checkbox row like the others, FIRST, under the name
+    // the API gives — and only once: no fixed "You (admin)" row beside it.
+    const owner = await screen.findByRole("checkbox", { name: "Elienop" });
+    expect(owner).toBeChecked();
+    const boxes = screen.getAllByRole("checkbox");
+    expect(boxes.map((box) => box.getAttribute("aria-label"))).toEqual(["Elienop", "Partner"]);
+    expect(screen.queryByText(/you \(admin\)/i)).toBeNull();
+    expect(within(listItemOf(owner)).getByText("Synced")).toBeInTheDocument();
+    const partner = screen.getByRole("checkbox", { name: "Partner" });
+    expect(within(listItemOf(partner)).getByText("1 not in Plex")).toBeInTheDocument();
+  });
+
+  // ---- The owner's own account is optional (`sync_to_owner`) ----
+
+  /** A recorded `ok` copy on one account. */
+  const OK_COPY = {
+    rating_key: "1",
+    status: "ok",
+    missing: 0,
+    missing_tracks: [],
+    synced_at: "2026-06-07T01:00:00+00:00",
+    error: null,
+  };
+
+  type PatchBody = { target_plex_users?: string[]; sync_to_owner?: boolean | null };
+
+  /** Serve the playlist and record every PATCH body, answering each with the
+   * record it would write. */
+  function serveTargets(
+    initial: { target_plex_users: string[]; sync_to_owner: boolean; plex?: object },
+    users: Array<ReturnType<typeof plexUser>> = [OWNER, PARTNER],
+  ) {
+    const patches: PatchBody[] = [];
+    let record = { ...detail([track(1, "Alpha")]), plex: {}, ...initial };
+    server.use(
+      http.get(USERS, () => HttpResponse.json({ users })),
+      http.get(BASE, () => HttpResponse.json(record)),
+      http.patch(BASE, async ({ request }) => {
+        const body = (await request.json()) as PatchBody;
+        patches.push(body);
+        record = {
+          ...record,
+          ...(body.target_plex_users ? { target_plex_users: body.target_plex_users } : {}),
+          ...(typeof body.sync_to_owner === "boolean"
+            ? { sync_to_owner: body.sync_to_owner }
+            : {}),
+        };
+        return HttpResponse.json(record);
+      }),
+    );
+    renderWithProviders(<PlaylistDetailPage />, {
+      route: `/playlists/${ID}`,
+      path: "/playlists/:playlistId",
+    });
+    return patches;
+  }
+
+  test("unticking the owner saves sync_to_owner and never sends 'admin' as a user", async () => {
+    const patches = serveTargets({
+      target_plex_users: ["7"],
+      sync_to_owner: true,
+      plex: { admin: OK_COPY, "7": OK_COPY },
+    });
+    const owner = await screen.findByRole("checkbox", { name: "Elienop" });
+    expect(owner).toBeChecked();
+
+    await userEvent.click(owner);
+    expect(owner).not.toBeChecked();
+    await waitFor(() =>
+      expect(patches).toEqual([{ target_plex_users: ["7"], sync_to_owner: false }]),
+    );
+    // Ticking it back saves it back, still as the flag.
+    await userEvent.click(owner);
+    await waitFor(() => expect(patches).toHaveLength(2));
+    expect(patches[1]).toEqual({ target_plex_users: ["7"], sync_to_owner: true });
+    expect(patches.flatMap((body) => body.target_plex_users ?? [])).not.toContain("admin");
+  });
+
+  test("a shared account's toggle keeps the owner's tick as it is", async () => {
+    const patches = serveTargets({ target_plex_users: [], sync_to_owner: true });
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Partner" }));
+    await waitFor(() =>
+      expect(patches).toEqual([{ target_plex_users: ["7"], sync_to_owner: true }]),
+    );
+    expect(screen.getByRole("checkbox", { name: "Elienop" })).toBeChecked();
+  });
+
+  test("an unticked account that still has a copy says the next sync removes it", async () => {
+    serveTargets({
+      target_plex_users: [],
+      sync_to_owner: false,
+      plex: { admin: OK_COPY, "7": OK_COPY },
+    });
+    const owner = await screen.findByRole("checkbox", { name: "Elienop" });
+    expect(owner).not.toBeChecked();
+    expect(within(listItemOf(owner)).getByText("Copy removed at next sync")).toBeInTheDocument();
+    const partner = screen.getByRole("checkbox", { name: "Partner" });
+    expect(within(listItemOf(partner)).getByText("Copy removed at next sync")).toBeInTheDocument();
+    // Ticking one back shows its status again instead.
+    await userEvent.click(owner);
+    expect(within(listItemOf(owner)).getByText("Synced")).toBeInTheDocument();
+  });
+
+  test("unticking an account with a copy says so aloud", async () => {
+    serveTargets({ target_plex_users: [], sync_to_owner: true, plex: { admin: OK_COPY } });
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Elienop" }));
+    const region = document.querySelector('[aria-live="polite"]');
+    expect(words(region?.textContent ?? "")).toBe(
+      "Removed Elienop from Plex sync. Copy removed at next sync",
+    );
+  });
+
+  test("an unticked account with no copy shows nothing beside it", async () => {
+    serveTargets({ target_plex_users: [], sync_to_owner: true, plex: { admin: OK_COPY } });
+    const partner = await screen.findByRole("checkbox", { name: "Partner" });
+    expect(within(listItemOf(partner)).queryByText(/removed|synced/i)).toBeNull();
+  });
+
+  test.each([
+    {
+      what: "fails to load",
+      answer: () => new HttpResponse(null, { status: 500 }),
+      settled: /couldn.t load plex accounts/i,
+    },
+    {
+      what: "says Plex isn't connected",
+      answer: () => new HttpResponse(null, { status: 409 }),
+      settled: /choose who gets this playlist/i,
+    },
+    {
+      what: "is still loading",
+      answer: async () => {
+        await delay("infinite");
+        return HttpResponse.json({ users: [] });
+      },
+      settled: null,
+    },
+  ])("when the account list $what, the owner's row stays, ticked as saved", async ({
+    answer,
+    settled,
+  }) => {
+    const patches: unknown[] = [];
+    server.use(
+      http.get(USERS, answer),
+      http.get(BASE, () =>
+        HttpResponse.json({
+          ...detail([track(1, "Alpha")]),
+          sync_to_owner: true,
+          plex: { admin: OK_COPY },
+        }),
+      ),
+      http.patch(BASE, async ({ request }) => {
+        patches.push(await request.json());
+        return HttpResponse.json(detail([track(1, "Alpha")]));
+      }),
+    );
+    renderWithProviders(<PlaylistDetailPage />, {
+      route: `/playlists/${ID}`,
+      path: "/playlists/:playlistId",
+    });
+
+    // Asserted once the list has answered, not merely while it is in flight.
+    if (settled) {
+      expect(await screen.findByText(settled)).toBeInTheDocument();
+    }
+    const owner = await screen.findByRole("checkbox", { name: "Your account" });
+    expect(owner).toBeChecked();
+    expect(within(listItemOf(owner)).getByText("Synced")).toBeInTheDocument();
+    // Past the save debounce: nothing was saved on the list's account, so no
+    // `sync_to_owner: false` can have gone out to delete the owner's copy.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    });
+    expect(patches).toEqual([]);
+  });
+
+  test("with the owner unticked, the account list failing does not tick it", async () => {
+    server.use(
+      http.get(USERS, () => new HttpResponse(null, { status: 500 })),
+      http.get(BASE, () =>
+        HttpResponse.json({ ...detail([track(1, "Alpha")]), sync_to_owner: false }),
+      ),
+    );
+    renderWithProviders(<PlaylistDetailPage />, {
+      route: `/playlists/${ID}`,
+      path: "/playlists/:playlistId",
+    });
+    // Once the list HAS failed, not merely while it loads.
+    expect(await screen.findByText(/couldn.t load plex accounts/i)).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Your account" })).not.toBeChecked();
+  });
+
+  test("with nothing ticked and no copy left, Sync is disabled and says why", async () => {
+    serveTargets({ target_plex_users: [], sync_to_owner: false, plex: {} });
+    await screen.findByRole("checkbox", { name: "Elienop" });
+    const syncButton = screen.getByRole("button", { name: /sync to plex/i });
+    expect(syncButton).toBeDisabled();
+    expect(syncButton).toHaveAccessibleDescription("Tick an account to sync.");
+    expect(screen.getByText("Tick an account to sync.")).toBeVisible();
+    // Ticking any account enables it at once, before the save lands.
+    await userEvent.click(screen.getByRole("checkbox", { name: "Partner" }));
+    expect(syncButton).toBeEnabled();
+    expect(screen.queryByText("Tick an account to sync.")).toBeNull();
+  });
+
+  test("unticking the last account with no copy anywhere disables Sync at once", async () => {
+    serveTargets({ target_plex_users: [], sync_to_owner: true, plex: {} });
+    const syncButton = await screen.findByRole("button", { name: /sync to plex/i });
+    expect(syncButton).toBeEnabled();
+    await userEvent.click(await screen.findByRole("checkbox", { name: "Elienop" }));
+    expect(syncButton).toBeDisabled();
+  });
+
+  test("with nothing ticked but copies left, Sync stays on and removes them", async () => {
+    let syncs = 0;
+    serveTargets({ target_plex_users: [], sync_to_owner: false, plex: { admin: OK_COPY } });
+    server.use(
+      http.post(`${BASE}/sync`, () => {
+        syncs += 1;
+        return HttpResponse.json({
+          ...detail([track(1, "Alpha")]),
+          sync_to_owner: false,
+          plex: {},
+        });
+      }),
+    );
+    const syncButton = await screen.findByRole("button", { name: /sync to plex/i });
+    await screen.findByRole("checkbox", { name: "Elienop" });
+    expect(syncButton).toBeEnabled();
+    expect(screen.queryByText("Tick an account to sync.")).toBeNull();
+    await userEvent.click(syncButton);
+    await waitFor(() => expect(syncs).toBe(1));
+    const region = document.querySelector('[aria-live="polite"]');
+    await waitFor(() => expect(words(region?.textContent ?? "")).toBe("Plex sync: Copies removed"));
+  });
+
+  test("with the owner unticked, the sync is announced for the accounts that got it", async () => {
+    serveTargets({ target_plex_users: ["7"], sync_to_owner: false, plex: {} });
+    server.use(
+      http.post(`${BASE}/sync`, () =>
+        HttpResponse.json({
+          ...detail([track(1, "Alpha")]),
+          target_plex_users: ["7"],
+          sync_to_owner: false,
+          plex: { "7": OK_COPY },
+        }),
+      ),
+    );
+    await userEvent.click(await screen.findByRole("button", { name: /sync to plex/i }));
+    const region = document.querySelector('[aria-live="polite"]');
+    await waitFor(() => expect(words(region?.textContent ?? "")).toBe("Plex sync: Synced"));
+    expect(screen.queryByText(/not synced to plex/i)).toBeNull();
+  });
+
+  test("the nothing-ticked 409 shows the server's sentence, not 'Connect Plex'", async () => {
+    // The page thought a copy was left (a stale record); the server knew better.
+    serveTargets({ target_plex_users: [], sync_to_owner: false, plex: { admin: OK_COPY } });
+    server.use(
+      http.post(`${BASE}/sync`, () =>
+        HttpResponse.json({ detail: "Tick a Plex account first." }, { status: 409 }),
+      ),
+    );
+    await userEvent.click(await screen.findByRole("button", { name: /sync to plex/i }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Tick a Plex account first.");
+    expect(alert).not.toHaveTextContent(/connect plex/i);
+    expect(within(alert).queryByRole("link")).toBeNull();
+  });
+
+  test("a removal that did not land (502) reads as a failed sync", async () => {
+    serveTargets({ target_plex_users: [], sync_to_owner: false, plex: { admin: OK_COPY } });
+    server.use(
+      http.post(`${BASE}/sync`, () =>
+        HttpResponse.json({ detail: "Couldn't remove the Plex copy." }, { status: 502 }),
+      ),
+    );
+    await userEvent.click(await screen.findByRole("button", { name: /sync to plex/i }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t sync to Plex. Try again.");
   });
 
   test("marks the rows Plex could not find, with the reason", async () => {
@@ -1601,8 +1914,8 @@ describe("PlaylistDetailPage", () => {
 
   // ---- A Plex share that hides tracks from one account (`not_shared`) ----
 
-  const GEORGE = { id: "7", name: "George", home: false };
-  const JAMALE = { id: "8", name: "Jamale", home: false };
+  const GEORGE = plexUser("7", "George", { home: false });
+  const JAMALE = plexUser("8", "Jamale", { home: false });
 
   /** One target's recorded state. `matched_by` defaults to a non-zero tally,
    * the shape every target that went through carries (one shared resolve). */
@@ -1631,15 +1944,16 @@ describe("PlaylistDetailPage", () => {
 
   const OK = targetState("ok", 0, []);
 
-  /** The Badge around a chip's visible words. The words sit in a truncating
-   * span inside it, so the `title` and the width cap live one level up. */
+  /** The chip around its visible words: a Badge-styled button. The words sit in
+   * a truncating span inside it, so the description and the width cap live one
+   * level up. */
   function badgeOf(words: HTMLElement): HTMLElement {
-    const badge = words.closest<HTMLElement>('[data-slot="badge"]');
-    if (!badge) throw new Error("chip words outside a Badge");
-    return badge;
+    const chip = words.closest<HTMLElement>("button");
+    if (!chip) throw new Error("chip words outside a button");
+    return chip;
   }
 
-  /** The hover/sr-only reason for a track hidden from George alone. */
+  /** The chip's described reason for a track hidden from George alone. */
   const GEORGE_TITLE =
     "George's Plex share hides this track's album. Change the share in Plex to include it.";
 
@@ -1652,7 +1966,7 @@ describe("PlaylistDetailPage", () => {
     }: {
       targets?: string[];
       tracks?: Array<Record<string, unknown>>;
-      users?: Array<{ id: string; name: string; home: boolean }>;
+      users?: Array<ReturnType<typeof plexUser>>;
     } = {},
   ) {
     server.use(
@@ -1689,12 +2003,11 @@ describe("PlaylistDetailPage", () => {
     expect(within(await accountStatus("Jamale")).getByText("Synced")).toBeInTheDocument();
     // …and the row says WHO cannot see it, with the remedy as its reason.
     const hidden = within(screen.getByRole("row", { name: /Hidden/ }));
-    expect(badgeOf(hidden.getByText("Not shared with George"))).toHaveAttribute(
-      "title",
-      GEORGE_TITLE,
-    );
-    const carrier = hidden.getByText(`Not shared with George: ${GEORGE_TITLE}`);
-    expect(carrier.textContent).toBe(`Not shared with George: ${GEORGE_TITLE}`);
+    // A screen reader hears the words as the chip's name and the reason as
+    // its description.
+    expect(
+      hidden.getByRole("button", { name: "Not shared with George", description: GEORGE_TITLE }),
+    ).toBe(badgeOf(hidden.getByText("Not shared with George")));
     expect(screen.queryByText(/not in plex/i)).toBeNull();
     // Re-pointing the row cannot change a share, so it is not offered.
     expect(screen.queryByRole("button", { name: "Match Hidden" })).toBeNull();
@@ -1881,12 +2194,16 @@ describe("PlaylistDetailPage", () => {
     expect(words).toHaveClass("truncate");
     const badge = badgeOf(words);
     expect(badge).toHaveClass("max-w-48");
-    // The full words are kept where truncation can't reach them.
-    expect(badge).toHaveAttribute(
-      "title",
-      `${name}'s Plex share hides this track's album. Change the share in Plex to include it.`,
-    );
-    expect(hidden.getByText(new RegExp(`^Not shared with ${name}: `))).toBeInTheDocument();
+    // The full words are kept where truncation can't reach them: the chip's
+    // description, and the popover it opens.
+    const sentence = `${name}'s Plex share hides this track's album. Change the share in Plex to include it.`;
+    expect(badge).toHaveAccessibleDescription(sentence);
+    await userEvent.click(badge);
+    expect(
+      within(await screen.findByRole("dialog", { name: `Not shared with ${name}` })).getByText(
+        sentence,
+      ),
+    ).toBeInTheDocument();
   });
 
   test("ticking an unrelated account re-renders no row", async () => {
@@ -1945,11 +2262,9 @@ describe("PlaylistDetailPage", () => {
     const hidden = within(await screen.findByRole("row", { name: /Hidden/ }));
     const title =
       "The Plex shares for George and Jamale hide this track's album. Change the shares in Plex to include it.";
-    expect(badgeOf(await hidden.findByText("Not shared with 2 accounts"))).toHaveAttribute(
-      "title",
-      title,
-    );
-    expect(hidden.getByText(`Not shared with 2 accounts: ${title}`)).toBeInTheDocument();
+    expect(
+      badgeOf(await hidden.findByText("Not shared with 2 accounts")),
+    ).toHaveAccessibleDescription(title);
     expect(hidden.queryByText(/not shared with george/i)).toBeNull();
   });
 
@@ -1997,8 +2312,7 @@ describe("PlaylistDetailPage", () => {
     });
 
     const hidden = within(await screen.findByRole("row", { name: /Hidden/ }));
-    expect(badgeOf(hidden.getByText("Not shared with 1 account"))).toHaveAttribute(
-      "title",
+    expect(badgeOf(hidden.getByText("Not shared with 1 account"))).toHaveAccessibleDescription(
       "An account's Plex share hides this track's album. Change the share in Plex to include it.",
     );
     expect(hidden.queryByText(/\b7\b/)).toBeNull();
@@ -2028,8 +2342,7 @@ describe("PlaylistDetailPage", () => {
     });
 
     const hidden = within(await screen.findByRole("row", { name: /Hidden/ }));
-    expect(badgeOf(hidden.getByText("Not shared with 2 accounts"))).toHaveAttribute(
-      "title",
+    expect(badgeOf(hidden.getByText("Not shared with 2 accounts"))).toHaveAccessibleDescription(
       "The Plex shares for 2 accounts hide this track's album. Change the shares in Plex to include it.",
     );
     expect(
@@ -2050,8 +2363,9 @@ describe("PlaylistDetailPage", () => {
     );
 
     const hidden = within(await screen.findByRole("row", { name: /Hidden/ }));
-    expect(badgeOf(await hidden.findByText("Not shared with 2 accounts"))).toHaveAttribute(
-      "title",
+    expect(
+      badgeOf(await hidden.findByText("Not shared with 2 accounts")),
+    ).toHaveAccessibleDescription(
       "The Plex shares for 2 accounts hide this track's album. Change the shares in Plex to include it.",
     );
     expect(hidden.queryByText(/\b9\b/)).toBeNull();
@@ -2075,6 +2389,131 @@ describe("PlaylistDetailPage", () => {
     expect(screen.queryByText(/not in plex/i)).toBeNull();
     expect(screen.queryByText(/in plex once/i)).toBeNull();
     expect(screen.queryByRole("button", { name: /^Match / })).toBeNull();
+  });
+
+  test("with the owner unticked, the row badges come from an account that saw everything", async () => {
+    // A track listed twice whose album George's share hides: his list holds it
+    // as two `not_shared` rows, Jamale's (no filter) as one collapsed repeat.
+    // George's id sorts first, and both carry a tally, so reading the first
+    // account would lose the badge.
+    const twice = [track(11, "Visible"), track(13, "Twice"), { ...track(13, "Twice"), uid: "u13b" }];
+    server.use(
+      http.get(USERS, () => HttpResponse.json({ users: [OWNER, GEORGE, JAMALE] })),
+      http.get(BASE, () =>
+        HttpResponse.json({
+          ...detail(twice),
+          sync_to_owner: false,
+          target_plex_users: ["7", "8"],
+          plex: {
+            "7": targetState("partial", 2, [
+              { item_id: 13, reason: "not_shared" },
+              { item_id: 13, reason: "not_shared" },
+            ]),
+            "8": targetState("partial", 1, [{ item_id: 13, reason: "duplicate_collapsed" }]),
+          },
+        }),
+      ),
+    );
+    renderWithProviders(<PlaylistDetailPage />, {
+      route: `/playlists/${ID}`,
+      path: "/playlists/:playlistId",
+    });
+
+    expect(await screen.findAllByText("In Plex once")).toHaveLength(2);
+    expect(await screen.findAllByText("Not shared with George")).toHaveLength(2);
+    expect(screen.queryByText("Not in Plex")).toBeNull();
+  });
+
+  test("with only a restricted account, its hidden tracks still never become badges", async () => {
+    renderShared(
+      { "7": targetState("partial", 1, [{ item_id: 12, reason: "not_shared" }]) },
+      { targets: ["7"] },
+    );
+    const hidden = within(await screen.findByRole("row", { name: /Hidden/ }));
+    expect(await hidden.findByText("Not shared with George")).toBeInTheDocument();
+    expect(screen.queryByText(/not in plex|in plex once/i)).toBeNull();
+    // A miss badge would also offer Match on the row; a share is not fixed there.
+    expect(screen.queryByRole("button", { name: /^Match / })).toBeNull();
+  });
+
+  // ---- The "Not shared" chip opens a popover: names by tap and keyboard ----
+
+  test("tapping the chip names each account and what its share allows or excludes", async () => {
+    renderShared(
+      {
+        admin: OK,
+        "7": targetState("partial", 1, [{ item_id: 12, reason: "not_shared" }]),
+        "8": targetState("partial", 1, [{ item_id: 12, reason: "not_shared" }]),
+      },
+      {
+        users: [
+          { ...GEORGE, labels: ["George"] },
+          { ...JAMALE, excluded_labels: ["Rock", "Pop"] },
+        ],
+      },
+    );
+    const chip = badgeOf(await screen.findByText("Not shared with 2 accounts"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    await userEvent.click(chip);
+    const dialog = within(await screen.findByRole("dialog", { name: "Not shared with 2 accounts" }));
+    const lines = dialog.getAllByRole("listitem").map((item) => item.textContent);
+    expect(lines).toEqual([
+      "George — allows only label “George”",
+      "Jamale — excludes labels “Rock” and “Pop”",
+    ]);
+    expect(dialog.getByText("Change the shares in Plex to include this album.")).toBeVisible();
+  });
+
+  test("one share that both allows and excludes labels names both", async () => {
+    renderShared(
+      { admin: OK, "7": targetState("partial", 1, [{ item_id: 12, reason: "not_shared" }]) },
+      {
+        targets: ["7"],
+        users: [{ ...GEORGE, labels: ["Kids", "Xmas", "Pop"], excluded_labels: ["Live"] }],
+      },
+    );
+    await userEvent.click(badgeOf(await screen.findByText("Not shared with George")));
+    const dialog = within(await screen.findByRole("dialog", { name: "Not shared with George" }));
+    expect(dialog.getByRole("listitem")).toHaveTextContent(
+      "George — allows only labels “Kids”, “Xmas” or “Pop”; excludes label “Live”",
+    );
+    expect(dialog.getByText("Change the share in Plex to include this album.")).toBeVisible();
+  });
+
+  test("the chip opens from the keyboard and Escape returns focus to it", async () => {
+    renderShared(
+      { admin: OK, "7": targetState("partial", 1, [{ item_id: 12, reason: "not_shared" }]) },
+      { targets: ["7"], users: [{ ...GEORGE, labels: ["George"] }] },
+    );
+    const chip = badgeOf(await screen.findByText("Not shared with George"));
+    act(() => chip.focus());
+    expect(chip).toHaveFocus();
+
+    await userEvent.keyboard("{Enter}");
+    const dialog = await screen.findByRole("dialog", { name: "Not shared with George" });
+    expect(within(dialog).getByRole("listitem")).toHaveTextContent(
+      "George — allows only label “George”",
+    );
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(chip).toHaveFocus();
+  });
+
+  test("names and labels from Plex render as isolated text, never as markup", async () => {
+    const name = '<img src="x" onerror="alert(1)">';
+    // U+202E (right-to-left override) would mirror the words after it unless
+    // the label is isolated.
+    const label = "‮evil";
+    renderShared(
+      { admin: OK, "7": targetState("partial", 1, [{ item_id: 12, reason: "not_shared" }]) },
+      { targets: ["7"], users: [{ ...GEORGE, name, labels: [label] }] },
+    );
+    await userEvent.click(badgeOf(await screen.findByText(`Not shared with ${name}`)));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.querySelector("img")).toBeNull();
+    const isolated = [...dialog.querySelectorAll("bdi")].map((bdi) => bdi.textContent);
+    expect(isolated).toEqual([name, label]);
   });
 
   test("says no matching tracks when nothing resolved and no copy exists", async () => {
@@ -2443,7 +2882,7 @@ describe("PlaylistDetailPage", () => {
     server.use(
       http.get(USERS, () =>
         HttpResponse.json({
-          users: [{ id: "7", name: "Partner", home: true }],
+          users: [PARTNER],
         }),
       ),
       http.get(BASE, () =>
@@ -2476,7 +2915,7 @@ describe("PlaylistDetailPage", () => {
     server.use(
       http.get(USERS, () =>
         HttpResponse.json({
-          users: [{ id: "7", name: "Partner", home: true }],
+          users: [PARTNER],
         }),
       ),
       http.get(BASE, () =>
@@ -2539,7 +2978,7 @@ describe("PlaylistDetailPage", () => {
     server.use(
       http.get(USERS, () =>
         HttpResponse.json({
-          users: [{ id: "7", name: "Partner", home: true }],
+          users: [PARTNER],
         }),
       ),
       http.get(BASE, () =>
@@ -2885,6 +3324,7 @@ describe("PlaylistDetailPage", () => {
               rating_key: "2",
               status: "ok",
               missing: 0,
+              missing_tracks: [],
               synced_at: "2026-06-07T01:00:00+00:00",
               error: null,
             },
@@ -3547,6 +3987,7 @@ describe("PlaylistDetailPage", () => {
       track_count: trackCount,
       pending_count: 0,
       target_plex_users: [],
+      sync_to_owner: true,
       plex: {},
       created_at: "2026-08-16T00:00:00+00:00",
       updated_at: "2026-08-16T00:00:00+00:00",

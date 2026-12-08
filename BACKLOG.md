@@ -890,19 +890,24 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   loader 0.2 s transitions all to 0.01 ms, and the focused cursor's `cm-blink` paused. The branch
   scan then showed only the accepted `docker:S6471`. Still open as its own decision: whether the
   ESLint gate should mirror these families (see the header of `frontend/eslint.config.js`).
-- **Low: "Not shared with 2 accounts" names the accounts only on hover** (2026-12-07, UI/UX seat).
-  The chip is `aria-hidden` and the names live in its `title`; a screen reader hears them through
-  the sr-only text, but a touch or keyboard user cannot reach them. With three or more accounts
-  ticked nothing on screen says which ones a row is hidden from. The miss badges use the same
-  hover-only idiom, but there the hidden part is the remedy, here it is the fact. Fix shape, a new
-  mechanism: a Popover carrier (`ui/popover.tsx`; Radix Tooltip does not open on touch).
-- **Low: when the admin's sync failed, a hidden repeat loses its "In Plex once" badge**
-  (2026-12-07, code seat). The row badges read one account's miss list (`resolvedTargetState`,
-  `PlaylistDetailPage.tsx`), the admin's first. If the admin failed and a restricted account's
-  list is read, a track it cannot see that the playlist lists twice is two `not_shared` rows
-  there, not one `duplicate_collapsed`, so the badge is missing; a capped list can also drop
-  collapsed rows an unrestricted account would carry. Nothing false is shown. Fix shape, a new
-  mechanism: prefer an unrestricted account as the badge source.
+- ~~**Low: "Not shared with 2 accounts" names the accounts only on hover**~~ — **CLOSED
+  2026-12-08 on `feat/plex-owner-optional`.** The chip is a button that opens a Popover naming
+  each account, so tap and keyboard reach the names; its sentence is the button's description.
+  Original record: (2026-12-07, UI/UX seat). The chip is `aria-hidden` and the names live in
+  its `title`; a screen reader hears them through the sr-only text, but a touch or keyboard user
+  cannot reach them. With three or more accounts ticked nothing on screen says which ones a row
+  is hidden from. The miss badges use the same hover-only idiom, but there the hidden part is the
+  remedy, here it is the fact. Fix shape, a new mechanism: a Popover carrier (`ui/popover.tsx`;
+  Radix Tooltip does not open on touch).
+- ~~**Low: when the admin's sync failed, a hidden repeat loses its "In Plex once" badge**~~ —
+  **CLOSED 2026-12-08 on `feat/plex-owner-optional`.** After the owner, the badges now read an
+  account whose miss list is complete and has no `not_shared` row, before any other account.
+  Original record: (2026-12-07, code seat). The row badges read one account's miss list
+  (`resolvedTargetState`, `PlaylistDetailPage.tsx`), the admin's first. If the admin failed and
+  a restricted account's list is read, a track it cannot see that the playlist lists twice is two
+  `not_shared` rows there, not one `duplicate_collapsed`, so the badge is missing; a capped list
+  can also drop collapsed rows an unrestricted account would carry. Nothing false is shown. Fix
+  shape, a new mechanism: prefer an unrestricted account as the badge source.
 - **Medium (older than this branch): on a phone the playlist's track list scrolls sideways and
   hides Move and Remove** (2026-12-07, UI/UX seat, measured in the browser at 375 px). The Title
   column takes the width of the meta line ("3 Doors Down · Time of My Life", 210 px), the table
@@ -912,7 +917,9 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   offers **Match…** adds 16 px of sideways scroll on its own (measured: 506 px with the button,
   490 px without; the capped "Not shared" chip adds none). Needs a layout choice first: a slack
   column, `table-fixed`, or hiding Length below `sm`.
-- **Idea: name the share's label in the "Not shared" tooltip** (2026-12-07). **Backend half
+- ~~**Idea: name the share's label in the "Not shared" tooltip**~~ — **CLOSED 2026-12-08 on
+  `feat/plex-owner-optional`.** The chip's popover gives each account's filter, e.g. "allows only
+  label “George”". Original record: (2026-12-07). **Backend half
   built 2026-12-08 on `feat/plex-owner-optional`:** `/api/plex/users` carries each shared
   account's `labels` and `excluded_labels`, parsed from `filterMusic`. The tooltip is pending in
   the frontend slice.
