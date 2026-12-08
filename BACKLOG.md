@@ -877,7 +877,24 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   - **The playlist page hides it too** (2026-12-08, code seat on `feat/plex-owner-optional`). A
     copy whose removal keeps failing reads "Next sync removes its copy" for ever, and nothing says
     the last try failed. An account Plex no longer lists has no row at all, yet its entry still
-    counts as a copy, so Sync stays on with nothing ticked.
+    counts, so Sync stays on with nothing else ticked, and each press answers the 502 "Couldn't
+    remove the Plex copy." as the generic red sync error; nothing on the page names the account.
+  - **A friend still listed but with no share on this server sticks the same way** (2026-12-08,
+    security seat). Its removal cannot land either, so its entry and the 502 return on every sync.
+- **Low: re-ticking an account during its removal sync deletes and recreates its copy**
+  (2026-12-08, code seat). The sync works from the record as it was when it started, so the copy
+  is deleted, and the next sync makes a new one with a new ratingKey. Fix shape: lock the boxes
+  while a sync runs.
+- **Low: a friend's self-chosen Plex title is the only identity on screen** (2026-12-08, security
+  seat). A friend can retitle to another friend's name or the owner's, and the operator ticks the
+  wrong row or follows the chip's advice for the wrong account; this branch adds an owner row a
+  friend can copy exactly. Fix shape: show the username as secondary text, or tell duplicate
+  names apart. plexapi returns `username`/`email` in the same answer (`myplex.py:1233`, `:1246`);
+  Home users lack them (`myplex.py:683`).
+- **Low: two overlapping syncs of one playlist can orphan a copy** (2026-12-08, code seat;
+  reasoned, not measured). The handler snapshots the record at start and `replace_plex_states`
+  replaces the whole map at the end. Fix shape: a per-playlist sync lock, or merging under the
+  store lock.
 - **Low: the Sync button drops keyboard focus when it disables itself** (2026-12-08, UI/UX seat;
   older than `feat/plex-owner-optional`, which adds a case: a removal-only sync leaves it
   disabled). Fix shape: the app's `aria-disabled` idiom (`ReorganizeControl`).
@@ -5051,6 +5068,15 @@ the condition it names has changed.
   not reproduced; end state is a refusal with an honest message, not damage.
 
 ## Deferred minors (cosmetic / self-healing — carried from earlier waves)
+
+### Seen on a scratch server (2026-12-08)
+
+- **A playlist's cover collage shows broken-image glyphs for albums with no cover.** Each tile
+  is a bare `<img>` (`frontend/src/components/playlists/PlaylistCover.tsx:76`) with no error
+  arm, so a tile whose `/api/albums/<id>/cover?size=thumb` answers 404 renders the browser's
+  broken-image icon. Seen on the scratch server for `feat/plex-owner-optional`, whose seeded
+  albums have no art; unchanged on `main`. The single-image path already falls back through
+  `CoverArt` (`frontend/src/components/system/CoverArt.tsx:77`, `onError`). Shape not decided.
 
 ### Seen live on v0.52.1 (2026-09-24)
 

@@ -888,15 +888,18 @@ function toggleAnnouncement(name: string, wasChecked: boolean, hasCopy: boolean)
  * owner's copy, in the words its row shows. With the owner unticked it is the
  * playlist's whole Plex state, in the list row's aggregate (read on the detail
  * wire); and when no copy is left at all, the sync's one job was removing the
- * `copiesBefore` copies recorded when it started. */
+ * `copiesBefore` copies that existed when it started — counted as the delete
+ * dialog counts them (a recorded ratingKey), so a failed entry that never made
+ * a copy is not reported as one removed. */
 function syncOutcomeLabel(updated: PlaylistDetail, copiesBefore: number): string {
   if (updated.sync_to_owner) {
     return syncStatus(updated.plex?.admin, updated, "Not synced to Plex").label;
   }
-  return (
-    playlistSyncStatus(updated, "detail")?.label ??
-    `${copiesBefore} ${plural(copiesBefore, "copy", "copies")} removed`
-  );
+  const removed =
+    copiesBefore === 0
+      ? "No copies to remove"
+      : `${copiesBefore} ${plural(copiesBefore, "copy", "copies")} removed`;
+  return playlistSyncStatus(updated, "detail")?.label ?? removed;
 }
 
 export function PlaylistDetailPage() {
@@ -1002,9 +1005,15 @@ function PlaylistDetailView({ playlist }: Readonly<{ playlist: PlaylistDetail }>
     setTargetsUnsaved(dirty);
   };
   // The playlist as last rendered, for the save's error arm, which runs after
-  // the render that scheduled it.
+  // the render that scheduled it. `useSetTargets` writes each saved echo into
+  // the cache, so after any successful save this already holds what the
+  // server saved, without waiting on the settle refetch.
   const playlistRef = useRef(playlist);
   playlistRef.current = playlist;
+  // The owner flag the server last SAVED, as far as this page knows: set on
+  // every reseed and, synchronously, from each save's echo. A save sends the
+  // owner flag only when the box differs from it (see `flushTargets`).
+  const savedOwner = useRef(playlist.sync_to_owner);
 
   /** Show the server's SAVED ticks: the boxes and the desired set both. */
   function reseedTargets(saved: PlaylistDetail) {
@@ -1012,6 +1021,7 @@ function PlaylistDetailView({ playlist }: Readonly<{ playlist: PlaylistDetail }>
     desiredTargets.current = fromServer;
     setTargetIds(fromServer);
     desiredOwner.current = saved.sync_to_owner;
+    savedOwner.current = saved.sync_to_owner;
     setOwnerChecked(saved.sync_to_owner);
   }
 
@@ -1099,14 +1109,22 @@ function PlaylistDetailView({ playlist }: Readonly<{ playlist: PlaylistDetail }>
     const sendingOwner = desiredOwner.current;
     targetsInFlight.current = true;
     setTargets.mutate(
-      { targetPlexUsers: sending, syncToOwner: sendingOwner },
       {
-        onSettled: (_saved, error) => {
+        targetPlexUsers: sending,
+        // Only when the owner's box was changed on this page since the last
+        // saved state. Otherwise the field is left out and the server keeps
+        // its own value: a stale page (another tab changed the flag since
+        // it loaded) never writes back an owner tick nobody touched here.
+        syncToOwner: sendingOwner === savedOwner.current ? undefined : sendingOwner,
+      },
+      {
+        onSettled: (saved, error) => {
           targetsInFlight.current = false;
-          if (error) {
-            // The save failed, so the server still holds what it held: show
-            // that, and drop any later toggle waiting behind this one. A box
-            // left ticked over a saved "unticked" is what a Sync then acts on.
+          if (error || !saved) {
+            // The save failed, so the server still holds what it last saved
+            // (the cache holds each saved echo): show that, and drop any later
+            // toggle waiting behind this one. A box left ticked over a saved
+            // "unticked" is what a Sync then acts on.
             if (targetsTimer.current) {
               clearTimeout(targetsTimer.current);
               targetsTimer.current = null;
@@ -1115,6 +1133,7 @@ function PlaylistDetailView({ playlist }: Readonly<{ playlist: PlaylistDetail }>
             reseedTargets(playlistRef.current);
             return;
           }
+          savedOwner.current = saved.sync_to_owner;
           if (
             sameSet(desiredTargets.current, new Set(sending)) &&
             desiredOwner.current === sendingOwner
@@ -1327,12 +1346,16 @@ function PlaylistDetailView({ playlist }: Readonly<{ playlist: PlaylistDetail }>
   // is any recorded account, not only those with a ratingKey: the server
   // de-targets every recorded entry. Read off the optimistic ticks, so the
   // button follows the boxes the moment they change.
-  const recordedCopies = Object.keys(playlist.plex ?? {}).length;
-  const nothingToSync = !ownerChecked && targetIds.size === 0 && recordedCopies === 0;
+  const recordedEntries = Object.keys(playlist.plex ?? {}).length;
+  const nothingTicked = !ownerChecked && targetIds.size === 0;
+  const nothingToSync = nothingTicked && recordedEntries === 0;
   const nothingToSyncId = useId();
   // The same hint when the server's 409 said it first (the page's record was
-  // stale): the quiet words beside the boxes, not a red alert.
-  const showTickHint = nothingToSync || (sync.isError && isNothingToSync(sync.error));
+  // stale): the quiet words beside the boxes, not a red alert. Only while
+  // nothing is ticked: TanStack keeps a mutation's error until its next run,
+  // so the 409 alone would leave the hint beside a box just ticked.
+  const showTickHint =
+    nothingTicked && (nothingToSync || (sync.isError && isNothingToSync(sync.error)));
 
   return (
     <section className="flex flex-col gap-6" aria-label="Playlist">
@@ -1430,7 +1453,7 @@ function PlaylistDetailView({ playlist }: Readonly<{ playlist: PlaylistDetail }>
             variant="outline"
             size="sm"
             onClick={() => {
-              const copiesBefore = recordedCopies;
+              const copiesBefore = syncedPlexCopies;
               sync.mutate(undefined, {
                 // Announce the real outcome (synced / N not in Plex / no
                 // matching tracks) instead of a blanket "complete" — derived
@@ -1797,10 +1820,12 @@ function sameRowProps(prev: PlaylistTrackRowProps, next: PlaylistTrackRowProps):
  *
  * Names and labels come from Plex and may hold anything, markup or right-to-
  * left text included: they are rendered as React text, never as HTML. In the
- * popover's account list each name and label sits in a `<bdi>`, so one in
- * another direction cannot reorder the words around it. The chip's label and
- * the sentence (the description, and the popover when no filter is known) are
- * plain strings and NOT isolated. */
+ * popover's account list each name and label sits in a `<bdi>`, which holds a
+ * bare direction override (measured in Chromium: a lone U+202E stays inside).
+ * It is not a full guarantee: a name that itself carries an isolate closer
+ * (U+2069) before an override breaks out and can still garble its own line.
+ * The chip's label and the sentence (the description, and the popover when no
+ * filter is known) are plain strings and NOT isolated at all. */
 function NotSharedChipButton({ chip }: Readonly<{ chip: NotSharedChip }>) {
   const descriptionId = useId();
   return (

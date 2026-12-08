@@ -1172,11 +1172,11 @@ describe("PlaylistDetailPage", () => {
   });
 
   test("a shared account's toggle keeps the owner's tick as it is", async () => {
+    // The owner's box was not touched, so its flag is left out (the server
+    // keeps its value) — never sent as false.
     const patches = serveTargets({ target_plex_users: [], sync_to_owner: true });
     await userEvent.click(await screen.findByRole("checkbox", { name: "Partner" }));
-    await waitFor(() =>
-      expect(patches).toEqual([{ target_plex_users: ["7"], sync_to_owner: true }]),
-    );
+    await waitFor(() => expect(patches).toEqual([{ target_plex_users: ["7"] }]));
     expect(screen.getByRole("checkbox", { name: "Elienop" })).toBeChecked();
   });
 
@@ -1402,6 +1402,183 @@ describe("PlaylistDetailPage", () => {
     expect(within(listItemOf(owner)).getByText("Next sync removes its copy")).toBeInTheDocument();
     // And Sync is back, acting on what the boxes now show.
     expect(screen.getByRole("button", { name: /sync to plex/i })).toBeEnabled();
+  });
+
+  /** A server whose first GET answers and every later GET is held, so the
+   * settle refetch never lands; PATCHes are recorded, saved, and answered by
+   * `patchAnswer` (the n-th PATCH, from 1). */
+  function serveHeldRefetch(
+    initial: { sync_to_owner: boolean; target_plex_users: string[]; plex?: object },
+    patchAnswer: (n: number) => "ok" | "fail",
+  ) {
+    const patches: PatchBody[] = [];
+    let gets = 0;
+    let record = { ...detail([track(1, "Alpha")]), plex: {}, ...initial };
+    server.use(
+      http.get(USERS, () => HttpResponse.json({ users: [OWNER, PARTNER, KID] })),
+      http.get(BASE, async () => {
+        gets += 1;
+        if (gets > 1) {
+          await delay("infinite");
+        }
+        return HttpResponse.json(record);
+      }),
+      http.patch(BASE, async ({ request }) => {
+        const body = (await request.json()) as PatchBody;
+        patches.push(body);
+        if (patchAnswer(patches.length) === "fail") {
+          return new HttpResponse(null, { status: 500 });
+        }
+        record = {
+          ...record,
+          ...(body.target_plex_users ? { target_plex_users: body.target_plex_users } : {}),
+          ...(typeof body.sync_to_owner === "boolean"
+            ? { sync_to_owner: body.sync_to_owner }
+            : {}),
+        };
+        return HttpResponse.json(record);
+      }),
+    );
+    renderWithProviders(<PlaylistDetailPage />, {
+      route: `/playlists/${ID}`,
+      path: "/playlists/:playlistId",
+    });
+    return { patches, saved: () => record };
+  }
+
+  test("a failed follow-up save keeps the owner tick an earlier save landed", async () => {
+    // Save 1 re-ticks the owner and lands; save 2 (a user) fails before the
+    // refetch arrives. The boxes must show save 1's result, not the page
+    // from before it.
+    const { patches, saved } = serveHeldRefetch(
+      { sync_to_owner: false, target_plex_users: [], plex: { admin: OK_COPY } },
+      (n) => (n === 2 ? "fail" : "ok"),
+    );
+    const owner = await screen.findByRole("checkbox", { name: "Elienop" });
+    await userEvent.click(owner);
+    await waitFor(() => expect(patches).toHaveLength(1));
+    await waitFor(() => expect(screen.getByRole("button", { name: /sync to plex/i })).toBeEnabled());
+
+    await userEvent.click(screen.getByRole("checkbox", { name: "Partner" }));
+    expect(await screen.findByText("Couldn’t save the Plex accounts. Try again.")).toBeVisible();
+    await waitFor(() => expect(screen.getByRole("checkbox", { name: "Partner" })).not.toBeChecked());
+    expect(owner).toBeChecked();
+    expect(saved().sync_to_owner).toBe(true);
+
+    // The next toggle must not carry a stale owner flag back to the server.
+    await userEvent.click(screen.getByRole("checkbox", { name: "Kid" }));
+    await waitFor(() => expect(patches).toHaveLength(3));
+    expect(patches[2].sync_to_owner).not.toBe(false);
+    expect(saved().sync_to_owner).toBe(true);
+  });
+
+  test("a failed follow-up save keeps the owner untick an earlier save landed", async () => {
+    const { patches, saved } = serveHeldRefetch(
+      { sync_to_owner: true, target_plex_users: [], plex: { admin: OK_COPY } },
+      (n) => (n === 2 ? "fail" : "ok"),
+    );
+    const owner = await screen.findByRole("checkbox", { name: "Elienop" });
+    await userEvent.click(owner);
+    await waitFor(() => expect(patches).toHaveLength(1));
+    await waitFor(() => expect(screen.getByRole("button", { name: /sync to plex/i })).toBeEnabled());
+
+    await userEvent.click(screen.getByRole("checkbox", { name: "Partner" }));
+    expect(await screen.findByText("Couldn’t save the Plex accounts. Try again.")).toBeVisible();
+    await waitFor(() => expect(screen.getByRole("checkbox", { name: "Partner" })).not.toBeChecked());
+    // Unticked, as saved: the row says what the next Sync does with the copy,
+    // and Sync (on the server's saved state) is what the box says.
+    expect(owner).not.toBeChecked();
+    expect(within(listItemOf(owner)).getByText("Next sync removes its copy")).toBeInTheDocument();
+    expect(saved().sync_to_owner).toBe(false);
+    expect(screen.getByRole("button", { name: /sync to plex/i })).toBeEnabled();
+  });
+
+  test("a stale page never writes back an owner tick nobody touched here", async () => {
+    // Loaded with the owner unticked; another tab ticks it; ticking Partner
+    // here must leave the owner flag out of the save.
+    const patches = serveTargets({ target_plex_users: [], sync_to_owner: false });
+    await screen.findByRole("checkbox", { name: "Elienop" });
+    await userEvent.click(screen.getByRole("checkbox", { name: "Partner" }));
+    await waitFor(() => expect(patches).toHaveLength(1));
+    expect(patches[0]).toEqual({ target_plex_users: ["7"] });
+    expect("sync_to_owner" in patches[0]).toBe(false);
+  });
+
+  test("ticking the owner back after another tab's untick reached the page saves it", async () => {
+    // Loaded ticked; another tab unticks the owner and a refocus refetch shows
+    // it here. Ticking it again is a change against what the server now
+    // holds, so the save must carry the flag, not leave it out as unchanged.
+    const patches: PatchBody[] = [];
+    let record = {
+      ...detail([track(1, "Alpha")]),
+      plex: {},
+      target_plex_users: [] as string[],
+      sync_to_owner: true,
+    };
+    server.use(
+      http.get(USERS, () => HttpResponse.json({ users: [OWNER, PARTNER] })),
+      http.get(BASE, () => HttpResponse.json(record)),
+      http.patch(BASE, async ({ request }) => {
+        const body = (await request.json()) as PatchBody;
+        patches.push(body);
+        return HttpResponse.json({ ...record, ...body });
+      }),
+    );
+    renderWithProviders(<PlaylistDetailPage />, {
+      route: `/playlists/${ID}`,
+      path: "/playlists/:playlistId",
+    });
+    const owner = await screen.findByRole("checkbox", { name: "Elienop" });
+    expect(owner).toBeChecked();
+
+    record = { ...record, sync_to_owner: false };
+    try {
+      act(() => {
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+      });
+      await waitFor(() => expect(owner).not.toBeChecked());
+    } finally {
+      focusManager.setFocused(undefined);
+    }
+
+    await userEvent.click(owner);
+    await waitFor(() =>
+      expect(patches).toEqual([{ target_plex_users: [], sync_to_owner: true }]),
+    );
+  });
+
+  test("the tick hint leaves as soon as an account is ticked, even after a 409", async () => {
+    serveTargets({ target_plex_users: [], sync_to_owner: false, plex: { admin: OK_COPY } });
+    server.use(
+      http.post(`${BASE}/sync`, () =>
+        HttpResponse.json({ detail: "Tick a Plex account first." }, { status: 409 }),
+      ),
+    );
+    await userEvent.click(await screen.findByRole("button", { name: /sync to plex/i }));
+    expect(await screen.findByText("Tick an account to sync.")).toBeVisible();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Partner" }));
+    expect(screen.queryByText("Tick an account to sync.")).toBeNull();
+  });
+
+  test("a removal-only sync counts only entries that had a copy", async () => {
+    serveTargets({
+      target_plex_users: [],
+      sync_to_owner: false,
+      plex: {
+        admin: OK_COPY,
+        "7": { ...OK_COPY, rating_key: null, status: "failed", error: "No token." },
+      },
+    });
+    server.use(
+      http.post(`${BASE}/sync`, () =>
+        HttpResponse.json({ ...detail([track(1, "Alpha")]), sync_to_owner: false, plex: {} }),
+      ),
+    );
+    await screen.findByRole("checkbox", { name: "Elienop" });
+    await userEvent.click(screen.getByRole("button", { name: /sync to plex/i }));
+    const region = document.querySelector('[aria-live="polite"]');
+    await waitFor(() => expect(words(region?.textContent ?? "")).toBe("Plex sync: 1 copy removed"));
   });
 
   test("Sync is unavailable while a tick change is unsaved", async () => {
@@ -2695,6 +2872,23 @@ describe("PlaylistDetailPage", () => {
       { target_plex_users: ["8"], sync_to_owner: false },
     );
     expect(await screen.findAllByText("In Plex once")).toHaveLength(2);
+  });
+
+  test("an unticked shared account's leftover entry never outranks a ticked one", async () => {
+    // George is unticked, his removal unconfirmed: a complete `ok` entry with
+    // nothing missing would outrank Jamale's (which holds a hidden row) on
+    // completeness alone, and wipe Jamale's "Not in Plex" badges.
+    renderTwice(
+      {
+        "7": targetState("ok", 0, []),
+        "8": targetState("partial", 2, [
+          { item_id: 11, reason: "not_shared" },
+          { item_id: 13, reason: "not_found" },
+        ]),
+      },
+      { target_plex_users: ["8"], sync_to_owner: false },
+    );
+    expect(await screen.findAllByText("Not in Plex")).toHaveLength(2);
   });
 
   test("a capped restricted list never outranks a complete one as badge source", async () => {

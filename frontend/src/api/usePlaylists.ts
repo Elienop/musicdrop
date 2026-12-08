@@ -82,11 +82,13 @@ export function useRenamePlaylist(id: string) {
 }
 
 /** Who a sync writes to: the shared accounts by Plex user id, and whether the
- * owner's own account gets a copy. Saved together, as one full state, so the
- * page's single-flight save always lands the latest of both. */
+ * owner's own account gets a copy. `syncToOwner` is left out (undefined, so the
+ * PATCH omits it and the server keeps its value) unless the owner's box was
+ * changed on this page: a page loaded before another tab changed the flag
+ * must not write its stale copy back. */
 export interface PlexTargets {
   targetPlexUsers: string[];
-  syncToOwner: boolean;
+  syncToOwner?: boolean;
 }
 
 export function useSetTargets(id: string) {
@@ -100,6 +102,24 @@ export function useSetTargets(id: string) {
         }),
         "Failed to save targets",
       ),
+    // Write what the server SAVED into the cached detail at once, rather than
+    // waiting on the settle refetch (which resolves the whole tracklist and
+    // can land after a FOLLOW-UP save has already failed). The page reseeds a
+    // failed save from this cache, so it must hold the last saved ticks, not
+    // the ones from before this save. Only the fields the echo is the
+    // authority on are taken; the rest of the detail stays as it was.
+    onSuccess: (saved) => {
+      queryClient.setQueryData<PlaylistDetail>(["playlist", id], (old) =>
+        old
+          ? {
+              ...old,
+              target_plex_users: saved.target_plex_users,
+              sync_to_owner: saved.sync_to_owner,
+              updated_at: saved.updated_at,
+            }
+          : old,
+      );
+    },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: ["playlist", id] });
       void queryClient.invalidateQueries({ queryKey: ["playlists"] });
