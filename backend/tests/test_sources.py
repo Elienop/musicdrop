@@ -85,6 +85,7 @@ def _layout(
         bank_dir="",
         plex_settings_dir="",
         slskd_settings_dir="",
+        yubal_settings_dir="",
         playlists_dir="",
         inbox_dir=str(inbox),
         playlists_export_dir="",

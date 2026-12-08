@@ -2141,6 +2141,76 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/yubal/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Yubal Settings */
+        get: operations["get_yubal_settings_api_yubal_settings_get"];
+        /** Put Yubal Settings */
+        put: operations["put_yubal_settings_api_yubal_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/yubal/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Test Yubal */
+        post: operations["test_yubal_api_yubal_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/yubal/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Yubal Jobs */
+        get: operations["list_yubal_jobs_api_yubal_jobs_get"];
+        put?: never;
+        /** Send To Yubal */
+        post: operations["send_to_yubal_api_yubal_jobs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/find/youtube-music": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Find On Youtube Music */
+        get: operations["find_on_youtube_music_api_find_youtube_music_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -5604,6 +5674,172 @@ export interface components {
              * @enum {string}
              */
             status: "queued" | "ignored";
+        };
+        /**
+         * YoutubeMusicAlbum
+         * @description One album result.
+         *
+         *     ``kind`` is YouTube Music's own label (``Album``, ``Single`` or ``EP``).
+         *     ``url`` is the link Add sends to yubal. ``thumbnail_url`` is a list-row sized
+         *     image.
+         */
+        YoutubeMusicAlbum: {
+            /** Title */
+            title: string;
+            /** Artists */
+            artists: string[];
+            /** Year */
+            year: number | null;
+            /** Kind */
+            kind: string | null;
+            /** Explicit */
+            explicit: boolean;
+            /** Thumbnail Url */
+            thumbnail_url: string | null;
+            /** Url */
+            url: string;
+        };
+        /**
+         * YoutubeMusicResults
+         * @description GET /find/youtube-music: up to 10 songs and up to 10 albums, in YouTube Music's order.
+         */
+        YoutubeMusicResults: {
+            /** Songs */
+            songs: components["schemas"]["YoutubeMusicSong"][];
+            /** Albums */
+            albums: components["schemas"]["YoutubeMusicAlbum"][];
+        };
+        /**
+         * YoutubeMusicSong
+         * @description One song result.
+         *
+         *     ``url`` is the link Add sends to yubal. ``available`` is false for a song
+         *     YouTube Music greys out; such a song cannot be downloaded, so it is shown
+         *     without Add. ``album`` is the album or single the song comes from, when
+         *     YouTube Music names one. ``thumbnail_url`` is a list-row sized image.
+         */
+        YoutubeMusicSong: {
+            /** Video Id */
+            video_id: string;
+            /** Title */
+            title: string;
+            /** Artists */
+            artists: string[];
+            /** Album */
+            album: string | null;
+            /** Duration Seconds */
+            duration_seconds: number | null;
+            /** Explicit */
+            explicit: boolean;
+            /** Available */
+            available: boolean;
+            /** Thumbnail Url */
+            thumbnail_url: string | null;
+            /** Url */
+            url: string;
+        };
+        /**
+         * YubalConnection
+         * @description POST /yubal/test: whether yubal's ``/api/health`` answered, else one line why.
+         */
+        YubalConnection: {
+            /** Ok */
+            ok: boolean;
+            /** Error */
+            error?: string | null;
+        };
+        /**
+         * YubalJob
+         * @description One yubal download, trimmed to what the Downloads list shows.
+         *
+         *     ``url`` is the link that was sent: the only label a job has until yubal has
+         *     read it (``title`` and the rest are null while ``status`` is ``pending``).
+         *     ``progress`` runs 0 to 100. ``audio_codec`` and ``audio_bitrate`` (kbps) are
+         *     null until the download has finished.
+         */
+        YubalJob: {
+            /** Id */
+            id: string;
+            /** Url */
+            url: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "fetching_info" | "downloading" | "importing" | "completed" | "failed" | "cancelled";
+            /** Progress */
+            progress: number;
+            /** Title */
+            title: string | null;
+            /** Artist */
+            artist: string | null;
+            /** Kind */
+            kind: ("album" | "playlist" | "track") | null;
+            /** Track Count */
+            track_count: number | null;
+            /** Thumbnail Url */
+            thumbnail_url: string | null;
+            /** Audio Codec */
+            audio_codec: string | null;
+            /** Audio Bitrate */
+            audio_bitrate: number | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Completed At */
+            completed_at: string | null;
+        };
+        /**
+         * YubalJobList
+         * @description GET /yubal/jobs: yubal's downloads, newest first.
+         *
+         *     yubal keeps this list in memory (up to 200), so it is empty after yubal restarts.
+         */
+        YubalJobList: {
+            /** Jobs */
+            jobs: components["schemas"]["YubalJob"][];
+        };
+        /**
+         * YubalSendRequest
+         * @description POST /yubal/jobs body: the link to download.
+         *
+         *     MusicDrop only bounds it; yubal judges whether it can download it, and a link
+         *     it refuses comes back as that route's 502 line.
+         */
+        YubalSendRequest: {
+            /** Url */
+            url: string;
+        };
+        /**
+         * YubalSent
+         * @description POST /yubal/jobs: the id yubal gave the new download.
+         */
+        YubalSent: {
+            /** Id */
+            id: string;
+        };
+        /**
+         * YubalSettings
+         * @description GET/PUT /yubal/settings: yubal's base URL, and whether it is set.
+         *
+         *     ``configured`` is false while ``base_url`` is empty; until then Find music can
+         *     search but cannot send.
+         */
+        YubalSettings: {
+            /** Base Url */
+            base_url: string;
+            /** Configured */
+            configured: boolean;
+        };
+        /**
+         * YubalSettingsUpdate
+         * @description PUT body: yubal's base URL, e.g. ``http://192.168.8.123:3010``. Empty clears it.
+         */
+        YubalSettingsUpdate: {
+            /** Base Url */
+            base_url: string;
         };
     };
     responses: never;
@@ -13712,6 +13948,362 @@ export interface operations {
             };
             /** @description The entry was kept; the message names the cause and what to do. */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    get_yubal_settings_api_yubal_settings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["YubalSettings"];
+                };
+            };
+            /** @description Rejected by the host guard before the route ran: the Host header (or X-Forwarded-Host, when present) is not an allowed name (DNS-rebinding allowlist; bare IP literals, localhost, and MUSICDROP_ALLOWED_HOSTS pass). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Rejected by the session gate before the route ran: no valid MusicDrop session cookie was presented (missing, tampered with, or expired). Sign in at POST /api/auth/login. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    put_yubal_settings_api_yubal_settings_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["YubalSettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["YubalSettings"];
+                };
+            };
+            /** @description Rejected by the host guard before the route ran: the Host header (or X-Forwarded-Host, when present) is not an allowed name (DNS-rebinding allowlist; bare IP literals, localhost, and MUSICDROP_ALLOWED_HOSTS pass). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Rejected by the session gate before the route ran: no valid MusicDrop session cookie was presented (missing, tampered with, or expired). Sign in at POST /api/auth/login. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Rejected by the cross-origin write guard before the route ran: the Origin header is not allowed to write (browser-CSRF protection; requests without an Origin pass). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Rejected by the body-size guard before the route ran: the declared Content-Length exceeds the limit. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    test_yubal_api_yubal_test_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["YubalConnection"];
+                };
+            };
+            /** @description Rejected by the host guard before the route ran: the Host header (or X-Forwarded-Host, when present) is not an allowed name (DNS-rebinding allowlist; bare IP literals, localhost, and MUSICDROP_ALLOWED_HOSTS pass). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Rejected by the session gate before the route ran: no valid MusicDrop session cookie was presented (missing, tampered with, or expired). Sign in at POST /api/auth/login. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Rejected by the cross-origin write guard before the route ran: the Origin header is not allowed to write (browser-CSRF protection; requests without an Origin pass). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    list_yubal_jobs_api_yubal_jobs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["YubalJobList"];
+                };
+            };
+            /** @description Rejected by the host guard before the route ran: the Host header (or X-Forwarded-Host, when present) is not an allowed name (DNS-rebinding allowlist; bare IP literals, localhost, and MUSICDROP_ALLOWED_HOSTS pass). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Rejected by the session gate before the route ran: no valid MusicDrop session cookie was presented (missing, tampered with, or expired). Sign in at POST /api/auth/login. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description yubal is not set up: its base URL is empty. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description yubal could not be reached, or refused or failed the request; the detail is one line saying which. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    send_to_yubal_api_yubal_jobs_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["YubalSendRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["YubalSent"];
+                };
+            };
+            /** @description Rejected by the host guard before the route ran: the Host header (or X-Forwarded-Host, when present) is not an allowed name (DNS-rebinding allowlist; bare IP literals, localhost, and MUSICDROP_ALLOWED_HOSTS pass). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Rejected by the session gate before the route ran: no valid MusicDrop session cookie was presented (missing, tampered with, or expired). Sign in at POST /api/auth/login. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Rejected by the cross-origin write guard before the route ran: the Origin header is not allowed to write (browser-CSRF protection; requests without an Origin pass). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description yubal is not set up: its base URL is empty. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Rejected by the body-size guard before the route ran: the declared Content-Length exceeds the limit. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description yubal could not be reached, or refused or failed the request; the detail is one line saying which. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    find_on_youtube_music_api_find_youtube_music_get: {
+        parameters: {
+            query: {
+                /** @description What to search for, 1 to 200 characters once trimmed. */
+                q: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["YoutubeMusicResults"];
+                };
+            };
+            /** @description Rejected by the host guard before the route ran: the Host header (or X-Forwarded-Host, when present) is not an allowed name (DNS-rebinding allowlist; bare IP literals, localhost, and MUSICDROP_ALLOWED_HOSTS pass). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Rejected by the session gate before the route ran: no valid MusicDrop session cookie was presented (missing, tampered with, or expired). Sign in at POST /api/auth/login. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description The YouTube Music search failed; the detail is one line. */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

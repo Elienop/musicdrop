@@ -178,6 +178,14 @@ class Settings(BaseSettings):
     slskd_webhook_secret: str = ""
     slskd_auto_import: bool = False
 
+    # yubal, the YouTube Music downloader that Find music sends links to
+    # (app/yubal/). One setting, its base URL, and not a secret: yubal has no
+    # auth. The env var seeds the INITIAL persisted JSON config (file > env).
+    # Empty yubal_settings_dir = <beets_dir>/yubal.
+    # (env MUSICDROP_YUBAL_SETTINGS_DIR / MUSICDROP_YUBAL_URL)
+    yubal_settings_dir: str = ""
+    yubal_url: str = ""
+
 
 settings = Settings()
 
@@ -219,6 +227,9 @@ PLEX_STORE: Final = AppStore(
 SLSKD_STORE: Final = AppStore(
     "slskd_settings_dir", "slskd", "the slskd settings store", "MUSICDROP_SLSKD_SETTINGS_DIR"
 )
+YUBAL_STORE: Final = AppStore(
+    "yubal_settings_dir", "yubal", "the yubal settings store", "MUSICDROP_YUBAL_SETTINGS_DIR"
+)
 PLAYLISTS_STORE: Final = AppStore(
     "playlists_dir", "playlists", "the playlist store", "MUSICDROP_PLAYLISTS_DIR"
 )
@@ -232,8 +243,15 @@ EXPORT_STORE: Final = AppStore(
     "MUSICDROP_PLAYLISTS_EXPORT_DIR",
 )
 
-#: The five stores that default under the beets data dir.
-APP_STORES: Final = (BANK_STORE, PLEX_STORE, SLSKD_STORE, PLAYLISTS_STORE, INBOX_STORE)
+#: The stores that default under the beets data dir.
+APP_STORES: Final = (
+    BANK_STORE,
+    PLEX_STORE,
+    SLSKD_STORE,
+    YUBAL_STORE,
+    PLAYLISTS_STORE,
+    INBOX_STORE,
+)
 
 
 def store_dir(settings: Settings, store: AppStore, base: Path) -> Path:
@@ -275,7 +293,7 @@ def app_cache_dirs(app_settings: Settings) -> list[tuple[Path, str, str]]:
 def app_owned_dirs(app_settings: Settings, beets_dir: Path) -> list[tuple[Path, str, str]]:
     """``(path, what it is, setting)`` for every store the app owns.
 
-    The five under the beets dir plus the two image caches, off the one table and
+    The stores under the beets dir plus the two image caches, off the one table and
     the one formula the app's own resolvers call — so the layout rule, the
     identity guard and the app name the same directories.
     """

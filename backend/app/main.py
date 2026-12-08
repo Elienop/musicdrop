@@ -23,6 +23,7 @@ from app.api.config_ import router as config_router
 from app.api.disk_sync import router as disk_sync_router
 from app.api.duplicates import router as duplicates_router
 from app.api.events import router as events_router
+from app.api.find import router as find_router
 from app.api.folders import router as folders_router
 from app.api.health import router as health_router
 from app.api.import_ import router as import_router
@@ -35,6 +36,7 @@ from app.api.slskd import router as slskd_router
 from app.api.sources import router as sources_router
 from app.api.stats import router as stats_router
 from app.api.trash import router as trash_router
+from app.api.yubal import router as yubal_router
 from app.artwork.cache import ArtistImageCache
 from app.artwork.cover_thumbs import CoverThumbCache
 from app.artwork.factory import ArtistImageSources, build_artist_image_sources
@@ -698,6 +700,8 @@ app.include_router(sources_router, prefix="/api")
 app.include_router(acquisition_router, prefix="/api")
 app.include_router(bank_router, prefix="/api")
 app.include_router(trash_router, prefix="/api")
+app.include_router(yubal_router, prefix="/api")
+app.include_router(find_router, prefix="/api")
 
 # Production single-image mode: serve the built SPA. Registered after every
 # API router so the catch-all cannot shadow /api/*. Dev (static_dir unset)
