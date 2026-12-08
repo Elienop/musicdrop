@@ -7286,7 +7286,7 @@
             }
           },
           "409": {
-            "description": "Plex is not connected on this install, so the sync cannot run.",
+            "description": "Plex is not connected on this install, or no account is ticked and no copy is left to remove, so the sync has nothing to do.",
             "content": {
               "application/json": {
                 "schema": {
@@ -15067,6 +15067,11 @@
             "type": "array",
             "title": "Target Plex Users"
           },
+          "sync_to_owner": {
+            "type": "boolean",
+            "title": "Sync To Owner",
+            "description": "Whether a sync writes a copy to the Plex owner's own account ('admin'). Shared users are `target_plex_users`."
+          },
           "plex": {
             "additionalProperties": {
               "$ref": "#/components/schemas/PlexTargetState"
@@ -15111,6 +15116,7 @@
           "track_count",
           "pending_count",
           "target_plex_users",
+          "sync_to_owner",
           "plex",
           "created_at",
           "updated_at"
@@ -15192,6 +15198,11 @@
             "type": "array",
             "title": "Target Plex Users"
           },
+          "sync_to_owner": {
+            "type": "boolean",
+            "title": "Sync To Owner",
+            "description": "Whether a sync writes a copy to the Plex owner's own account ('admin'). Shared users are `target_plex_users`."
+          },
           "plex": {
             "additionalProperties": {
               "$ref": "#/components/schemas/PlexTargetState"
@@ -15243,6 +15254,7 @@
           "track_count",
           "pending_count",
           "target_plex_users",
+          "sync_to_owner",
           "plex",
           "created_at",
           "updated_at",
@@ -15656,6 +15668,17 @@
               }
             ],
             "title": "Target Plex Users"
+          },
+          "sync_to_owner": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sync To Owner"
           }
         },
         "type": "object",
@@ -16010,6 +16033,27 @@
           "home": {
             "type": "boolean",
             "title": "Home"
+          },
+          "owner": {
+            "type": "boolean",
+            "title": "Owner",
+            "default": false
+          },
+          "labels": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Labels",
+            "default": []
+          },
+          "excluded_labels": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Excluded Labels",
+            "default": []
           }
         },
         "type": "object",
@@ -16018,7 +16062,8 @@
           "name",
           "home"
         ],
-        "title": "PlexUserInfo"
+        "title": "PlexUserInfo",
+        "description": "One account a playlist can sync to.\n\n``owner`` marks the Plex owner's own account, whose ``id`` is \"admin\" (its\nkey in a playlist's ``plex`` map) and whose ``name`` is their Plex username.\n``labels`` / ``excluded_labels`` are a shared account's Music share filter\n(\"allow only label X\" / \"exclude label Y\"), for display only; both are empty\nfor the owner and for an unfiltered share."
       },
       "PlexUserList": {
         "properties": {

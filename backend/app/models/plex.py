@@ -68,9 +68,21 @@ class PlexConnection(BaseModel):
 
 
 class PlexUserInfo(BaseModel):
+    """One account a playlist can sync to.
+
+    ``owner`` marks the Plex owner's own account, whose ``id`` is "admin" (its
+    key in a playlist's ``plex`` map) and whose ``name`` is their Plex username.
+    ``labels`` / ``excluded_labels`` are a shared account's Music share filter
+    ("allow only label X" / "exclude label Y"), for display only; both are empty
+    for the owner and for an unfiltered share.
+    """
+
     id: str
     name: str
     home: bool
+    owner: bool = False
+    labels: list[str] = []
+    excluded_labels: list[str] = []
 
 
 class PlexUserList(BaseModel):

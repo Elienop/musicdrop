@@ -36,6 +36,12 @@ class Playlist(BaseModel):
     track_count: int
     pending_count: int
     target_plex_users: list[str]
+    sync_to_owner: bool = Field(
+        description=(
+            "Whether a sync writes a copy to the Plex owner's own account ('admin'). "
+            "Shared users are `target_plex_users`."
+        )
+    )
     plex: dict[str, PlexTargetState] = Field(
         description=(
             "Per-target Plex sync state, keyed by target ('admin' or a Plex user id). "
@@ -113,6 +119,7 @@ class PlaylistUpdateRequest(BaseModel):
     name: str | None = None
     description: str | None = None
     target_plex_users: list[str] | None = None
+    sync_to_owner: bool | None = None
 
     @field_validator("name")
     @classmethod
@@ -129,9 +136,9 @@ class PlaylistUpdateRequest(BaseModel):
     def _clean_targets(cls, value: list[str] | None) -> list[str] | None:
         if value is None:
             return None
-        # "admin" is the owner's own sync key (synced unconditionally) — it is
-        # never a *target* user; drop it (and any duplicates) so the fan-out
-        # can't sync the admin account twice.
+        # "admin" is the owner's own sync key, never a *target* user: whether the
+        # owner gets a copy is `sync_to_owner`. Drop it (and any duplicates) so
+        # the fan-out can't sync the admin account twice.
         seen: set[str] = set()
         cleaned: list[str] = []
         for uid in value:

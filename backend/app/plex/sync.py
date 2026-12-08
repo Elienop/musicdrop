@@ -96,13 +96,6 @@ _MARKER_PREFIX = "MusicDrop-id:"
 # (``base.py:334-335``), so 100 keys of up to eight digits stay under 1 KB. The
 # push that follows still sends its keys in one ``uri=`` (``playlist.py:255-267``,
 # ``:372-383``), so this is not the sync's largest request.
-# Assumes one chunk is one page: plexapi's default page size is 100
-# (``X_PLEX_CONTAINER_SIZE``, ``__init__.py:23``), and read as a restricted user
-# PMS reports the FILTERED count as ``totalSize`` (measured 2026-12-07: 99
-# visible of 100 keys -> ``totalSize=99``; page 2 an empty 200), so plexapi
-# stops after one page (``base.py:353-377``). A smaller configured page size, on
-# a server that omits ``totalSize``, would end the read early and the rest of
-# the chunk would read as hidden.
 _VISIBILITY_CHUNK = 100
 
 
@@ -606,6 +599,16 @@ def _visible_keys(server: Any, tracks: list[Any]) -> set[Any]:
     visible one, and the admin's ``[hidden]`` -> 200. So ``NotFound`` means none
     of that chunk is visible. One GET per ``_VISIBILITY_CHUNK`` distinct keys.
 
+    Each chunk is read as ONE page whatever the configured page size: plexapi
+    pages by ``X_PLEX_CONTAINER_SIZE`` (100 unless ``PLEXAPI_PLEXAPI_CONTAINER_SIZE``
+    says otherwise, ``__init__.py:23``) unless the call names a ``container_size``
+    (``base.py:248``, ``:338``). On a server that omits ``totalSize``, a page
+    smaller than the chunk ends the read after its first page (``base.py:353-377``)
+    and the rest of the chunk would read as hidden. (The live PMS reports the
+    FILTERED count, measured 2026-12-07: 99 visible of 100 keys gave
+    ``totalSize=99``.) One more than the chunk also ends the read on that first
+    page if a server ever reports the unfiltered count.
+
     Any other failure propagates, so ``_safe_reconcile`` fails this target.
     Pushing everything instead would report ``ok`` over a short copy on a first
     create and fail the count checks on an update; acting on the chunks that did
@@ -614,8 +617,9 @@ def _visible_keys(server: Any, tracks: list[Any]) -> set[Any]:
     keys = [track.ratingKey for track in _first_occurrences(tracks)]
     visible: set[Any] = set()
     for start in range(0, len(keys), _VISIBILITY_CHUNK):
+        chunk = keys[start : start + _VISIBILITY_CHUNK]
         try:
-            found = server.fetchItems(keys[start : start + _VISIBILITY_CHUNK])
+            found = server.fetchItems(chunk, container_size=len(chunk) + 1)
         except NotFound:
             continue
         visible.update(item.ratingKey for item in found)
@@ -872,13 +876,18 @@ def sync_playlist_to_targets(
     playlist_id: str,
     priors: dict[str, PlexTargetState],
     artwork: PlexArtwork | None = None,
+    include_owner: bool = True,
 ) -> dict[str, PlexTargetState]:
-    """Reconcile the playlist on the admin account AND each target user.
+    """Reconcile the playlist on the owner's account and each target user.
 
-    The owner ("admin") always gets their copy. Each target user is synced via
-    ``switchUser`` and ISOLATED — one user's failure marks only that user
-    ``failed`` and never aborts the others. Tracks are resolved once (the admin
-    library scan) and reused for every target (ratingKeys are library-global).
+    The owner ("admin") gets their copy only when ``include_owner`` is set; the
+    returned map then has no "admin" entry at all, and removing a copy the owner
+    already has is the caller's de-target step, as it is for a user. The owner's
+    connection resolves the tracks either way. Each target user is reached with
+    its own token (``client.connect_as_user``) and ISOLATED — one user's failure
+    marks only that user ``failed`` and never aborts the others. Tracks are
+    resolved once (the admin library scan) and reused for every target
+    (ratingKeys are library-global).
 
     Each target USER's copy is cut to what Plex says that account may see
     (``_visible_keys``); the rest are its ``not_shared`` misses. The admin skips
@@ -914,7 +923,7 @@ def sync_playlist_to_targets(
         )
 
     def _reconcile_user(uid: str) -> PlexTargetState:
-        server = admin.switchUser(uid)
+        server = client.connect_as_user(admin, config.base_url, uid)
         visible = _visible_keys(server, resolution.tracks)
         return _reconcile_for(server, uid, _plan_for(resolution, visible))
 
@@ -923,11 +932,12 @@ def sync_playlist_to_targets(
     def _run_for(uid: str) -> Callable[[], PlexTargetState]:
         return lambda: _reconcile_user(uid)
 
-    admin_plan = _plan_for(resolution, None)
     results: dict[str, PlexTargetState] = {}
-    results["admin"] = _safe_reconcile(
-        lambda: _reconcile_for(admin, "admin", admin_plan), priors.get("admin")
-    )
+    if include_owner:
+        admin_plan = _plan_for(resolution, None)
+        results["admin"] = _safe_reconcile(
+            lambda: _reconcile_for(admin, "admin", admin_plan), priors.get("admin")
+        )
     for uid in target_user_ids:
         results[uid] = _safe_reconcile(_run_for(uid), priors.get(uid))
     return results
@@ -970,11 +980,14 @@ def delete_playlist_on_targets(
     """Best-effort delete of a playlist from each target account, by IDENTITY.
 
     ``rating_keys`` maps a state-map key -> the playlist's Plex ratingKey on that
-    account (``"admin"`` is the owner's server; a uid is reached via
-    ``admin.switchUser(uid)``). The copy to remove is found by the SAME rule the
-    reconcile uses — ``_find_our_playlist``: the ``playlist_id`` marker first, the
-    recorded ratingKey only as a fallback, and never a keyed playlist wearing
-    another MusicDrop playlist's marker. Never by title. That is what keeps a
+    account (``"admin"`` is the owner's server; a uid is reached with that
+    user's own token, ``client.connect_as_user``, and with no token nothing is
+    sent and that target is ``failed``). Only the targets named are touched: a
+    record whose owner copy is gone simply has no "admin" key. The copy to remove
+    is found by the SAME rule the reconcile uses — ``_find_our_playlist``: the
+    ``playlist_id`` marker first, the recorded ratingKey only as a fallback, and
+    never a keyed playlist wearing another MusicDrop playlist's marker. Never by
+    title. That is what keeps a
     delete precise across the two ways identity goes wrong: a rename (the key and
     marker both survive it) and a Plex DB rebuild (which reassigns ratingKeys, so
     the recorded key can come to point at somebody else's playlist — deleting
@@ -992,14 +1005,16 @@ def delete_playlist_on_targets(
     except Exception as exc:
         raise PlexConnectionError(_SYNC_FAILED_ERROR) from exc
     return {
-        target: _safe_delete(admin, target, rk, playlist_id=playlist_id)
+        target: _safe_delete(admin, config.base_url, target, rk, playlist_id=playlist_id)
         for target, rk in rating_keys.items()
     }
 
 
-def _safe_delete(admin: Any, target: str, rating_key: str | None, *, playlist_id: str) -> str:
+def _safe_delete(
+    admin: Any, base_url: str, target: str, rating_key: str | None, *, playlist_id: str
+) -> str:
     try:
-        server = admin if target == "admin" else admin.switchUser(target)
+        server = admin if target == "admin" else client.connect_as_user(admin, base_url, target)
         # One rule, one implementation: whatever the reconcile would UPDATE is
         # exactly what a delete may REMOVE. A key with no marker is still ours
         # (a stamp PUT that failed); a key wearing someone else's marker is not.

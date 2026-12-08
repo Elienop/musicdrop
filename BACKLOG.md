@@ -792,9 +792,9 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   any 404 on that read means "none of these", so a 404 with another cause (a misbehaving reverse
   proxy) would report that chunk not shared and drop it from that account's copy for as long as
   the cause lasts. The admin TARGET never makes the read; a token-less user target that Plex
-  serves as the admin does (next entry). Follow-ups are the next entries. Original record:
-  (2026-12-07, seen on the live install; owner: *"yes we would need to fix this in
-  musicdrop as well later"*).
+  served as the admin did (next entry, closed 2026-12-08). Follow-ups are the next entries.
+  Original record: (2026-12-07, seen on the live install; owner: *"yes we would need to fix this
+  in musicdrop as well later"*).
   - **Trigger:** a target user whose Plex share filters Music (here "allow only label X"), and a
     playlist holding a track whose album is outside that filter. The admin copy and an unrestricted
     user's copy synced 99/99, while the restricted user's copy failed every sync with "Plex did not
@@ -811,14 +811,18 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   - **Before building:** check what Plex and plexapi already expose about a user's share filter,
     against simply diffing what the user's own read returns, and cite `path:line`.
     Workaround until then: label the album in Plex.
-- **Medium (older than this branch): a Plex user whose token plex.tv does not return is synced,
-  and un-ticked, with no token at all** (2026-12-07, security seat on
-  `fix/plex-restricted-account-sync`). plexapi 4.18.3's `MyPlexUser.get_token` returns `None` when
-  plex.tv errors (it logs and swallows the exception) or lists no share for this server
-  (`myplex.py:1254-1260`). `switchUser` passes that `None` to `PlexServer` (`server.py:263-269`),
-  which then sends no `X-Plex-Token` header (`server.py:159-160`); measured against a stand-in
-  server. On a default Plex server that request is expected to get a 401 (not measured), so only
-  that target fails. If Plex
+- ~~**Medium (older than this branch): a Plex user whose token plex.tv does not return is synced,
+  and un-ticked, with no token at all**~~ — **CLOSED 2026-12-08 on `feat/plex-owner-optional`.**
+  A shared user is now reached through `connect_as_user` (`app/plex/client.py`): the same plex.tv
+  lookup and token request `switchUser` makes, and with no token nothing is sent. That one target
+  fails ("Plex gave no access token for this account." on a sync, `failed` on a delete or
+  de-target, so its entry is kept for a retry); the other targets are unaffected. Original record:
+  (2026-12-07, security seat on `fix/plex-restricted-account-sync`). plexapi 4.18.3's
+  `MyPlexUser.get_token` returns `None` when plex.tv errors (it logs and swallows the exception)
+  or lists no share for this server (`myplex.py:1254-1260`). `switchUser` passes that `None` to
+  `PlexServer` (`server.py:263-269`), which then sends no `X-Plex-Token` header
+  (`server.py:159-160`); measured against a stand-in server. On a default Plex server that request
+  is expected to get a 401 (not measured), so only that target fails. If Plex
   lists MusicDrop's address under "List of IP addresses and networks that are allowed without
   auth" (documented as admin-level access; not measured here), the request runs as the admin:
   the share read sees everything, the reconcile finds the ADMIN's copy by its marker and rewrites
@@ -832,7 +836,12 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   back to a plexapi config `auth.server_token`, `server.py:105`, which the image does not set):
   resolve `user.get_token(admin.machineIdentifier)` in MusicDrop and fail the target on `None`, on
   the sync and delete paths alike.
-- **Low: the share read assumes plexapi's default page size** (2026-12-07, same seat). One
+- ~~**Low: the share read assumes plexapi's default page size**~~ — **CLOSED 2026-12-08 on
+  `feat/plex-owner-optional`.** Each chunk is read with `container_size=len(chunk) + 1`, so it is
+  one page whatever `PLEXAPI_PLEXAPI_CONTAINER_SIZE` says. The test fake now pages the way
+  plexapi's loop does, and a test pins a 50-key page on a server without `totalSize`. The `+ 1`
+  matters only if a server reports the unfiltered count, which no fake models, so it is unpinned.
+  Original record: (2026-12-07, same seat). One
   100-key chunk is one page only while `X_PLEX_CONTAINER_SIZE` is at least 100 (`__init__.py:23`,
   overridable by `PLEXAPI_PLEXAPI_CONTAINER_SIZE`). Measured against a stand-in server: page size
   50, plus a server that reports only `size` and not `totalSize`, returned 50 of 100 keys with no
@@ -878,7 +887,10 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   offers **Match…** adds 16 px of sideways scroll on its own (measured: 506 px with the button,
   490 px without; the capped "Not shared" chip adds none). Needs a layout choice first: a slack
   column, `table-fixed`, or hiding Length below `sm`.
-- **Idea, owner not asked yet: name the share's label in the "Not shared" tooltip** (2026-12-07).
+- **Idea: name the share's label in the "Not shared" tooltip** (2026-12-07). **Backend half
+  built 2026-12-08 on `feat/plex-owner-optional`:** `/api/plex/users` carries each shared
+  account's `labels` and `excluded_labels`, parsed from `filterMusic`. The tooltip is pending in
+  the frontend slice.
   plexapi exposes an account's share filter as an opaque string, `MyPlexUser.filterMusic`
   (`myplex.py:1236`; `app/plex/service.py` already loads `account.users()`). Display only: the
   sync must keep asking Plex as the user rather than evaluating the filter itself.

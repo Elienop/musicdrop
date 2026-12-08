@@ -24,7 +24,17 @@ CONFIG = PlexConfig(base_url="http://plex:32400", token="t")
 
 
 def _patch(monkeypatch: pytest.MonkeyPatch, server: object) -> None:
-    monkeypatch.setattr(sync.client, "connect", lambda base_url, token: server)
+    """Point every ``PlexServer`` the sync builds at ``server``: the admin's
+    for the admin token, and a user's own for the token ``get_token`` issued it
+    (``FakeServer.server_for_token``). A stand-in that is not a ``FakeServer``
+    answers every token as itself."""
+
+    def _connect(base_url: str, token: str) -> object:
+        if isinstance(server, FakeServer):
+            return server.server_for_token(token)
+        return server
+
+    monkeypatch.setattr(sync.client, "connect", _connect)
 
 
 def _p(path: str) -> PlexTrackSpec:
@@ -2039,12 +2049,14 @@ class _LookupFails(FakeServer):
         super().__init__(base._tracks, _library=base.library, _keys=base._keys)
         self._fail_at = fail_at
 
-    def fetchItems(self, ekey: str | list[int]) -> list[FakeTrack]:
+    def fetchItems(
+        self, ekey: str | list[int], *, container_size: int | None = None
+    ) -> list[FakeTrack]:
         from requests.exceptions import ConnectionError as ReqConnErr
 
         if len(self.fetch_calls) == self._fail_at:
             raise ReqConnErr("connection reset")
-        return super().fetchItems(ekey)
+        return super().fetchItems(ekey, container_size=container_size)
 
 
 @pytest.mark.parametrize(
@@ -2165,3 +2177,141 @@ def test_the_visibility_lookup_is_chunked_and_the_misses_still_capped(
     assert len(state.missing_tracks) == MISSING_TRACKS_CAP
     assert {miss.reason for miss in state.missing_tracks} == {"not_shared"}
     assert user_server.created[0].live_keys() == [1000, 1000]
+
+
+# --- The owner's copy is optional; a shared user is reached only with its token ---
+
+
+def test_an_unticked_owner_gets_no_copy_while_users_still_resolve_through_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The owner's connection still resolves the tracks (the section scan), but
+    # nothing is written to the owner's account: no state, no create, and an
+    # existing owner copy is left for the caller's de-target step.
+    server = _library(10, 20)
+    owner_copy = _marked(server.createPlaylist("Mix", items=[FakeTrack(10, ["/m/10"])]))
+    server.created.clear()
+    _patch(monkeypatch, server)
+    states = sync.sync_playlist_to_targets(
+        CONFIG,
+        "Mix",
+        _specs(10, 20),
+        ["7"],
+        playlist_id="p1",
+        priors={"admin": PlexTargetState(rating_key=str(owner_copy.ratingKey))},
+        include_owner=False,
+    )
+    assert set(states) == {"7"}
+    assert states["7"].status == "ok"
+    assert server.users["7"].created[0].live_keys() == [10, 20]
+    assert server.created == []
+    assert owner_copy.calls == []
+    assert owner_copy.live_keys() == [10]
+
+
+def test_a_user_plex_gives_no_token_fails_alone_and_nothing_is_sent_as_them(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # plexapi would build a token-less server for this user and carry on; a
+    # server that lets MusicDrop's address in without auth then serves every
+    # request as the ADMIN (the fake models exactly that). So without a token no
+    # request may go out for the user: that target fails, keeps its prior key,
+    # and the owner's account sees nothing.
+    server = _library(10)
+    server.tokenless.add("7")
+    _patch(monkeypatch, server)
+    states = _fan_out([10], users=("7", "8"), priors={"7": PlexTargetState(rating_key="600")})
+    assert states["7"].status == "failed"
+    assert states["7"].error == "Plex gave no access token for this account."
+    assert states["7"].rating_key == "600"
+    assert states["8"].status == "ok"
+    assert states["admin"].status == "ok"
+    # Only the owner's own create reached the owner's server.
+    assert [pl.live_keys() for pl in server.created] == [[10]]
+    assert server.fetch_calls == []
+
+
+def test_with_the_owner_unticked_a_tokenless_user_writes_nothing_to_the_owner(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    server = _library(10)
+    server.tokenless.add("7")
+    _patch(monkeypatch, server)
+    states = sync.sync_playlist_to_targets(
+        CONFIG, "Mix", _specs(10), ["7"], playlist_id="p1", priors={}, include_owner=False
+    )
+    assert set(states) == {"7"}
+    assert states["7"].status == "failed"
+    assert server.created == []
+    assert server.fetch_calls == []
+
+
+def test_reaching_a_user_costs_one_lookup_and_one_token_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The same two plex.tv calls switchUser makes, never more: the token check
+    # must not cost a second lookup or a second token request per account.
+    server = _library(10)
+    _patch(monkeypatch, server)
+    _fan_out([10], users=("7", "8"))
+    assert server.plex_tv_calls == ["user 7", "token 7", "user 8", "token 8"]
+
+
+def test_deleting_a_tokenless_users_copy_sends_nothing_and_spares_the_owner(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The owner's copy wears the same marker. A token-less delete served as the
+    # admin would find it and destroy it, so the delete must not be sent at all.
+    server = _library(10)
+    owner_copy = _marked(server.createPlaylist("Mix", items=[FakeTrack(10, ["/m/10"])]))
+    user_copy = _marked(
+        server.switchUser("7").createPlaylist("Mix", items=[FakeTrack(10, ["/m/10"])])
+    )
+    server.tokenless.add("7")
+    _patch(monkeypatch, server)
+    results = sync.delete_playlist_on_targets(
+        CONFIG, {"7": str(user_copy.ratingKey), "8": None}, playlist_id="p1"
+    )
+    assert results == {"7": "failed", "8": "absent"}
+    assert owner_copy.deleted is False
+    assert user_copy.deleted is False
+
+
+def test_a_delete_without_an_owner_entry_never_touches_the_owner(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A playlist whose owner copy was already removed has no "admin" key; its
+    # delete reaches only the accounts it names, even with a marked copy on the
+    # owner's server (one the owner made by hand from an old copy, say).
+    server = _library(10)
+    owner_copy = _marked(server.createPlaylist("Mix", items=[FakeTrack(10, ["/m/10"])]))
+    user_copy = _marked(
+        server.switchUser("7").createPlaylist("Mix", items=[FakeTrack(10, ["/m/10"])])
+    )
+    _patch(monkeypatch, server)
+    results = sync.delete_playlist_on_targets(
+        CONFIG, {"7": str(user_copy.ratingKey)}, playlist_id="p1"
+    )
+    assert results == {"7": "deleted"}
+    assert user_copy.deleted is True
+    assert owner_copy.deleted is False
+
+
+def test_a_small_page_size_never_splits_a_visibility_chunk(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # PLEXAPI_PLEXAPI_CONTAINER_SIZE=50 on a server that reports only `size`:
+    # plexapi would stop after the first 50 keys of a 100-key chunk and the other
+    # 49 visible ones would read as not shared. Each chunk is asked as one page.
+    keys = list(range(1000, 1100))
+    server = _library(*keys)
+    user_server = server.switchUser("7")
+    user_server.hidden.add(1099)
+    user_server.page_size = 50
+    user_server.reports_total_size = False
+    _patch(monkeypatch, server)
+    state = _fan_out(keys)["7"]
+    assert state.status == "partial"
+    assert _misses_of(state) == [(_id(1099), "not_shared")]
+    assert len(user_server.fetch_calls) == 1
+    assert user_server.created[0].live_keys() == keys[:-1]

@@ -610,3 +610,41 @@ def test_the_admin_and_other_users_are_not_restricted_by_one_users_share() -> No
     server.switchUser("u1").hidden.add(2)
     assert [t.ratingKey for t in server.switchUser("u2").fetchItems([1, 2])] == [1, 2]
     assert server.createPlaylist("Mix", items=[_t(1), _t(2)]).live_keys() == [1, 2]
+
+
+# --- paging and the token step ------------------------------------------------
+
+
+def test_a_batched_read_pages_the_way_the_plexapi_loop_does() -> None:
+    # base.py:337-377: pages of container_size, else the configured size; with
+    # totalSize every page is read, with only `size` the first page ends it.
+    server = FakeServer([_t(key) for key in range(1, 101)])
+    keys = list(range(1, 101))
+    server.page_size = 50
+    assert len(server.fetchItems(keys)) == 100
+    assert len(server.fetch_calls) == 2
+    server.fetch_calls.clear()
+    server.reports_total_size = False
+    assert [t.ratingKey for t in server.fetchItems(keys)] == list(range(1, 51))
+    assert len(server.fetch_calls) == 1
+    server.fetch_calls.clear()
+    assert len(server.fetchItems(keys, container_size=101)) == 100
+    assert len(server.fetch_calls) == 1
+
+
+def test_a_user_is_reached_through_plex_tv_and_a_missing_token_is_the_admin() -> None:
+    # switchUser's steps (server.py:263-269): look the user up, ask for its token
+    # on THIS server, build a server with whatever came back. get_token returns
+    # None rather than raising (myplex.py:1254-1260), and a request with no token
+    # from an address the server lets in without auth runs as the admin.
+    server = FakeServer([_t(1)])
+    user = server.myPlexAccount().user("u1")
+    token = user.get_token(server.machineIdentifier)
+    assert token is not None
+    assert server.server_for_token(token) is server.switchUser("u1")
+    assert user.get_token("another-machine") is None
+    server.tokenless.add("u1")
+    assert user.get_token(server.machineIdentifier) is None
+    assert server.server_for_token(None) is server
+    assert server.server_for_token("t") is server
+    assert server.plex_tv_calls == ["user u1", "token u1", "token u1", "token u1"]

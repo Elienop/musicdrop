@@ -6,17 +6,24 @@ from app.plex.errors import PlexNotConfigured
 
 
 class _FakeUser:
-    def __init__(self, uid: int, title: str, home: bool) -> None:
+    def __init__(self, uid: int, title: str, home: bool, filter_music: str = "") -> None:
         self.id = uid
         self.title = title
         self.username = title
         self.email = f"{title}@example.com"
         self.home = home
+        self.filterMusic = filter_music
 
 
 class _FakeAccount:
+    # The owner's MyPlexAccount: a full-name title beside the username.
+    title = "Sam Example"
+    username = "samx"
+    email = "sam@example.com"
+    home = True
+
     def users(self) -> list[_FakeUser]:
-        return [_FakeUser(1, "alice", True)]
+        return [_FakeUser(1, "alice", True, "label=Alice"), _FakeUser(2, "bob", False)]
 
 
 class _FakeServer:
@@ -68,7 +75,36 @@ def test_users_endpoint(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> 
     client.put("/api/plex/settings", json={"base_url": "http://plex:32400", "token": "t"})
     r = client.get("/api/plex/users")
     assert r.status_code == 200
-    assert r.json() == {"users": [{"id": "1", "name": "alice", "home": True}]}
+    # The owner first, under the key its copy has in a playlist's `plex` map and
+    # named by its Plex username; then each shared account with its share's labels.
+    assert r.json() == {
+        "users": [
+            {
+                "id": "admin",
+                "name": "samx",
+                "home": True,
+                "owner": True,
+                "labels": [],
+                "excluded_labels": [],
+            },
+            {
+                "id": "1",
+                "name": "alice",
+                "home": True,
+                "owner": False,
+                "labels": ["Alice"],
+                "excluded_labels": [],
+            },
+            {
+                "id": "2",
+                "name": "bob",
+                "home": False,
+                "owner": False,
+                "labels": [],
+                "excluded_labels": [],
+            },
+        ]
+    }
 
 
 def test_users_unconfigured_409(client: TestClient) -> None:
