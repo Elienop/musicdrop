@@ -16063,7 +16063,7 @@
           "home"
         ],
         "title": "PlexUserInfo",
-        "description": "One account a playlist can sync to.\n\n``owner`` marks the Plex owner's own account, whose ``id`` is \"admin\" (its\nkey in a playlist's ``plex`` map) and whose ``name`` is their Plex username.\n``home`` differs by kind: a shared account is a member of the owner's Plex\nHome; the owner runs a Plex Home.\n``labels`` / ``excluded_labels`` are a shared account's Music share filter\n(\"allow only label X\" / \"exclude label Y\"), for display only; both are empty\nfor the owner and for an unfiltered share."
+        "description": "One account a playlist can sync to.\n\n``owner`` marks the Plex owner's own account, whose ``id`` is \"admin\" (its\nkey in a playlist's ``plex`` map). Every ``name`` follows one rule: the\naccount's Plex title, else its username, else its email.\n``home`` differs by kind: a shared account is a member of the owner's Plex\nHome; the owner runs a Plex Home.\n``labels`` / ``excluded_labels`` are a shared account's Music share filter\n(\"allow only label X\" / \"exclude label Y\"), for display only; both are empty\nfor the owner and for an unfiltered share."
       },
       "PlexUserList": {
         "properties": {

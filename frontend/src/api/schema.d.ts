@@ -4672,7 +4672,8 @@ export interface components {
          * @description One account a playlist can sync to.
          *
          *     ``owner`` marks the Plex owner's own account, whose ``id`` is "admin" (its
-         *     key in a playlist's ``plex`` map) and whose ``name`` is their Plex username.
+         *     key in a playlist's ``plex`` map). Every ``name`` follows one rule: the
+         *     account's Plex title, else its username, else its email.
          *     ``home`` differs by kind: a shared account is a member of the owner's Plex
          *     Home; the owner runs a Plex Home.
          *     ``labels`` / ``excluded_labels`` are a shared account's Music share filter

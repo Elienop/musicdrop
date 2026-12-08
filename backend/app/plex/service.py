@@ -65,13 +65,14 @@ def _share_labels(filter_music: object) -> tuple[list[str], list[str]]:
 
 
 def _owner_info(account: Any) -> PlexUserInfo:
-    """The owner's own account, named by their Plex username (owner's choice:
-    the account title is their full name)."""
+    """The owner's own account, named by the same rule as every shared account
+    (title, then username, then email): the owner's choice was "use what Plex
+    provides naturally"."""
     return PlexUserInfo(
         id="admin",
         name=str(
-            getattr(account, "username", "")
-            or getattr(account, "title", "")
+            getattr(account, "title", "")
+            or getattr(account, "username", "")
             or getattr(account, "email", "")
             or "Owner"
         ),

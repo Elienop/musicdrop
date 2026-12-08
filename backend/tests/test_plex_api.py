@@ -76,12 +76,13 @@ def test_users_endpoint(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> 
     r = client.get("/api/plex/users")
     assert r.status_code == 200
     # The owner first, under the key its copy has in a playlist's `plex` map and
-    # named by its Plex username; then each shared account with its share's labels.
+    # named by the same rule as every account (title first); then each shared
+    # account with its share's labels.
     assert r.json() == {
         "users": [
             {
                 "id": "admin",
-                "name": "samx",
+                "name": "Sam Example",
                 "home": True,
                 "owner": True,
                 "labels": [],

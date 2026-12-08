@@ -77,30 +77,31 @@ def test_discover_users(monkeypatch: pytest.MonkeyPatch) -> None:
     server = _FakeServer([_FakeUser(1, "alice", True), _FakeUser(2, "bob", False)])
     _patch_connect(monkeypatch, server)
     users = service.discover_users(CONFIG)
-    assert [u.name for u in users] == ["samx", "alice", "bob"]
+    assert [u.name for u in users] == ["Sam Example", "alice", "bob"]
     assert [u.owner for u in users] == [True, False, False]
     assert users[1].id == "1"
     assert users[1].home is True
 
 
-def test_the_owner_is_listed_first_by_username_under_the_admin_key(
+def test_the_owner_is_listed_first_by_title_under_the_admin_key(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # The owner asked for their Plex USERNAME (the account title is their full
-    # name), and the id is the key their copy has in a playlist's `plex` map, so
-    # the picker and the sync state line up without a translation.
+    # The owner's ruling: "use what Plex provides naturally", so the owner is
+    # named by the same rule as every shared account (the title first, here a
+    # full name beside the username). The id is the key the owner's copy has in
+    # a playlist's `plex` map, so the picker and the sync state line up.
     _patch_connect(monkeypatch, _FakeServer([_FakeUser(1, "alice", True)]))
     owner = service.discover_users(CONFIG)[0]
-    assert (owner.id, owner.name, owner.owner) == ("admin", "samx", True)
+    assert (owner.id, owner.name, owner.owner) == ("admin", "Sam Example", True)
     assert (owner.labels, owner.excluded_labels) == ([], [])
 
 
-def test_the_owner_falls_back_to_the_title_without_a_username(
+def test_the_owner_falls_back_to_the_username_without_a_title(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(_FakeAccount, "username", None)
+    monkeypatch.setattr(_FakeAccount, "title", "")
     _patch_connect(monkeypatch, _FakeServer([]))
-    assert service.discover_users(CONFIG)[0].name == "Sam Example"
+    assert service.discover_users(CONFIG)[0].name == "samx"
 
 
 @pytest.mark.parametrize(
