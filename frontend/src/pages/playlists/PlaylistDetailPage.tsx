@@ -83,9 +83,10 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { formatDuration, plural } from "@/lib/format";
+import { formatDuration, plural, SEGMENT_SEP } from "@/lib/format";
 import { useDeferredH1Focus } from "@/lib/useDeferredH1Focus";
 import { useFocusAfterMutation } from "@/lib/useFocusAfterMutation";
+import { cn } from "@/lib/utils";
 
 /** What the row shows (and what we announce): a vanished beets item keeps its
  * slot but reads as "(removed track)" when it has no title. */
@@ -1573,35 +1574,46 @@ function PlaylistDetailView({ playlist }: Readonly<{ playlist: PlaylistDetail }>
       {tracks.length === 0 ? (
         <EmptyTracks register={register} />
       ) : (
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead className="w-12 pr-4 text-right">#</TableHead>
-              <TableHead>Title</TableHead>
-              <TableHead className="w-20 text-right">Length</TableHead>
-              <TableHead className="w-28 text-right">
-                <span className="sr-only">Actions</span>
-              </TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {tracks.map((track, index) => (
-              <PlaylistTrackRow
-                key={track.uid}
-                track={track}
-                position={index + 1}
-                isFirst={index === 0}
-                isLast={index === tracks.length - 1}
-                onMove={onMove}
-                onRemove={onRemove}
-                onMatch={onMatch}
-                registerRef={register}
-                plexMiss={track.id != null ? plexMisses.get(track.id) : undefined}
-                notShared={track.id != null ? notShared.get(track.id) : undefined}
-              />
-            ))}
-          </TableBody>
-        </Table>
+        <div className="@container/tracks">
+          <Table className={STACKED_TABLE}>
+            <TableHeader className={STACKED_SUBGRID}>
+              <TableRow className={STACKED_SUBGRID}>
+                {/* While stacked, a column's width comes from its contents, so
+                    the fixed widths step aside; `content-center` stands in for
+                    the cell's `align-middle`, which a grid item ignores. The
+                    Actions header leaves the grid (it is read, not seen) so it
+                    does not claim a track. */}
+                <TableHead className={cn("w-12 pr-4 text-right @max-[28rem]/tracks:w-auto", STACKED_HEAD)}>
+                  #
+                </TableHead>
+                <TableHead className={STACKED_HEAD}>Title</TableHead>
+                <TableHead className={cn("w-20 text-right @max-[28rem]/tracks:w-auto", STACKED_HEAD)}>
+                  Length
+                </TableHead>
+                <TableHead className="w-28 text-right @max-[28rem]/tracks:sr-only">
+                  <span className="sr-only">Actions</span>
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody className={STACKED_SUBGRID}>
+              {tracks.map((track, index) => (
+                <PlaylistTrackRow
+                  key={track.uid}
+                  track={track}
+                  position={index + 1}
+                  isFirst={index === 0}
+                  isLast={index === tracks.length - 1}
+                  onMove={onMove}
+                  onRemove={onRemove}
+                  onMatch={onMatch}
+                  registerRef={register}
+                  plexMiss={track.id != null ? plexMisses.get(track.id) : undefined}
+                  notShared={track.id != null ? notShared.get(track.id) : undefined}
+                />
+              ))}
+            </TableBody>
+          </Table>
+        </div>
       )}
 
       {mergeOpen && (
@@ -1776,6 +1788,26 @@ function ArtworkEditPanel({
   );
 }
 
+// Below 28rem of row (decisions 39, 41 and 125: one threshold for every row in
+// the app) a track's actions take their own line under its title. A table cell
+// cannot leave its column, so in that range the table lays out as a grid: the
+// <table> sets three tracks (#, Title, Length) and thead, tbody and every tr
+// are subgrids of it, so the columns stay aligned down the list as they do in
+// a table, and the actions cell goes to a second line of its own row.
+//
+// The query is `@max-`, so at 28rem and up none of these classes apply and the
+// list keeps the table layout it had. The container is a div around the table:
+// CSS Containment says size containment "has no effect" on a table or any
+// table-internal box (tr, td, tbody), and a container query needs it, so none
+// of them can be the container (measured: each fails even `width >= 0px`). The
+// div's width is the row's: the table is `w-full` and, while stacked, never
+// wider.
+const STACKED_TABLE =
+  "@max-[28rem]/tracks:grid @max-[28rem]/tracks:grid-cols-[auto_minmax(0,1fr)_auto]";
+const STACKED_SUBGRID =
+  "@max-[28rem]/tracks:col-span-full @max-[28rem]/tracks:grid @max-[28rem]/tracks:grid-cols-subgrid";
+const STACKED_HEAD = "@max-[28rem]/tracks:content-center";
+
 interface PlaylistTrackRowProps {
   track: PlaylistTrack;
   position: number;
@@ -1835,7 +1867,11 @@ function NotSharedChipButton({ chip }: Readonly<{ chip: NotSharedChip }>) {
           {/* Capped, unlike the miss badge: an account name can be an email
               of any length, and Badge's `whitespace-nowrap` would widen the
               Title column until the row's actions scroll off (measured at
-              768px). The label truncates; the popover carries it whole.
+              768px). The label is cut to one line; the popover carries it
+              whole. It is clamped rather than `truncate`d, breaking at any
+              character, so the chip can still narrow below its cap: a
+              `nowrap` label made the cap the Title column's minimum (and,
+              on a phone, ran the chip past its cell into Length).
               Badge's outline variant hovers only as a link and keeps the
               browser outline beside its own focus ring, so a button chip
               adds its hover wash and drops the outline; `min-h-6` makes it
@@ -1847,7 +1883,7 @@ function NotSharedChipButton({ chip }: Readonly<{ chip: NotSharedChip }>) {
             className="border-warning text-warning hover:bg-warning/10 max-w-48 min-h-6 shrink-0 text-xs font-normal outline-none"
           >
             <button type="button" aria-describedby={descriptionId}>
-              <span className="truncate">{chip.label}</span>
+              <span className="line-clamp-1 whitespace-normal break-all">{chip.label}</span>
             </button>
           </Badge>
         </PopoverTrigger>
@@ -1986,7 +2022,13 @@ const PlaylistTrackRow = memo(function PlaylistTrackRow({
     !track.available ||
     (plexMiss !== undefined && plexMiss !== "duplicate_collapsed");
   return (
-    <TableRow className={track.available ? undefined : "bg-muted/40"}>
+    <TableRow
+      className={cn(
+        STACKED_SUBGRID,
+        "@max-[28rem]/tracks:items-center",
+        !track.available && "bg-muted/40",
+      )}
+    >
       <TableCell className="text-muted-foreground pr-4 text-right tabular-nums">
         {position}
       </TableCell>
@@ -1997,13 +2039,19 @@ const PlaylistTrackRow = memo(function PlaylistTrackRow({
         <div className="flex min-w-0 flex-col" title={track.source ?? undefined}>
           {/* flex-wrap drops the badges and chips under the title when they
               don't fit beside it, instead of adding their width to the title's.
-              It does not make the title shrink: the cell still takes the full
-              width of the title and of the meta line below (measured: a 475px
-              title stayed whole and set the column), since `truncate` cannot
-              narrow an auto-layout table column. */}
+              The title and the meta line WRAP rather than truncate: `truncate`
+              cannot narrow an auto-layout table column (a 475px title stayed
+              whole and set the column, and the actions scrolled off). Wrapping
+              at any character drops the title's and meta line's share of the
+              column's minimum to one character (the nowrap badges still set
+              theirs), while the preferred width is still the whole line, so a
+              list whose rows all fit is laid out as before. */}
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span
-              className={`min-w-0 truncate font-medium ${track.available ? "" : "text-muted-foreground italic"}`}
+              className={cn(
+                "min-w-0 font-medium whitespace-normal wrap-anywhere",
+                !track.available && "text-muted-foreground italic",
+              )}
             >
               {title}
             </span>
@@ -2052,11 +2100,11 @@ const PlaylistTrackRow = memo(function PlaylistTrackRow({
             {notShared && track.available && <NotSharedChipButton chip={notShared} />}
           </div>
           {showMeta && (
-            <span className="text-muted-foreground truncate text-sm">
+            <span className="text-muted-foreground text-sm whitespace-normal wrap-anywhere">
               {track.artist}
               {track.album && (
                 <>
-                  <span aria-hidden="true"> &middot; </span>
+                  <span aria-hidden="true">{SEGMENT_SEP}</span>
                   {track.album}
                 </>
               )}
@@ -2067,8 +2115,14 @@ const PlaylistTrackRow = memo(function PlaylistTrackRow({
       <TableCell className="text-muted-foreground text-right tabular-nums">
         {formatDuration(track.duration_seconds)}
       </TableCell>
-      <TableCell>
-        <div className="flex items-center justify-end gap-1">
+      {/* While stacked, the actions take the row's second line, starting at
+          the title's edge past the `#` gutter (decision #125; the review and
+          import rows start theirs under the cover). The title cell's bottom
+          padding is the gap above them. Remove gets the same extra space
+          Match… has, but only while stacked: under a thumb it sits next to
+          Move down, and it has no confirm. */}
+      <TableCell className="@max-[28rem]/tracks:col-[2/-1] @max-[28rem]/tracks:row-start-2 @max-[28rem]/tracks:pt-0">
+        <div className="flex items-center justify-end gap-1 @max-[28rem]/tracks:justify-start">
           {canMatch && (
             <Button
               size="sm"
@@ -2104,6 +2158,7 @@ const PlaylistTrackRow = memo(function PlaylistTrackRow({
             ref={(el) => registerRef(`${track.uid}:remove`, el)}
             size="icon-sm"
             variant="ghost"
+            className="@max-[28rem]/tracks:ml-1"
             onClick={() => onRemove(track.uid)}
             aria-label={`Remove ${title}`}
           >
