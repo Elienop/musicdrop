@@ -2882,7 +2882,7 @@ describe("PlaylistDetailPage", () => {
     const name = '<img src="x" onerror="alert(1)">';
     // U+202E (right-to-left override) would mirror the words after it unless
     // the label is isolated.
-    const label = "‮evil";
+    const label = "\u202Eevil";
     renderShared(
       { admin: OK, "7": targetState("partial", 1, [{ item_id: 12, reason: "not_shared" }]) },
       { targets: ["7"], users: [{ ...GEORGE, name, labels: [label] }] },
