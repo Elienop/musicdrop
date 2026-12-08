@@ -925,8 +925,10 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   rules), and CodeMirror's cursor blink, whose speed is an inline style, is paused on its solid
   frame. Measured in the browser with the built rules applied: button 0.15 s, toaster 0.4 s and
   loader 0.2 s transitions all to 0.01 ms, and the focused cursor's `cm-blink` paused. The branch
-  scan then showed only the accepted `docker:S6471`. Still open as its own decision: whether the
-  ESLint gate should mirror these families (see the header of `frontend/eslint.config.js`).
+  scan then showed only the accepted `docker:S6471`. **Mirrored 2026-12-08 on
+  `chore/lint-sonar-26-11`:** the ESLint gate now runs S9383 (`no-floating-promises`) and S7503
+  (`require-await`) on source files, as Sonar does. `css:S9423` is not mirrored: Sonar runs it
+  through stylelint, and this repo has no CSS linter. Why, in `frontend/eslint.config.js`'s header.
 - ~~**Low: "Not shared with 2 accounts" names the accounts only on hover**~~ — **CLOSED
   2026-12-08 on `feat/plex-owner-optional`.** The chip is a button that opens a Popover naming
   each account, so tap and keyboard reach the names; its sentence is the button's description.

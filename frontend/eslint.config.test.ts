@@ -174,6 +174,15 @@ function measure() { return { maxHeight: "596px" }; }
 `;
 
 /**
+ * The two 26.11 shapes, shared by MUST_TRIP (MAIN) and MUST_NOT_TRIP (TEST) so that each pair
+ * differs only in the file's scope. Both are the shapes #278's branch scan actually raised.
+ */
+const FLOATING_PROMISE = `declare const go: (to: string) => void | Promise<void>;
+export function f() { go("/x"); }
+`;
+const ASYNC_WITHOUT_AWAIT = `export const source = async () => [];\n`;
+
+/**
  * One entry per rule enabled in `eslint.config.js`. Keep them in step: a rule added there
  * without a case here is an unproven guard, which is the state this file exists to
  * forbid. `enabledRulesAreAllCovered` below fails if they drift apart.
@@ -184,6 +193,20 @@ const MUST_TRIP: ReadonlyArray<readonly [rule: string, filePath: string, code: s
     "@typescript-eslint/prefer-optional-chain",
     MAIN_FILE,
     `export const f = (a?: { b?: string }) => a && a.b && a.b.length;\n`,
+  ],
+  [
+    // React Router types `navigate` as `void | Promise<void>`; a bare call leaves the promise
+    // half floating. #278 fixed six of these with `void`, which the rule accepts by default.
+    "@typescript-eslint/no-floating-promises",
+    MAIN_FILE,
+    FLOATING_PROMISE,
+  ],
+  [
+    // An async function with nothing to wait for. #278 fixed its one site by dropping
+    // `async` and returning `Promise.resolve([])`.
+    "@typescript-eslint/require-await",
+    MAIN_FILE,
+    ASYNC_WITHOUT_AWAIT,
   ],
   [
     "sonarjs/deprecation",
@@ -401,7 +424,8 @@ test("x", () => { expect([1].length).toBe(0); });\n`,
 /**
  * The other half of the gate. A rule that fires on everything is as useless as one that
  * fires on nothing — it just fails loudly instead of quietly, and the fix is to delete
- * it. These pin the three deliberate narrowings in the config.
+ * it. These pin the config's deliberate narrowings, the Main-only scope of S9383 and S7503
+ * among them.
  */
 const MUST_NOT_TRIP: ReadonlyArray<
   readonly [label: string, ruleFragment: string, filePath: string, code: string]
@@ -554,6 +578,20 @@ export const A = () => <Grid itemRenderer={() => <i />} />;\n`,
     MAIN_FILE,
     `import { waitFor, screen } from "@testing-library/react";
 export const t = async () => { await waitFor(() => screen.getByText("a")); };\n`,
+  ],
+  // Both 26.11 rules are Main scope at Sonar, and raw they fire in the test files (53
+  // times on 2026-12-08). These pin that they stay out of the TEST block.
+  [
+    "no-floating-promises stays out of test files (S9383 is Main scope)",
+    "no-floating-promises",
+    TEST_FILE,
+    FLOATING_PROMISE,
+  ],
+  [
+    "require-await stays out of test files (S7503 is Main scope)",
+    "require-await",
+    TEST_FILE,
+    ASYNC_WITHOUT_AWAIT,
   ],
 ];
 
