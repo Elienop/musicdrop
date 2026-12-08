@@ -925,8 +925,10 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   rules), and CodeMirror's cursor blink, whose speed is an inline style, is paused on its solid
   frame. Measured in the browser with the built rules applied: button 0.15 s, toaster 0.4 s and
   loader 0.2 s transitions all to 0.01 ms, and the focused cursor's `cm-blink` paused. The branch
-  scan then showed only the accepted `docker:S6471`. Still open as its own decision: whether the
-  ESLint gate should mirror these families (see the header of `frontend/eslint.config.js`).
+  scan then showed only the accepted `docker:S6471`. **Mirrored 2026-12-08 on
+  `chore/lint-sonar-26-11`:** the ESLint gate now runs S9383 (`no-floating-promises`) and S7503
+  (`require-await`) on source files, as Sonar does. `css:S9423` is not mirrored: Sonar runs it
+  through stylelint, and this repo has no CSS linter. Why, in `frontend/eslint.config.js`'s header.
 - ~~**Low: "Not shared with 2 accounts" names the accounts only on hover**~~ — **CLOSED
   2026-12-08 on `feat/plex-owner-optional`.** The chip is a button that opens a Popover naming
   each account, so tap and keyboard reach the names; its sentence is the button's description.
@@ -1048,7 +1050,11 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   choice (2026-09-26) while `openapi-typescript` peers `typescript: ^5.x`, so 6 waits with 7.
   Measured: ESLint's core `no-empty-function`, under `sonar-mirror/no-empty-function`, is
   logic-identical in 9.39.5 and 10.15.0. UNMEASURED: the rules driven by the TypeScript checker
-  (`prefer-optional-chain`, S6582's contextual-type arms) across 5.9 and 6.0. Not re-read at
+  (`prefer-optional-chain`, S6582's contextual-type arms) across 5.9 and 6.0, and since
+  `chore/lint-sonar-26-11` `no-floating-promises` (S9383) and `require-await` (S7503), whose
+  verdict is the checker's promise-like test. Their lib half was diffed 2026-12-08: no ES or DOM
+  method declared in both libs changes between returning a Promise and not (a line-based parse,
+  so multi-line signatures are not covered). The checker itself is unmeasured. Not re-read at
   analyzer 14.3: the S6819, S6478, S9020, S7780 and S6481 decorators, nor the two
   deliberately-off notes (S7755, S6479); S6582's and S1186's were, and match. Minified ids change
   between builds, so re-read them by logic, not by name. Recorded, not built.

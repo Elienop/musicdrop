@@ -9,22 +9,33 @@
 // only by the server-side scan after the code was written, reviewed three times, and
 // browser-verified.
 //
-// The selection rule, and the reason there is no `recommended` preset below: with one
-// carve-out, every rule here maps to a Sonar rule this project has actually violated and
-// fixed — 27 rules covering 25 of the 27 JS/TS families (769 resolved issues) that the
-// programme cleared, the counts differing because S1082 is a union of two ESLint rules —
-// and `main` currently sits at 0 open issues, so each one is a regression guard rather
-// than a new opinion. Turning on a preset would flag code nobody has agreed to change and
-// would make the gate impossible to land.
+// The selection rule, and the reason there is no `recommended` preset below: every rule
+// here maps to a Sonar rule this project has actually violated and fixed. 29 rules: 26
+// cover 25 of the 27 JS/TS families (769 resolved issues) that the programme cleared
+// (S1082 is a union of two ESLint rules), and three are the carve-outs below. `main`
+// currently sits at 0 open issues, so each one is a regression guard rather than a new
+// opinion. Turning on a preset would flag code nobody has agreed to change and would make
+// the gate impossible to land.
 //
-// The carve-out is `sonarjs/no-alphabetical-sort` (S2871): raised and fixed on a feature
-// branch, never on `main`, so the server reports 0 of them ever. BACKLOG says why.
+// The carve-outs are three families the server has never raised on `main`, so it reports
+// 0 of them ever. `sonarjs/no-alphabetical-sort` (S2871) was raised and fixed on a feature
+// branch before its code could reach `main` (BACKLOG says why). SonarQube 26.11's
+// `@typescript-eslint/no-floating-promises` (S9383) and `@typescript-eslint/require-await`
+// (S7503) are different: they arrived with the server's 2026-11-19 update, after `main`'s
+// last analysis (2026-09-11), so #278's branch scan was the first to run them, on code
+// already on `main`, and #278 fixed it before merging (6 and 1 issues). A branch project
+// is deleted after its scan, so re-derive those from the fix diff, `git show 3f661c9e`.
+// The same update added `css:S9423` ("!important" should not be used, 4 issues on that
+// branch), which is not mirrored: the analyzer runs a decorated copy of stylelint's
+// `declaration-no-important` for it, and this repo runs no CSS linter.
 //
 // Re-derive those numbers rather than quoting them; they move whenever a family is
 // cleared or regrows. The rule count is the one nothing re-runs — `eslint.config.test.ts`
-// pins coverage, never arity — so it went stale once already:
+// pins coverage, never arity — so it went stale once already. Count it through the config
+// API, from `frontend/`; a grep for `"error"` lines double-counts the rules repeated in the
+// `eslint.config.js` block and misses the array-form entries, and agreed only by accident:
 //
-//   grep -cP '^\s*"[^"]+": "error"' frontend/eslint.config.js
+//   node -e 'const {ESLint}=require("eslint");const e=new ESLint();Promise.all(["src/App.tsx","src/App.test.tsx"].map(f=>e.calculateConfigForFile(f))).then(cs=>console.log(new Set(cs.flatMap(c=>Object.entries(c.rules).filter(([,v])=>v[0]>0).map(([k])=>k))).size))'
 //
 // The Sonar side needs the server's token:
 //
@@ -56,7 +67,7 @@
 // decorator note below cites. `decorated` means the ESLint rule is wrapped, merged, or
 // both, and "wrapped" spans everything from a cosmetic message rewrite to a type-directed
 // suppression that changes which lines report. So the label alone settles nothing: read
-// the decorator body. Nine of the families pinned here are `decorated`:
+// the decorator body. Eleven of the families pinned here are `decorated`:
 //
 //   S6819  prefer-tag-over-role         -> wrapped below, faithfully (one of nine arms)
 //   S1082  mouse-events-a11y            -> a UNION of two rules; both enabled
@@ -66,14 +77,16 @@
 //   S6481  jsx-no-constructed-context-values -> raw is FAITHFUL; only message text changes
 //   S9020  prefer-find-by               -> run RAW, minus the three settings mirrored below
 //   S6582  prefer-optional-chain        -> run RAW; Sonar adds six suppression arms
+//   S9383  no-floating-promises         -> run RAW; Sonar adds one suppression arm, unported
+//   S7503  require-await                -> raw is FAITHFUL; decorator only merges `meta`
 //   S7755  prefer-at                    -> NOT ENABLED, see the "deliberately off" note
 //
 // The minified ids in these notes (`B$n`, `_0o`, `Wia` and the rest) are analyzer 13.4's
 // `server.cjs` names. Ids change between analyzer builds, so at another version find a
 // decorator by its logic, not its name. Only S6582's and S1186's decorators, with the
 // helpers they call, were re-read at 14.3 (2026-12-07): both match 13.4 token for token
-// apart from the names, and their notes give the 14.3 names too. The others have not been
-// re-read at 14.3.
+// apart from the names, and their notes give the 14.3 names too. S9383's and S7503's are
+// new in 14.3 and were read there (2026-12-08). The others have not been re-read at 14.3.
 //
 // The two that stay knowingly unmirrored are S6582 and S9020, and the earlier summary of
 // both was wrong, so here is what the bundle actually says.
@@ -218,17 +231,18 @@ const { getProp, getLiteralPropValue } = jsxAstUtils;
 // shadcn primitives nobody here hand-edits.
 //
 // Mirroring that split is what keeps this config honest. Without it the gate fails on
-// 19 findings that Sonar is not merely tolerating but is incapable of raising — 15
-// `no-clear-text-protocols` on the `http://plex:PORT` and `http://slskd:PORT` fixtures in
-// the settings-panel tests, and 4 `prefer-read-only-props` on test-local prop types — and
-// a gate that reports what the thing it mirrors cannot report is a different gate wearing
-// its name. (Not localhost: the rule's own SAFE_HOSTS exempts loopback, which is why
+// findings that Sonar is not merely tolerating but is incapable of raising: 19 when the
+// split was made (15 `no-clear-text-protocols` on the `http://plex:PORT` and
+// `http://slskd:PORT` fixtures in the settings-panel tests, 4 `prefer-read-only-props` on
+// test-local prop types), and 87 on 2026-12-08, 53 of them the two 26.11 rules. A gate
+// that reports what the thing it mirrors cannot report is a different gate wearing its
+// name. (Not localhost: the rule's own SAFE_HOSTS exempts loopback, which is why
 // production code is clean on both sides.)
 //
-// Scopes were read per rule from `api/rules/show`, not guessed: of the 19 enabled below,
-// 16 are MAIN and THREE are TEST — S9020, S5906 and S5976. That is not deducible from the
-// names, which is the whole reason the split is per-rule; `no-clear-text-protocols` fires
-// only on test fixtures here and is still MAIN.
+// Scopes were read per rule from `api/rules/show`, not guessed: the TEST block holds the
+// only three TEST-scope rules, S9020, S5906 and S5976, and every other rule is MAIN. That
+// is not deducible from the names, which is the whole reason the split is per-rule;
+// `no-clear-text-protocols` fires only on test fixtures here and is still MAIN.
 // Both globs are `**`, matching `sonar.sources=.`, and the narrowing is expressed ONLY as
 // `ignores`. An earlier version listed `src/**` plus `vite.config.ts` and `vitest.config.ts`
 // by name, which is the same shape as an allowlist of directories and fails the same way:
@@ -658,6 +672,23 @@ export default defineConfig(
         "error",
         { allow: ["arrowFunctions", "constructors", "private-constructors"] },
       ],
+      // S9383 — 6 issues, raised only by #278's branch scan (carve-outs, header). Run RAW
+      // with no options, as the analyzer passes none (`S9383.class` is a bare
+      // `MainFileCheck`), so typescript-eslint's defaults apply on both sides, `ignoreVoid`
+      // among them: `void navigate(...)` is how #278 fixed all six. Sonar also runs it on
+      // `.js`; this block is `.ts`/`.tsx` only, which is narrower and so safe. Sonar's
+      // decorator (`yrc` at analyzer 14.3) adds ONE suppression arm, not ported: it drops a
+      // `floatingUselessRejectionHandlerVoid` report (`…Handler` without `ignoreVoid`) when
+      // the statement's OUTERMOST call is `.catch(h)` or `.then(_, h)` and `h`'s type is
+      // exactly `any`, so `p.catch(h).finally(f)` is still reported there. The raw rule
+      // reports the suppressed shape and Sonar does not, so it is a KNOWN over-fire. Nothing
+      // in the tree has it today; if it ever fires, add the arm here, as for S6819, not a
+      // disable comment at the call site.
+      "@typescript-eslint/no-floating-promises": "error",
+      // S7503 — 1 issue, raised only by #278's branch scan. Main scope and `.ts`/`.tsx` only
+      // at Sonar, which is this block. Its decorator (`t0l` at 14.3) only merges `meta`, so
+      // the raw rule is FAITHFUL; it takes no options and the analyzer passes none.
+      "@typescript-eslint/require-await": "error",
 
       // --- sonarjs twins, highest-volume first ------------------------------
       "sonarjs/deprecation": "error", // S1874 — 411 issues, REGREW in #200
