@@ -119,23 +119,36 @@ export function FindMusicPage() {
       {/* Two columns only while Downloads is there: a column reserved for it
           and left empty gave the banner, the search box and the results three
           different right edges. 24rem is the app's side column (`w-96`, the
-          artist and album pages); at 20rem every download row stacked. */}
+          artist and album pages); at 20rem every download row stacked.
+          At xl the search box has the first row to itself and Downloads starts
+          on the second, beside the results, so SONGS and DOWNLOADS and their
+          two lists share one top edge (owner, 2026-12-08: Downloads started
+          level with the search box, 4 px off the results list). There the left
+          column's wrapper is `contents`, so its two children are grid rows; below
+          xl it keeps their 24 px gap, and the grid's 32 px comes before
+          Downloads. */}
       <div
         className={cn(
           "grid gap-8",
-          configured && "xl:grid-cols-[minmax(0,1fr)_24rem] xl:items-start",
+          configured && "xl:grid-cols-[minmax(0,1fr)_24rem] xl:items-start xl:gap-y-6",
         )}
       >
-        <div className="flex min-w-0 flex-col gap-6">
+        <div className={cn("flex min-w-0 flex-col gap-6", configured && "xl:contents")}>
           <SearchForm query={q} busy={search.isFetching} onSearch={handleSearch} />
-          <YoutubeMusicResults
-            q={q}
-            search={search}
-            canAdd={configured}
-            hintId={needsSetup ? SETUP_HINT_ID : undefined}
-          />
+          <div className={cn("min-w-0", configured && "xl:col-start-1 xl:row-start-2")}>
+            <YoutubeMusicResults
+              q={q}
+              search={search}
+              canAdd={configured}
+              hintId={needsSetup ? SETUP_HINT_ID : undefined}
+            />
+          </div>
         </div>
-        {configured && <YubalDownloads />}
+        {configured && (
+          <div className="min-w-0 xl:col-start-2 xl:row-start-2">
+            <YubalDownloads />
+          </div>
+        )}
       </div>
     </PageBody>
   );
