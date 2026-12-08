@@ -16,6 +16,9 @@ vi.mock("@/pages/settings/ArtistArtPanel", () => ({
 vi.mock("@/components/settings/PlexSettingsPanel", () => ({
   PlexSettingsPanel: () => <div data-testid="plex-panel" />,
 }));
+vi.mock("@/components/settings/YubalPanel", () => ({
+  YubalPanel: () => <div data-testid="yubal-panel" />,
+}));
 vi.mock("@/components/settings/SlskdPanel", () => ({
   SlskdPanel: () => <div data-testid="slskd-panel" />,
 }));
@@ -45,9 +48,13 @@ describe("settings section pages", () => {
     expect(screen.getByTestId("artist-art-panel")).toBeInTheDocument();
   });
 
-  test("integrations hosts plex only", () => {
+  test("integrations hosts plex, then yubal", () => {
     render(<SettingsIntegrationsPage />);
-    expect(screen.getByTestId("plex-panel")).toBeInTheDocument();
+    const plex = screen.getByTestId("plex-panel");
+    const yubal = screen.getByTestId("yubal-panel");
+    expect(
+      plex.compareDocumentPosition(yubal) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     expect(screen.queryByTestId("slskd-panel")).toBeNull();
   });
 

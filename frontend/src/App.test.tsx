@@ -215,7 +215,7 @@ describe("App shell", () => {
     ).toBeInTheDocument();
   });
 
-  test("sidebar nav: Overview/Artists/Browse + Review/Add from folder; no Albums, no dead slots", async () => {
+  test("sidebar nav: Overview/Artists/Browse + Find music/Review/Add from folder; no Albums, no dead slots", async () => {
     server.use(...idleShellHandlers());
     renderShell();
 
@@ -239,10 +239,12 @@ describe("App shell", () => {
     expect(
       screen.queryByRole("link", { name: "Albums" }),
     ).not.toBeInTheDocument();
-    // Find music / Downloads are designed slots, NOT rendered until they ship.
-    expect(
-      screen.queryByRole("link", { name: /find music/i }),
-    ).not.toBeInTheDocument();
+    // Find music is live. Downloads is a designed slot with no route, so it is
+    // NOT rendered (no dead link): yubal's downloads list on Find music.
+    expect(screen.getByRole("link", { name: "Find music" })).toHaveAttribute(
+      "href",
+      "/find",
+    );
     expect(
       screen.queryByRole("link", { name: /downloads/i }),
     ).not.toBeInTheDocument();
