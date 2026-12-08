@@ -809,6 +809,31 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     pushed into the query. A trailing `#` does NOT retarget it (the route lands before the
     fragment), unlike slskd's f-string. No credential goes out (yubal has none), and after the
     fix round the Test button reports only whether the body was `{"status":"healthy"}`.
+  - **From the S2 (frontend) seats, 2026-12-08, recorded not built:**
+    - **"Sent" lives only as long as the row.** Back to a cached search, a new search or a reload
+      shows Add again on something already sent, so a double send is possible; and a send that
+      later fails cannot be re-added without a reload. Fix shape: match the result's `link` with
+      `YubalJob.url` and show that job's state on the result row. It shares the row-state slot
+      with S3's "In your library", so design them together. Unconfirmed: that yubal stores the
+      URL exactly as sent (our own model's doc says so; yubal's normalisation was not read).
+    - **yubal's downloads are not in the Activity popover.** The design guide (§2) has the
+      Downloads feed as one more row source there; running downloads are invisible outside
+      `/find`. Shape to copy: `acquisitionRow` (`frontend/src/api/useActivity.ts:163`, used at
+      `:371`) over `useYubalJobs`.
+    - **A failed list read hides the list.** One failed poll mid-download replaces every row with
+      the error line until Retry; TanStack keeps the old data, so showing it under the line is a
+      rendering change.
+    - **Downloads scroll out of sight**: on a phone they start about 1.6 screens down (10
+      results), and at `xl` the side column scrolls away by Albums. A sticky column would need
+      its own scroll, because the list is uncapped (yubal keeps up to 200 jobs).
+    - **Uneven middot spacing on one line, app-wide.** `AlbumRow` puts its own `·` between
+      subtitle and meta with `gap-x-2` (8 px each side, `AlbumRow.tsx:102-113`), while text
+      inside a slot uses `SEGMENT_SEP` (`" · "`, `lib/format.ts:28`), so "Royel Otis ·
+      hickey · 2:25" spaces its two dots differently. Seen on Review's bank rows too. A shared
+      component change, so its own slice.
+    - **Unmeasured:** a long pasted query with no spaces in the shared `EmptyState` ("No results
+      for “q”") may overflow on a phone; and YouTube Music returning one `videoId` twice would give
+      duplicate React keys (rows are keyed by link).
 
 - ~~**Medium: a share-restricted Plex account fails the whole playlist sync instead of getting the
   tracks it can see**~~ — **CLOSED 2026-12-07 on `fix/plex-restricted-account-sync`.** Each target
