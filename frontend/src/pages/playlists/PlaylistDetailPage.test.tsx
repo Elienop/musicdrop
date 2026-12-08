@@ -11,6 +11,7 @@ import { delay, http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 
 import { PlaylistDetailPage } from "@/pages/playlists/PlaylistDetailPage";
+import { containerQueryVariants, unwiredContainerQueries } from "@/test/containerQuery";
 import { renderWithProviders } from "@/test/render";
 import { server } from "@/test/msw-server";
 
@@ -2588,7 +2589,9 @@ describe("PlaylistDetailPage", () => {
     // Names fall back to an email. Badge is `whitespace-nowrap`, so an uncapped
     // chip widened the Title column past a 768px viewport (377px of chip in a
     // 242px column) and the row's actions scrolled off. jsdom has no layout,
-    // so the cap and the truncation are pinned as the classes that make them.
+    // so the cap and the one-line cut are pinned as the classes that make them.
+    // The cut is a clamp that may break anywhere, not `truncate`: a `nowrap`
+    // label makes the cap the Title column's minimum width.
     const name = "christopher.montgomery-wellington@example.com";
     renderShared(
       {
@@ -2600,7 +2603,7 @@ describe("PlaylistDetailPage", () => {
 
     const hidden = within(await screen.findByRole("row", { name: /Hidden/ }));
     const words = await hidden.findByText(`Not shared with ${name}`);
-    expect(words).toHaveClass("truncate");
+    expect(words).toHaveClass("line-clamp-1", "whitespace-normal", "break-all");
     const badge = badgeOf(words);
     expect(badge).toHaveClass("max-w-48");
     // The full words are kept where truncation can't reach them: the chip's
@@ -4002,6 +4005,39 @@ describe("PlaylistDetailPage", () => {
       const active = document.activeElement as HTMLElement | null;
       expect(active?.textContent ?? "").toContain("No tracks yet");
     });
+  });
+
+  test("each row's controls keep their reading order, and the stacked layout names a real container", async () => {
+    server.use(
+      http.get(BASE, () =>
+        HttpResponse.json(detail([pendingTrack("p1", "Ghosted"), track(2, "Beta")])),
+      ),
+    );
+    renderWithProviders(<PlaylistDetailPage />, {
+      route: `/playlists/${ID}`,
+      path: "/playlists/:playlistId",
+    });
+    await screen.findByText("Beta");
+    // On a phone the actions move to their own line by CSS alone; the DOM, and
+    // so the tab order and what a screen reader reads, must not move with them.
+    const rows = screen.getAllByRole("row").slice(1); // drop the header row
+    expect(
+      rows.map((row) =>
+        within(row)
+          .getAllByRole("button")
+          .map((button) => button.getAttribute("aria-label")),
+      ),
+    ).toEqual([
+      ["Match Ghosted", "Move Ghosted up", "Move Ghosted down", "Remove Ghosted"],
+      ["Move Beta up", "Move Beta down", "Remove Beta"],
+    ]);
+    // Wiring only, not layout (jsdom lays nothing out): the stacked variants
+    // exist, and each names a container an ancestor declares. A renamed
+    // container would apply none of them, silently, and the list would scroll
+    // sideways on a phone again.
+    const scope = screen.getByRole("table").parentElement as HTMLElement;
+    expect(containerQueryVariants(scope)).not.toEqual([]);
+    expect(unwiredContainerQueries(scope)).toEqual([]);
   });
 
   test("moving a track to the end keeps focus on its enabled reorder button", async () => {
