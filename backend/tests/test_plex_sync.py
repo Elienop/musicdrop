@@ -2373,7 +2373,9 @@ def test_an_id_no_account_has_fails_that_target_and_reaches_nobody(
 ) -> None:
     # "admin" as a USER id (a hand-edited record) would find a friend titled
     # "Admin" through plexapi's lookup. No account has that id, so the target
-    # fails with the account error, on the sync and on the delete alike.
+    # fails with the account error. The delete half asks for "999" with a friend
+    # TITLED "999" holding a copy, so plexapi's title-first lookup would reach it
+    # and delete that friend's copy; by exact id nobody is reached.
     server = _library(10)
     admins_namesake = server.add_friend("444", title="Admin")
     assert admins_namesake.id == 444
@@ -2384,7 +2386,9 @@ def test_an_id_no_account_has_fails_that_target_and_reaches_nobody(
     assert states["admin"].status == "failed"
     assert states["admin"].error == "Couldn't sync to this Plex account."
     assert "444" not in server.users
-    copy = _marked(server.switchUser("444").createPlaylist("Mix", items=[FakeTrack(10, ["/m/10"])]))
+    namesake_999 = server.add_friend("555", title="999")
+    assert namesake_999.id == 555
+    copy = _marked(server.switchUser("555").createPlaylist("Mix", items=[FakeTrack(10, ["/m/10"])]))
     results = sync.delete_playlist_on_targets(CONFIG, {"999": None}, playlist_id="p1")
     assert results == {"999": "failed"}
     assert copy.deleted is False
