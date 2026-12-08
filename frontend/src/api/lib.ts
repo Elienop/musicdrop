@@ -55,6 +55,72 @@ export function unwrap<T>(
   return result.data;
 }
 
+/** The server's OWN refusal sentence out of an error body — the `{detail:
+ * "..."}` shape and nothing else. Null for every other shape, so the caller
+ * keeps its generic copy.
+ *
+ * Narrower than `detailMessage`. A route that takes a body or a bounded query
+ * can answer with FastAPI's OWN validation 422, whose `detail` is an array of
+ * validator objects. `detailMessage` reads that array's first `msg`, which is
+ * machine copy ("Input should be a valid string", "String should have at most
+ * 4096 characters") — accurate, and not a sentence anyone wrote for a person.
+ * The shape IS the test: only our guards and routes send a string.
+ *
+ * Every 422 arm in `useImport` goes through here, so one body shape can never
+ * be user copy on one route and machine copy on its sibling; `unwrapLine`
+ * below reads every failure of the Find music and yubal routes through it.
+ *
+ * Blankness stays `detailMessage`'s rule (a whitespace detail is no detail)
+ * rather than a second copy of it here. */
+export function ourRefusalSentence(body: unknown): string | null {
+  if (body === null || typeof body !== "object" || !("detail" in body)) {
+    return null;
+  }
+  return typeof (body as { detail: unknown }).detail === "string"
+    ? detailMessage(body)
+    : null;
+}
+
+/** `unwrap`, for routes whose every failure carries one line for the user in
+ * `detail` (the Find music and yubal routes: 409 not set up, 502 upstream
+ * failed). A failure throws an Error whose message is that line, or `fallback`
+ * when there is none: a proxy's bodyless 502, an HTML error page, FastAPI's own
+ * validation array, or no response at all. So a caller can always show
+ * `error.message` and never shows a raw status or an empty line.
+ *
+ * The app already has the inline form of this: after the `await`,
+ * `throw new Error(detailMessage(error) ?? fallback)` (`usePlaylistImport.ts`
+ * `fetchPlexPlaylists`, and more). This helper exists for the one arm that
+ * idiom cannot reach: a request that fails outright (server down, network
+ * gone) rejects before any line after the `await` runs, so the page would show
+ * the browser's own "Failed to fetch". Here it becomes `fallback`, the original
+ * kept as `cause`. An `UnauthenticatedError` passes through untouched: the
+ * query client's retry policy and the sign-in bounce both read its class.
+ *
+ * It reads `detail` with `ourRefusalSentence`, not `detailMessage`, and on these
+ * routes the difference shows in one case only: a search query that
+ * JavaScript's `trim` keeps and pydantic's `strip_whitespace` empties gets
+ * FastAPI's own 422, and the page shows `fallback` rather than "String should
+ * have at least 1 character". Measured 2026-12-08: U+0085 (NEXT LINE) is one,
+ * from a hand-typed `?q=%C2%85`; U+001C–U+001F are not (pydantic keeps them,
+ * though Python's `str.strip` would not). */
+export async function unwrapLine<T>(
+  request: Promise<{ data?: T; error?: unknown; response: Response }>,
+  fallback: string,
+): Promise<T> {
+  let result: { data?: T; error?: unknown; response: Response };
+  try {
+    result = await request;
+  } catch (error) {
+    if (error instanceof UnauthenticatedError) throw error;
+    throw new Error(fallback, { cause: error });
+  }
+  if (!result.response.ok) {
+    throw new Error(ourRefusalSentence(result.error) ?? fallback);
+  }
+  return unwrap(result, fallback);
+}
+
 /** Read FastAPI's `{ "detail": ... }` error body, falling back to the
  * caller's generic message when the response has no usable detail. Delegates
  * to `detailMessage` so both helpers unwrap the same shapes (string, the 422

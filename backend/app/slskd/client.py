@@ -15,8 +15,10 @@ def check(base_url: str, token: str) -> str:
 
     Hits ``/api/v0/application/version`` with the ``X-API-Key`` header and returns
     the reported version string. Raises ``httpx.HTTPStatusError`` on a non-2xx
-    (401/403 = a bad API key) and ``httpx.RequestError`` when the server is
-    unreachable — the service layer turns both into a friendly result.
+    (401/403 = a bad API key), ``httpx.RequestError`` when the server is
+    unreachable, and ``httpx.InvalidURL`` or idna's ``ValueError`` for a base URL
+    httpx cannot build a request for — the service layer turns each into a
+    friendly result.
     """
     response = httpx.get(
         f"{base_url}/api/v0/application/version",

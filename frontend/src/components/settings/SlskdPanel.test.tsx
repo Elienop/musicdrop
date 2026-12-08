@@ -71,7 +71,70 @@ describe("SlskdPanel", () => {
     server.use(http.get(SETTINGS, () => new HttpResponse(null, { status: 500 })));
     renderWithProviders(<SlskdPanel />);
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toBe("Couldn’t load slskd settings.");
+    expect(alert).toHaveTextContent("Couldn’t load slskd settings.");
+  });
+
+  test("a settings read that fails offers Retry, which reads them again", async () => {
+    let reads = 0;
+    server.use(
+      http.get(SETTINGS, () => {
+        reads += 1;
+        return reads === 1
+          ? new HttpResponse(null, { status: 500 })
+          : HttpResponse.json(settings({ base_url: "http://slskd:5030", has_token: true }));
+      }),
+    );
+    renderWithProviders(<SlskdPanel />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn’t load slskd settings.");
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("button", { name: "Save" })).toBeInTheDocument();
+    expect(reads).toBe(2);
+  });
+
+  // aria-disabled while pending, not disabled: a disabled button drops
+  // keyboard focus to <body>. A second press sends nothing more.
+  test("Save and Test keep keyboard focus while they run, and a second press sends nothing", async () => {
+    let saves = 0;
+    let tests = 0;
+    let releaseSave = () => {};
+    let releaseTest = () => {};
+    server.use(
+      http.get(SETTINGS, () => HttpResponse.json(settings({ base_url: "http://slskd:5030", has_token: true }))),
+      http.put(SETTINGS, async () => {
+        saves += 1;
+        await new Promise<void>((resolve) => {
+          releaseSave = resolve;
+        });
+        return HttpResponse.json(settings({ base_url: "http://slskd:5030", has_token: true }));
+      }),
+      http.post(TEST_URL, async () => {
+        tests += 1;
+        await new Promise<void>((resolve) => {
+          releaseTest = resolve;
+        });
+        return HttpResponse.json({ ok: true, version: null, error: null });
+      }),
+    );
+    renderWithProviders(<SlskdPanel />);
+    const user = userEvent.setup();
+    const save = await screen.findByRole("button", { name: "Save" });
+    await user.click(save);
+    await waitFor(() => expect(save).toHaveAttribute("aria-disabled", "true"));
+    expect(save).toHaveFocus();
+    await user.keyboard("{Enter}");
+    releaseSave();
+    await screen.findByText("slskd settings saved.");
+    expect(saves).toBe(1);
+
+    const testButton = screen.getByRole("button", { name: "Test connection" });
+    await user.click(testButton);
+    await waitFor(() => expect(testButton).toHaveAttribute("aria-disabled", "true"));
+    expect(testButton).toHaveFocus();
+    await user.keyboard("{Enter}");
+    releaseTest();
+    expect(await screen.findByText("Connected to slskd.")).toBeInTheDocument();
+    expect(tests).toBe(1);
   });
 
   test("renders a real h2 heading (not a CardTitle div)", async () => {

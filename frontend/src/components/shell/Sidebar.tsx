@@ -21,6 +21,7 @@ import {
   Back,
   Browse,
   Duplicates,
+  FindMusic,
   Forward,
   Overview,
   Playlists,
@@ -34,12 +35,12 @@ import { HealthStatus } from "@/components/shell/Topbar";
 import { cn } from "@/lib/utils";
 
 /** Concept names a nav item can carry — keys into NAV_ICONS (one concept =
- * one icon, mirroring @/components/icons). Extended with "FindMusic" and
- * "Downloads" when the slskd project renders those slots. */
+ * one icon, mirroring @/components/icons). */
 export type NavConcept =
   | "Overview"
   | "Artists"
   | "Browse"
+  | "FindMusic"
   | "Review"
   | "AddFromFolder"
   | "Playlists"
@@ -59,11 +60,11 @@ export interface NavSection {
 
 /**
  * The sidebar data model (spec §1), shared with MobileNav. Find music
- * (`/find`) and Downloads (`/downloads`) are designed Acquire slots the
- * slskd project will add ABOVE Review — they are NOT rendered until their
- * routes exist (no dead links):
+ * (`/find`) is live, at the top of Acquire: it searches YouTube Music and
+ * sends what you add to yubal. The Downloads slot (`/downloads`) stays
+ * UNRENDERED, with no route and so no dead link: yubal's downloads are listed
+ * on the Find music page itself, beside its results.
  *
- *   { concept: "FindMusic", label: "Find music", to: "/find" }
  *   { concept: "Downloads", label: "Downloads", to: "/downloads" }
  */
 export const NAV_SECTIONS: NavSection[] = [
@@ -78,6 +79,7 @@ export const NAV_SECTIONS: NavSection[] = [
   {
     label: "Acquire",
     items: [
+      { concept: "FindMusic", label: "Find music", to: "/find" },
       { concept: "Review", label: "Review", to: "/review" },
       { concept: "AddFromFolder", label: "Add from folder", to: "/import" },
     ],
@@ -98,6 +100,7 @@ export const NAV_ICONS: Record<NavConcept, AppIcon> = {
   Overview,
   Artists,
   Browse,
+  FindMusic,
   Review,
   AddFromFolder,
   Playlists,

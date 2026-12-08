@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 
-import { detailMessage, errorDetail, unwrap } from "@/api/lib";
+import { UnauthenticatedError } from "@/api/authStore";
+import { detailMessage, errorDetail, unwrap, unwrapLine } from "@/api/lib";
 
 /** A minimal Response-like whose `json()` yields `body`. */
 function jsonRes(body: unknown): Response {
@@ -129,5 +130,50 @@ describe("unwrap", () => {
       "boom",
     );
     expect(() => unwrap({ data: null, response: okRes(true) }, "boom")).toThrow("boom");
+  });
+});
+
+describe("unwrapLine", () => {
+  test("returns the data on a 2xx result", async () => {
+    const value = { id: 7 };
+    await expect(
+      unwrapLine(Promise.resolve({ data: value, response: okRes(true) }), "fallback"),
+    ).resolves.toBe(value);
+  });
+
+  test("a failure with our own line throws that line", async () => {
+    await expect(
+      unwrapLine(
+        Promise.resolve({ error: { detail: "yubal isn’t set up." }, response: okRes(false) }),
+        "fallback",
+      ),
+    ).rejects.toThrow("yubal isn’t set up.");
+  });
+
+  // The arm the inline `detailMessage(error) ?? fallback` idiom cannot reach:
+  // the request rejects, so nothing after the await ever runs.
+  test("a request that fails outright throws the fallback, never the browser's words", async () => {
+    const offline = new TypeError("Failed to fetch");
+    const thrown = await unwrapLine(Promise.reject(offline), "fallback").catch(
+      (error: unknown) => error,
+    );
+    expect(thrown).toBeInstanceOf(Error);
+    expect((thrown as Error).message).toBe("fallback");
+    expect((thrown as Error).cause).toBe(offline);
+  });
+
+  test("an expired session passes through as itself", async () => {
+    const expired = new UnauthenticatedError();
+    await expect(unwrapLine(Promise.reject(expired), "fallback")).rejects.toBe(expired);
+  });
+
+  // FastAPI's own 422 is machine copy, not a line written for a person.
+  test("FastAPI's validation array throws the fallback", async () => {
+    const body = {
+      detail: [{ type: "string_too_short", loc: ["query", "q"], msg: "String should have at least 1 character" }],
+    };
+    await expect(
+      unwrapLine(Promise.resolve({ error: body, response: okRes(false) }), "fallback"),
+    ).rejects.toThrow(/^fallback$/);
   });
 });

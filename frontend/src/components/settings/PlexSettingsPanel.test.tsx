@@ -32,6 +32,69 @@ describe("PlexSettingsPanel", () => {
     server.use(http.get(SECTIONS, () => HttpResponse.json({ sections: [] })));
   });
 
+  test("a settings read that fails offers Retry, which reads them again", async () => {
+    let reads = 0;
+    server.use(
+      http.get(SETTINGS, () => {
+        reads += 1;
+        return reads === 1
+          ? new HttpResponse(null, { status: 500 })
+          : HttpResponse.json(settings({ base_url: "http://plex:32400", has_token: true }));
+      }),
+    );
+    renderWithProviders(<PlexSettingsPanel />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load Plex settings.");
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("button", { name: "Save" })).toBeInTheDocument();
+    expect(reads).toBe(2);
+  });
+
+  // aria-disabled while pending, not disabled: a disabled button drops
+  // keyboard focus to <body>. A second press sends nothing more.
+  test("Save and Test keep keyboard focus while they run, and a second press sends nothing", async () => {
+    let saves = 0;
+    let tests = 0;
+    let releaseSave = () => {};
+    let releaseTest = () => {};
+    server.use(
+      http.get(SETTINGS, () => HttpResponse.json(settings({ base_url: "http://plex:32400", has_token: true }))),
+      http.put(SETTINGS, async () => {
+        saves += 1;
+        await new Promise<void>((resolve) => {
+          releaseSave = resolve;
+        });
+        return HttpResponse.json(settings({ base_url: "http://plex:32400", has_token: true }));
+      }),
+      http.post(TEST_URL, async () => {
+        tests += 1;
+        await new Promise<void>((resolve) => {
+          releaseTest = resolve;
+        });
+        return HttpResponse.json({ ok: true, server_name: null, error: null });
+      }),
+    );
+    renderWithProviders(<PlexSettingsPanel />);
+    const user = userEvent.setup();
+    const save = await screen.findByRole("button", { name: "Save" });
+    await user.click(save);
+    await waitFor(() => expect(save).toHaveAttribute("aria-disabled", "true"));
+    expect(save).toHaveFocus();
+    await user.keyboard("{Enter}");
+    releaseSave();
+    await screen.findByText("Plex settings saved.");
+    expect(saves).toBe(1);
+
+    const testButton = screen.getByRole("button", { name: "Test connection" });
+    await user.click(testButton);
+    await waitFor(() => expect(testButton).toHaveAttribute("aria-disabled", "true"));
+    expect(testButton).toHaveFocus();
+    await user.keyboard("{Enter}");
+    releaseTest();
+    expect(await screen.findByText("Connected to Plex.")).toBeInTheDocument();
+    expect(tests).toBe(1);
+  });
+
   test("renders a real h2 heading (not a CardTitle div)", async () => {
     server.use(http.get(SETTINGS, () => HttpResponse.json(settings())));
     renderWithProviders(<PlexSettingsPanel />);

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { client } from "@/api/client";
-import { detailMessage, unwrap } from "@/api/lib";
+import { detailMessage, ourRefusalSentence, unwrap } from "@/api/lib";
 import type { components } from "@/api/schema";
 
 /** Job state + live feed as returned by `GET /api/import/{job_id}` (generated). */
@@ -109,32 +109,6 @@ export class ImportStartRejectedError extends Error {
     super(message);
     this.name = "ImportStartRejectedError";
   }
-}
-
-/** The server's OWN refusal sentence out of an error body — the `{detail:
- * "..."}` shape and nothing else. Null for every other shape, so the caller
- * keeps its generic copy.
- *
- * Narrower than `detailMessage`, and only the 422 arm needs it. `POST
- * /acquisition/inbox/items/import` and `POST /api/import` both take a body, so
- * FastAPI can answer with its OWN validation 422, whose `detail` is an array of
- * validator objects. `detailMessage` reads that array's first `msg`, which is
- * machine copy ("Input should be a valid string", "String should have at most
- * 4096 characters") — accurate, and not a sentence anyone wrote for a person.
- * The shape IS the test: only our guards send a string.
- *
- * Every 422 arm in this module goes through here, so one body shape can never
- * be user copy on one route and machine copy on its sibling.
- *
- * Blankness stays `detailMessage`'s rule (a whitespace detail is no detail)
- * rather than a second copy of it here. */
-function ourRefusalSentence(body: unknown): string | null {
-  if (body === null || typeof body !== "object" || !("detail" in body)) {
-    return null;
-  }
-  return typeof (body as { detail: unknown }).detail === "string"
-    ? detailMessage(body)
-    : null;
 }
 
 /** Raise the carrying class for a refusal that came with the server's own

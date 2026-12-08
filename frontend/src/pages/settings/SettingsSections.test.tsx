@@ -16,6 +16,9 @@ vi.mock("@/pages/settings/ArtistArtPanel", () => ({
 vi.mock("@/components/settings/PlexSettingsPanel", () => ({
   PlexSettingsPanel: () => <div data-testid="plex-panel" />,
 }));
+vi.mock("@/components/settings/YubalPanel", () => ({
+  YubalPanel: () => <div data-testid="yubal-panel" />,
+}));
 vi.mock("@/components/settings/SlskdPanel", () => ({
   SlskdPanel: () => <div data-testid="slskd-panel" />,
 }));
@@ -49,14 +52,21 @@ describe("settings section pages", () => {
     render(<SettingsIntegrationsPage />);
     expect(screen.getByTestId("plex-panel")).toBeInTheDocument();
     expect(screen.queryByTestId("slskd-panel")).toBeNull();
+    expect(screen.queryByTestId("yubal-panel")).toBeNull();
   });
 
-  test("sources hosts slskd, then the folder list", () => {
+  // Download clients are Sources (decisions #54): slskd, yubal, then the
+  // plain folders.
+  test("sources hosts slskd, then yubal, then the folder list", () => {
     render(<SettingsSourcesPage />);
     const slskd = screen.getByTestId("slskd-panel");
+    const yubal = screen.getByTestId("yubal-panel");
     const folders = screen.getByTestId("folder-sources-panel");
     expect(
-      slskd.compareDocumentPosition(folders) & Node.DOCUMENT_POSITION_FOLLOWING,
+      slskd.compareDocumentPosition(yubal) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      yubal.compareDocumentPosition(folders) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(screen.queryByTestId("plex-panel")).toBeNull();
   });

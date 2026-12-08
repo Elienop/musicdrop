@@ -331,6 +331,7 @@ def _layout(tmp_path: Path, *, inbox: str = "") -> _Layout:
         bank_dir="",
         plex_settings_dir="",
         slskd_settings_dir="",
+        yubal_settings_dir="",
         playlists_dir="",
         inbox_dir=str(slskd),
         playlists_export_dir="",

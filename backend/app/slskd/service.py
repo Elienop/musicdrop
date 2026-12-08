@@ -3,8 +3,8 @@
 The boundary that turns httpx (exception-throwing) into a typed
 ``SlskdConnection`` result. Makes HTTP requests ONLY through ``client.check``
 (the patchable seam), so it is unit-tested with a stub and no network.
-``test_connection`` NEVER raises — every failure becomes a friendly
-``ok=False`` result the Settings panel can render.
+``test_connection`` turns every failure ``client.check`` can raise into a
+friendly ``ok=False`` result the Settings panel can render.
 """
 
 from __future__ import annotations
@@ -19,7 +19,10 @@ from app.slskd.config import SlskdConfig
 
 
 def test_connection(config: SlskdConfig) -> SlskdConnection:
-    """Fetch the slskd version, or report a friendly error (never raises)."""
+    """Fetch the slskd version, or report a friendly error.
+
+    Catches every failure ``client.check`` raises, so the route answers 200.
+    """
     if not (config.base_url and config.token):
         return SlskdConnection(ok=False, error="slskd is not configured.")
     try:
@@ -29,8 +32,10 @@ def test_connection(config: SlskdConfig) -> SlskdConnection:
         if exc.response.status_code in (401, 403):
             return SlskdConnection(ok=False, error="slskd rejected the API key.")
         return SlskdConnection(ok=False, error="Couldn't reach the slskd server.")
-    except httpx.HTTPError:
-        # RequestError (connect/read/timeout) + any other transport-level error.
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError):
+        # RequestError (connect/read/timeout) + any other transport-level error;
+        # InvalidURL (``http://[::1``) and idna's ValueError (``http://xn--zz.com``)
+        # are an address httpx cannot build a request for.
         return SlskdConnection(ok=False, error="Couldn't reach the slskd server.")
 
 

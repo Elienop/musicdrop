@@ -1,0 +1,471 @@
+import { type SubmitEvent, useId, useState } from "react";
+import { Link, useSearchParams } from "react-router";
+
+import {
+  MAX_QUERY_LENGTH,
+  type YoutubeMusicAlbum,
+  type YoutubeMusicSong,
+  useSendToYubal,
+  useYoutubeMusicSearch,
+  useYubalSettings,
+} from "@/api/useYubal";
+import {
+  Add,
+  Error as ErrorIcon,
+  FindMusic,
+  Info,
+  Search,
+  Spinner,
+  Success,
+} from "@/components/icons";
+import { AlbumRow } from "@/components/system/AlbumRow";
+import { EmptyState } from "@/components/system/EmptyState";
+import { ErrorState } from "@/components/system/ErrorState";
+import { PageBody, PageHeader } from "@/components/system/PageHeader";
+import { PageSkeleton } from "@/components/system/PageSkeleton";
+import { SectionLabel } from "@/components/system/SectionLabel";
+import { StatusBanner } from "@/components/system/StatusBanner";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
+import { formatDuration, plural, SEGMENT_SEP } from "@/lib/format";
+import { cn } from "@/lib/utils";
+import { LIST_CLASS, ResultsSkeleton } from "@/pages/find/ResultsSkeleton";
+import { YubalDownloads } from "@/pages/find/YubalDownloads";
+
+/** The setup line's id: a disabled Add points at it, so the reason Add is
+ * unavailable is read with the button. */
+const SETUP_HINT_ID = "find-yubal-setup";
+
+/** The one source today, named in the header's line. */
+const SOURCE = "YouTube Music";
+
+/** The library check on a result (owner, 2026-12-08, decisions #124): the
+ * full title is in the library, or only another version of it is. */
+function libraryBadge(library: YoutubeMusicSong["library"]) {
+  if (library === "in_library") return <Badge variant="secondary">In your library</Badge>;
+  if (library === "other_version") {
+    return <Badge variant="outline">Other version in library</Badge>;
+  }
+  return undefined;
+}
+
+/**
+ * /find — Find music. Searches YouTube Music (the one source today; the line
+ * under the title names it, and is where a source switch goes once slskd joins
+ * as a second one) and sends a chosen song or album to yubal with Add.
+ * yubal's downloads list beside the results on a wide screen, below them
+ * otherwise.
+ *
+ * The query lives in the URL (`?q=`), so a search survives a reload and Back
+ * returns to the previous one. It is set on submit only: each search is two
+ * YouTube Music calls, about 2 s, so it never runs per keystroke.
+ *
+ * Search needs nothing set up. Add needs yubal: until its address is saved,
+ * Add is disabled, one line says where to set it up, and the Downloads list is
+ * neither shown nor fetched.
+ */
+export function FindMusicPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const q = (searchParams.get("q") ?? "").trim().slice(0, MAX_QUERY_LENGTH);
+  const settings = useYubalSettings();
+  const configured = settings.data?.configured === true;
+  // The setup line exists only once the settings SAY yubal is not set up: not
+  // while they load, and not when they could not be read.
+  const needsSetup = settings.data?.configured === false;
+  const search = useYoutubeMusicSearch(q);
+
+  // The header's line is PageHeader's polite live region, so it names the
+  // source until a search answers, then says how many it found (0 included).
+  const found = search.isSuccess ? search.data.songs.length + search.data.albums.length : null;
+  const meta =
+    found === null ? SOURCE : `${found} ${plural(found, "result")}${SEGMENT_SEP}${SOURCE}`;
+
+  function handleSearch(next: string) {
+    // The same query again is a request to run it again (after a failure, say):
+    // the URL would not change, so nothing else would.
+    if (next === q) void search.refetch();
+    else setSearchParams({ q: next });
+  }
+
+  return (
+    <PageBody>
+      <PageHeader title="Find music" meta={meta} />
+      {needsSetup && (
+        <StatusBanner tone="neutral" icon={Info}>
+          <p id={SETUP_HINT_ID}>
+            To add music, set up yubal in{" "}
+            <Link to="/settings/sources" className="text-foreground focus-ring rounded-sm underline">
+              Settings → Sources
+            </Link>
+            .
+          </p>
+        </StatusBanner>
+      )}
+      {settings.isError && (
+        <StatusBanner
+          tone="destructive"
+          icon={ErrorIcon}
+          action={
+            <Button variant="outline" size="sm" onClick={() => void settings.refetch()}>
+              Retry
+            </Button>
+          }
+        >
+          Couldn’t check yubal’s setup.
+        </StatusBanner>
+      )}
+      {/* Two columns only while Downloads is there: a column reserved for it
+          and left empty gave the banner, the search box and the results three
+          different right edges. 24rem is the app's side column (`w-96`, the
+          artist and album pages); at 20rem every download row stacked.
+          At xl the search box has the first row to itself and Downloads starts
+          on the second, beside the results, so SONGS and DOWNLOADS and their
+          two lists share one top edge (owner, 2026-12-08: Downloads started
+          level with the search box, 4 px off the results list). There the left
+          column's wrapper is `contents`, so its two children are grid rows; below
+          xl it keeps their 24 px gap, and the grid's 32 px comes before
+          Downloads. */}
+      <div
+        className={cn(
+          "grid gap-8",
+          configured && "xl:grid-cols-[minmax(0,1fr)_24rem] xl:items-start xl:gap-y-6",
+        )}
+      >
+        <div className={cn("flex min-w-0 flex-col gap-6", configured && "xl:contents")}>
+          <SearchForm query={q} busy={search.isFetching} onSearch={handleSearch} />
+          <div className={cn("min-w-0", configured && "xl:col-start-1 xl:row-start-2")}>
+            <YoutubeMusicResults
+              q={q}
+              search={search}
+              canAdd={configured}
+              hintId={needsSetup ? SETUP_HINT_ID : undefined}
+            />
+          </div>
+        </div>
+        {configured && (
+          <div className="min-w-0 xl:col-start-2 xl:row-start-2">
+            <YubalDownloads />
+          </div>
+        )}
+      </div>
+    </PageBody>
+  );
+}
+
+/** The search box. Submitting (Enter or the button) is the only thing that
+ * searches; an empty box does nothing. When the URL's query changes (Back, a
+ * link) the box takes it, so it always shows the query whose results are on
+ * screen. That reset happens during render rather than by remounting: a
+ * remount on submit would throw keyboard focus off the box. `busy` swaps the
+ * button's icon for the spinner while a search runs, a re-run included, whose
+ * old results stay on screen meanwhile. */
+function SearchForm({
+  query,
+  busy,
+  onSearch,
+}: Readonly<{ query: string; busy: boolean; onSearch: (q: string) => void }>) {
+  const [draft, setDraft] = useState(query);
+  const [shownQuery, setShownQuery] = useState(query);
+  if (query !== shownQuery) {
+    setShownQuery(query);
+    setDraft(query);
+  }
+
+  function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const next = draft.trim();
+    if (next) onSearch(next);
+  }
+
+  return (
+    <form role="search" aria-label="YouTube Music" onSubmit={handleSubmit} className="flex gap-2">
+      <Input
+        type="search"
+        aria-label="Search YouTube Music"
+        placeholder="Song or album"
+        maxLength={MAX_QUERY_LENGTH}
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+      />
+      <Button type="submit">
+        {busy ? (
+          <Spinner className="animate-spin" aria-hidden="true" />
+        ) : (
+          <Search aria-hidden="true" />
+        )}
+        Search
+      </Button>
+    </form>
+  );
+}
+
+/** What the YouTube Music search shows: a prompt before the first search, then
+ * bones, the failure line, nothing found, or the Songs and Albums sections. */
+function YoutubeMusicResults({
+  q,
+  search,
+  canAdd,
+  hintId,
+}: Readonly<{
+  q: string;
+  search: ReturnType<typeof useYoutubeMusicSearch>;
+  canAdd: boolean;
+  hintId?: string;
+}>) {
+  if (q.length === 0) {
+    return (
+      <EmptyState
+        icon={FindMusic}
+        title="Search YouTube Music"
+        body="Find songs and albums to download."
+      />
+    );
+  }
+  if (search.isPending) {
+    return (
+      <PageSkeleton announce="Searching…">
+        <div className="flex flex-col gap-3">
+          <div className="flex h-5 items-center">
+            <Skeleton className="h-3 w-16" />
+          </div>
+          <ResultsSkeleton rows={4} action />
+        </div>
+      </PageSkeleton>
+    );
+  }
+  if (search.isError) {
+    return (
+      <ErrorState
+        variant="inline"
+        message={search.error.message}
+        onRetry={() => void search.refetch()}
+      />
+    );
+  }
+
+  const { songs, albums } = search.data;
+  if (songs.length === 0 && albums.length === 0) {
+    return <EmptyState icon={Search} title={`No results for “${q}”`} body="Try a different term." />;
+  }
+  return (
+    <div className="flex flex-col gap-8">
+      {!search.data.library_checked && (
+        <StatusBanner tone="neutral" icon={Info}>
+          Couldn’t check your library.
+        </StatusBanner>
+      )}
+      {songs.length > 0 && (
+        <section aria-labelledby="find-songs" className="flex flex-col gap-3">
+          <SectionLabel id="find-songs">Songs</SectionLabel>
+          <ul className={LIST_CLASS}>
+            {songs.map((song) => (
+              <SongRow key={song.url} song={song} canAdd={canAdd} hintId={hintId} />
+            ))}
+          </ul>
+        </section>
+      )}
+      {albums.length > 0 && (
+        <section aria-labelledby="find-albums" className="flex flex-col gap-3">
+          <SectionLabel id="find-albums">Albums</SectionLabel>
+          <ul className={LIST_CLASS}>
+            {albums.map((album) => (
+              <AlbumResultRow key={album.url} album={album} canAdd={canAdd} hintId={hintId} />
+            ))}
+          </ul>
+        </section>
+      )}
+    </div>
+  );
+}
+
+/** "Artist, Artist · Album": who, and the album or single the song is from. */
+function songSubtitle(song: YoutubeMusicSong): string | undefined {
+  const parts = [song.artists.join(", "), song.album ?? ""].filter(Boolean);
+  return parts.length > 0 ? parts.join(SEGMENT_SEP) : undefined;
+}
+
+function SongRow({
+  song,
+  canAdd,
+  hintId,
+}: Readonly<{ song: YoutubeMusicSong; canAdd: boolean; hintId?: string }>) {
+  return (
+    <ResultRow
+      cover={song.thumbnail_url}
+      title={song.title}
+      subtitle={songSubtitle(song)}
+      meta={song.duration_seconds === null ? undefined : formatDuration(song.duration_seconds)}
+      explicit={song.explicit}
+      library={song.library}
+      url={song.url}
+      available={song.available}
+      canAdd={canAdd}
+      hintId={hintId}
+    />
+  );
+}
+
+function AlbumResultRow({
+  album,
+  canAdd,
+  hintId,
+}: Readonly<{ album: YoutubeMusicAlbum; canAdd: boolean; hintId?: string }>) {
+  // "Single · 2024": YouTube Music's own word for it, and the year.
+  const meta = [album.kind, album.year === null ? null : String(album.year)]
+    .filter((part): part is string => Boolean(part))
+    .join(SEGMENT_SEP);
+  return (
+    <ResultRow
+      cover={album.thumbnail_url}
+      title={album.title}
+      subtitle={album.artists.length > 0 ? album.artists.join(", ") : undefined}
+      meta={meta || undefined}
+      explicit={album.explicit}
+      library={album.library}
+      url={album.url}
+      available
+      canAdd={canAdd}
+      hintId={hintId}
+    />
+  );
+}
+
+/** One result: the compact row, its Add, and the line a failed Add leaves
+ * under it. Each row owns its send, so one row's Sent or failure is its own.
+ *
+ * Add stays mounted from "Add" through sending to "Sent" and is never
+ * `disabled` on the way: disabling the focused button would drop keyboard focus
+ * to <body>. `aria-disabled` says it is inert (dimmed, like every house
+ * aria-disabled button), and the click is ignored. It IS `disabled` while
+ * yubal is not set up, where nothing has focus on it to lose. Sending keeps the
+ * word "Add" and swaps only the icon, so the button keeps its width (the title
+ * is not re-truncated) and its name keeps its visible label. */
+function ResultRow({
+  cover,
+  title,
+  subtitle,
+  meta,
+  explicit,
+  library,
+  url,
+  available,
+  canAdd,
+  hintId,
+}: Readonly<{
+  cover: string | null;
+  title: string;
+  subtitle?: string;
+  meta?: string;
+  explicit: boolean;
+  library: YoutubeMusicSong["library"];
+  url: string;
+  available: boolean;
+  canAdd: boolean;
+  hintId?: string;
+}>) {
+  const send = useSendToYubal();
+  const inert = send.isPending || send.isSuccess;
+
+  // The library badge takes a line of its own under the row (owner,
+  // 2026-12-08): at 320 px the text column is 105 px and "Other version in
+  // library" is 139 px, so on the meta line it was clipped. The line starts
+  // where the title starts (px-4 + the 40 px cover + gap-3 = 68 px, `pl-17`)
+  // and may run under Add, which sits beside the lines above.
+  const badgeId = useId();
+  const badge = libraryBadge(library);
+
+  // The badge's line comes AFTER the Add button in the reading order, so
+  // tabbing from one Add to the next never hears it: a song and an album
+  // with the same title both sound like "Add Sofa King". Point the button
+  // at the ids that exist — the badge's, and the setup hint's when Add is
+  // disabled for want of yubal — so their text is read with the button.
+  const describeIds = [badge !== undefined ? badgeId : undefined, hintId].filter(
+    (id): id is string => id !== undefined,
+  );
+
+  function handleAdd() {
+    // An aria-disabled button still takes Enter and Space: this is what stops a
+    // second send from a pending or Sent Add.
+    if (inert) return;
+    send.mutate(url);
+  }
+
+  // Add stays inline at every width (owner, 2026-12-08, exception to decisions
+  // #41 like the inbox row): it is one control, and the title never starves
+  // (measured 105 px at 320, 145 px at 360).
+  const action = available ? (
+    <Button
+      variant="outline"
+      size="sm"
+      onClick={handleAdd}
+      disabled={!canAdd}
+      aria-disabled={inert || undefined}
+      aria-describedby={describeIds.length > 0 ? describeIds.join(" ") : undefined}
+      aria-label={send.isSuccess ? `Sent ${title}` : `Add ${title}`}
+      className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
+    >
+      <AddLabel pending={send.isPending} sent={send.isSuccess} />
+    </Button>
+  ) : (
+    // YouTube Music greys this song out: there is nothing to download.
+    <span className="text-muted-foreground text-sm">Unavailable</span>
+  );
+
+  return (
+    <li>
+      <AlbumRow
+        cover={cover}
+        title={title}
+        subtitle={subtitle}
+        meta={meta}
+        badge={
+          explicit ? (
+            <Badge variant="secondary">
+              <span aria-hidden="true">E</span>
+              <span className="sr-only">Explicit</span>
+            </Badge>
+          ) : undefined
+        }
+        action={action}
+      />
+      {badge !== undefined && (
+        <div id={badgeId} className="-mt-2 pr-4 pb-3 pl-17">
+          {badge}
+        </div>
+      )}
+      {/* Always mounted, so "Sent" is announced when it lands (the
+          AddToPlaylistMenu idiom). */}
+      {available && (
+        <output className="sr-only">{send.isSuccess ? `Sent ${title} to yubal` : ""}</output>
+      )}
+      {send.isError && (
+        <p role="alert" className="text-destructive px-4 pb-3 text-sm">
+          {send.error.message}
+        </p>
+      )}
+    </li>
+  );
+}
+
+function AddLabel({ pending, sent }: Readonly<{ pending: boolean; sent: boolean }>) {
+  if (sent) {
+    return (
+      <>
+        <Success className="text-success" aria-hidden="true" />
+        Sent
+      </>
+    );
+  }
+  return (
+    <>
+      {pending ? (
+        <Spinner className="animate-spin" aria-hidden="true" />
+      ) : (
+        <Add aria-hidden="true" />
+      )}
+      Add
+    </>
+  );
+}

@@ -1,4 +1,4 @@
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, test } from "vitest";
 
@@ -43,7 +43,7 @@ describe("sectionForPathname", () => {
 
 describe("AppSidebar", () => {
   test("renders every section and item with its route; no dead slskd links", () => {
-    renderWithProviders(<AppSidebar />);
+    const { container } = renderWithProviders(<AppSidebar />);
 
     for (const label of ["Library", "Acquire", "Manage"]) {
       expect(screen.getByText(label)).toBeInTheDocument();
@@ -52,6 +52,7 @@ describe("AppSidebar", () => {
       ["Overview", "/"],
       ["Artists", "/artists"],
       ["Browse", "/browse"],
+      ["Find music", "/find"],
       ["Review", "/review"],
       ["Add from folder", "/import"],
       ["Playlists", "/playlists"],
@@ -61,11 +62,15 @@ describe("AppSidebar", () => {
     for (const [name, href] of expected) {
       expect(screen.getByRole("link", { name })).toHaveAttribute("href", href);
     }
-    // Find music / Downloads are designed slots for the slskd project — they
-    // must NOT render as links yet (spec §1: no dead links).
-    expect(
-      screen.queryByRole("link", { name: "Find music" }),
-    ).not.toBeInTheDocument();
+    // Find music sits above Review in Acquire. Downloads is still a designed
+    // slot with no route, so it must NOT render as a link (spec §1: no dead
+    // links); yubal's downloads are listed on the Find music page.
+    const acquire = within(
+      container.querySelector<HTMLElement>('[data-section="Acquire"]')!,
+    )
+      .getAllByRole("link")
+      .map((link) => link.getAttribute("href"));
+    expect(acquire).toEqual(["/find", "/review", "/import"]);
     expect(
       screen.queryByRole("link", { name: "Downloads" }),
     ).not.toBeInTheDocument();

@@ -1,0 +1,147 @@
+import { type YubalJob, useYubalJobs } from "@/api/useYubal";
+import { AlbumRow } from "@/components/system/AlbumRow";
+import { ErrorState } from "@/components/system/ErrorState";
+import { PageSkeleton } from "@/components/system/PageSkeleton";
+import { SectionLabel } from "@/components/system/SectionLabel";
+import { Progress } from "@/components/ui/progress";
+import { SEGMENT_SEP } from "@/lib/format";
+import { cn } from "@/lib/utils";
+import { LIST_CLASS, ResultsSkeleton } from "@/pages/find/ResultsSkeleton";
+
+/** yubal's status, in words. */
+const STATUS_WORDS: Record<YubalJob["status"], string> = {
+  pending: "Queued",
+  fetching_info: "Reading link",
+  downloading: "Downloading",
+  // yubal tags and files what it downloaded. Not "Importing": that is the
+  // word for MusicDrop's own import, which comes after, from yubal's folder.
+  importing: "Finishing",
+  completed: "Done",
+  failed: "Failed",
+  cancelled: "Cancelled",
+};
+
+/** A codec as people write it. yubal reports `OPUS`; the rest of its codecs
+ * are acronyms (MP3, AAC, FLAC), which stay as reported. */
+const CODEC_NAMES: Readonly<Record<string, string>> = { opus: "Opus", vorbis: "Vorbis" };
+
+function codecName(codec: string): string {
+  return CODEC_NAMES[codec.toLowerCase()] ?? codec;
+}
+
+/** "Opus · 140 kbps" — only for a finished download, the one state yubal has
+ * measured it in. Null when it reported neither. */
+function audioLine(job: YubalJob): string | null {
+  if (job.status !== "completed") return null;
+  const parts = [
+    job.audio_codec === null ? null : codecName(job.audio_codec),
+    job.audio_bitrate === null ? null : `${Math.round(job.audio_bitrate)} kbps`,
+  ].filter((part): part is string => part !== null);
+  return parts.length > 0 ? parts.join(SEGMENT_SEP) : null;
+}
+
+/** A link yubal has not read yet, without its origin, so two link-only rows
+ * differ where they differ: `watch?v=…`, `playlist?list=…`. Only an http(s)
+ * link is shortened; anything else is shown whole. */
+function linkText(url: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return url;
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return url;
+  const rest = `${parsed.pathname}${parsed.search}`.replace(/^\//, "");
+  return rest === "" ? url : rest;
+}
+
+/** yubal's downloads, newest first, as MusicDrop's list route returns them. The
+ * list refreshes itself while one is active (see `useYubalJobs`). Rendered
+ * only once yubal is set up, so it never asks a yubal that isn't there. */
+export function YubalDownloads() {
+  const jobs = useYubalJobs();
+
+  let body;
+  if (jobs.isPending) {
+    body = (
+      <PageSkeleton announce="Loading downloads…">
+        <ResultsSkeleton rows={2} />
+      </PageSkeleton>
+    );
+  } else if (jobs.isError) {
+    body = (
+      <ErrorState
+        variant="inline"
+        message={jobs.error.message}
+        onRetry={() => void jobs.refetch()}
+      />
+    );
+  } else if (jobs.data.jobs.length === 0) {
+    body = <p className="text-muted-foreground text-sm">No downloads yet.</p>;
+  } else {
+    body = (
+      <ul className={LIST_CLASS}>
+        {jobs.data.jobs.map((job) => (
+          <DownloadRow key={job.id} job={job} />
+        ))}
+      </ul>
+    );
+  }
+
+  return (
+    <section aria-labelledby="find-downloads" className="flex min-w-0 flex-col gap-3">
+      <SectionLabel id="find-downloads">Downloads</SectionLabel>
+      {body}
+    </section>
+  );
+}
+
+function DownloadRow({ job }: Readonly<{ job: YubalJob }>) {
+  // Until yubal has read the link, the link is the only label the job has. It
+  // came from yubal, so it is shown as text and never made a link.
+  const label = job.title ?? linkText(job.url);
+  // The bar and the percent show only while yubal is downloading: queued and
+  // reading the link have no progress yet, and what yubal's `progress` holds
+  // while it finishes (`importing`) could not be confirmed from its API.
+  const downloading = job.status === "downloading";
+  const percent = Math.min(100, Math.max(0, Math.round(job.progress)));
+  const audio = audioLine(job);
+
+  return (
+    <li>
+      <AlbumRow
+        cover={job.thumbnail_url}
+        title={label}
+        subtitle={job.artist ?? undefined}
+        meta={
+          // One span: the meta slot is a flex box, and a separator left as its
+          // own flex item would lose the space before its middot.
+          <span>
+            {/* The status word is the row's live region: a transition
+                (Downloading → Done) is announced, the per-poll percent is not.
+                The title inside it, unseen, says which download moved. */}
+            <output className={cn(job.status === "failed" && "text-destructive")}>
+              <span className="sr-only">{label}: </span>
+              {STATUS_WORDS[job.status]}
+            </output>
+            {downloading && `${SEGMENT_SEP}${percent}%`}
+            {audio !== null && `${SEGMENT_SEP}${audio}`}
+          </span>
+        }
+      />
+      {downloading && (
+        <div className="px-4 pb-3">
+          {/* The shadcn Progress primitive's own bar, sized like
+              JobProgress's. The fill's leading edge stays square: that is
+              the primitive's default, and we do not override a primitive's
+              defaults for looks. */}
+          <Progress
+            value={percent}
+            aria-label={`${label} progress`}
+            className="bg-muted h-1.5"
+          />
+        </div>
+      )}
+    </li>
+  );
+}

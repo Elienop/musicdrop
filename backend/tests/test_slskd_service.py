@@ -47,6 +47,21 @@ def test_test_connection_unreachable(monkeypatch: pytest.MonkeyPatch) -> None:
     assert result.error == "Couldn't reach the slskd server."
 
 
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        # httpx.InvalidURL (the port parse fails).
+        "http://[::1",
+        # idna's IDNAError, a ValueError, raised while httpx builds the request.
+        "http://xn--zz.com",
+    ],
+)
+def test_test_connection_to_a_bad_address_is_a_result_not_a_raise(base_url: str) -> None:
+    # The real client: both fail before any socket opens.
+    result = service.test_connection(SlskdConfig(base_url=base_url, token="key"))
+    assert result == SlskdConnection(ok=False, error="Couldn't reach the slskd server.")
+
+
 def test_check_calls_version_endpoint_with_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
     # The SOLE network seam: GET {base_url}/api/v0/application/version with the
     # X-API-Key header. Stub httpx.get so no socket is opened.

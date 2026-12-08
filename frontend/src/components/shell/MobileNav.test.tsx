@@ -36,6 +36,7 @@ describe("MobileNav", () => {
       ["Overview", "/"],
       ["Artists", "/artists"],
       ["Browse", "/browse"],
+      ["Find music", "/find"],
       ["Review", "/review"],
       ["Add from folder", "/import"],
       ["Playlists", "/playlists"],
@@ -45,10 +46,7 @@ describe("MobileNav", () => {
     for (const [name, href] of expected) {
       expect(screen.getByRole("link", { name })).toHaveAttribute("href", href);
     }
-    // No dead slskd links here either (spec §1).
-    expect(
-      screen.queryByRole("link", { name: "Find music" }),
-    ).not.toBeInTheDocument();
+    // Downloads stays unrendered: no route, so no dead link (spec §1).
     expect(
       screen.queryByRole("link", { name: "Downloads" }),
     ).not.toBeInTheDocument();

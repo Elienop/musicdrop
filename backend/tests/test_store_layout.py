@@ -64,6 +64,7 @@ _D2_STORES = (
     ("bank_dir", "MUSICDROP_BANK_DIR", "the import bank"),
     ("plex_settings_dir", "MUSICDROP_PLEX_SETTINGS_DIR", "the Plex settings store"),
     ("slskd_settings_dir", "MUSICDROP_SLSKD_SETTINGS_DIR", "the slskd settings store"),
+    ("yubal_settings_dir", "MUSICDROP_YUBAL_SETTINGS_DIR", "the yubal settings store"),
     ("playlists_dir", "MUSICDROP_PLAYLISTS_DIR", "the playlist store"),
     ("inbox_dir", "MUSICDROP_INBOX_DIR", "the inbox"),
     ("artist_image_cache_dir", "MUSICDROP_ARTIST_IMAGE_CACHE_DIR", "the artist-image cache"),

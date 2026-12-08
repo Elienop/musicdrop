@@ -10,6 +10,7 @@ import {
   type NavigateFunction,
 } from "react-router";
 
+import { NAV_SECTIONS } from "@/components/shell/Sidebar";
 import {
   isTypingTarget,
   RouteAnnouncer,
@@ -28,6 +29,16 @@ describe("titleForPathname", () => {
     expect(titleForPathname("/settings")).toBe("Settings");
     expect(titleForPathname("/duplicates")).toBe("Duplicates");
     expect(titleForPathname("/playlists")).toBe("Playlists");
+  });
+
+  // Every sidebar link reads as its own label in the tab title and the
+  // announcer, so the next route added to the nav cannot ship as "Not found".
+  it("maps every nav link to its own label", () => {
+    const links = NAV_SECTIONS.flatMap((section) => section.items);
+    expect(links.length).toBeGreaterThan(0);
+    for (const link of links) {
+      expect(titleForPathname(link.to), link.to).toBe(link.label);
+    }
   });
 
   it("decodes the artist segment into the title", () => {

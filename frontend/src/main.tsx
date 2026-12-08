@@ -62,6 +62,11 @@ const ImportDuplicatePage = lazy(() =>
     default: m.ImportDuplicatePage,
   })),
 );
+const FindMusicPage = lazy(() =>
+  import("@/pages/find/FindMusicPage").then((m) => ({
+    default: m.FindMusicPage,
+  })),
+);
 const ImportPage = lazy(() =>
   import("@/pages/import/ImportPage").then((m) => ({ default: m.ImportPage })),
 );
@@ -138,7 +143,7 @@ const queryClient = createAppQueryClient();
 //
 // IA: the sidebar (shell/Sidebar NAV_SECTIONS) groups the sections —
 // Library (/ Overview dashboard, /artists roster, /browse facets),
-// Acquire (/review, /import), Manage (/playlists, /duplicates, /settings/* —
+// Acquire (/find, /review, /import), Manage (/playlists, /duplicates, /settings/* —
 // beets · naming · metadata · sources · integrations · trash · account; /settings
 // redirects to /settings/beets).
 // Detail routes hang off the artist spine:
@@ -179,6 +184,7 @@ const router = createBrowserRouter([
       { path: "/albums/:albumId", element: <AlbumDetailPage /> },
       { path: "/search", element: <SearchPage /> },
       { path: "/browse", element: <BrowsePage /> },
+      { path: "/find", element: <FindMusicPage /> },
       { path: "/review", element: <ReviewPage /> },
       { path: "/review/bank/:itemId", element: <BankReviewPage /> },
       { path: "/import", element: <ImportPage /> },
