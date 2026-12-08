@@ -83,16 +83,18 @@ def _job(**overrides: Any) -> dict[str, Any]:
 
 def test_send_refuses_when_unconfigured(monkeypatch: pytest.MonkeyPatch) -> None:
     seen = _serve(monkeypatch, lambda r: httpx.Response(201, json={"id": "x"}))
+    config = YubalConfig()
     with pytest.raises(YubalNotConfigured) as exc:
-        service.send(YubalConfig(), "https://music.youtube.com/watch?v=abc")
+        service.send(config, "https://music.youtube.com/watch?v=abc")
     assert str(exc.value) == service.NOT_CONFIGURED
     assert seen == []
 
 
 def test_list_refuses_when_unconfigured(monkeypatch: pytest.MonkeyPatch) -> None:
     seen = _serve(monkeypatch, lambda r: httpx.Response(200, json={"jobs": []}))
+    config = YubalConfig()
     with pytest.raises(YubalNotConfigured):
-        service.list_jobs(YubalConfig())
+        service.list_jobs(config)
     assert seen == []
 
 
@@ -126,8 +128,9 @@ def test_a_trailing_slash_on_the_base_url_still_reaches_the_route(
 
 def _send_failure(monkeypatch: pytest.MonkeyPatch, handler: Handler) -> str:
     _serve(monkeypatch, handler)
+    config = _configured()
     with pytest.raises(YubalError) as exc:
-        service.send(_configured(), "https://music.youtube.com/watch?v=abc")
+        service.send(config, "https://music.youtube.com/watch?v=abc")
     return str(exc.value)
 
 
@@ -183,8 +186,9 @@ def test_send_unreadable_2xx_says_check_the_downloads_and_logs(
 
 def test_send_to_a_malformed_base_url_reads_as_unreachable() -> None:
     # No transport patched: httpx refuses the URL before any socket exists.
+    config = YubalConfig(base_url=_MALFORMED)
     with pytest.raises(YubalError) as exc:
-        service.send(YubalConfig(base_url=_MALFORMED), "https://music.youtube.com/watch?v=a")
+        service.send(config, "https://music.youtube.com/watch?v=a")
     assert str(exc.value) == service.UNREACHABLE
 
 
@@ -195,16 +199,18 @@ def test_send_to_an_unencodable_host_reads_as_unreachable_and_logs(
     # request, before any socket exists. That ValueError is an address problem,
     # not an unreadable reply.
     caplog.set_level(logging.WARNING, logger="app.yubal.service")
+    config = YubalConfig(base_url=_BAD_HOST)
     with pytest.raises(YubalError) as exc:
-        service.send(YubalConfig(base_url=_BAD_HOST), "https://music.youtube.com/watch?v=a")
+        service.send(config, "https://music.youtube.com/watch?v=a")
     assert str(exc.value) == service.UNREACHABLE
     (record,) = caplog.records
     assert record.exc_info is not None
 
 
 def test_send_to_a_schemeless_base_url_reads_as_unreachable() -> None:
+    config = YubalConfig(base_url="yubal:3010")
     with pytest.raises(YubalError) as exc:
-        service.send(YubalConfig(base_url="yubal:3010"), "https://music.youtube.com/watch?v=a")
+        service.send(config, "https://music.youtube.com/watch?v=a")
     assert str(exc.value) == service.UNREACHABLE
 
 
@@ -292,8 +298,9 @@ def test_an_unknown_status_fails_the_list_with_a_log_line(
     # log says which value did it.
     caplog.set_level(logging.WARNING, logger="app.yubal.service")
     _serve(monkeypatch, lambda r: httpx.Response(200, json={"jobs": [_job(status="paused")]}))
+    config = _configured()
     with pytest.raises(YubalError) as exc:
-        service.list_jobs(_configured())
+        service.list_jobs(config)
     assert str(exc.value) == service.UNREADABLE
     (record,) = caplog.records
     assert record.levelno == logging.WARNING
@@ -303,8 +310,9 @@ def test_an_unknown_status_fails_the_list_with_a_log_line(
 
 @pytest.mark.parametrize("base_url", [_MALFORMED, _BAD_HOST])
 def test_list_from_a_bad_address_reads_as_unreachable(base_url: str) -> None:
+    config = YubalConfig(base_url=base_url)
     with pytest.raises(YubalError) as exc:
-        service.list_jobs(YubalConfig(base_url=base_url))
+        service.list_jobs(config)
     assert str(exc.value) == service.UNREACHABLE
 
 
@@ -313,22 +321,25 @@ def test_list_unreachable(monkeypatch: pytest.MonkeyPatch) -> None:
         raise httpx.ConnectError("connection refused", request=request)
 
     _serve(monkeypatch, refuse)
+    config = _configured()
     with pytest.raises(YubalError) as exc:
-        service.list_jobs(_configured())
+        service.list_jobs(config)
     assert str(exc.value) == service.UNREACHABLE
 
 
 def test_list_error_status(monkeypatch: pytest.MonkeyPatch) -> None:
     _serve(monkeypatch, lambda r: httpx.Response(503, text="down"))
+    config = _configured()
     with pytest.raises(YubalError) as exc:
-        service.list_jobs(_configured())
+        service.list_jobs(config)
     assert str(exc.value) == "yubal returned an error (HTTP 503)."
 
 
 def test_list_unreadable_reply(monkeypatch: pytest.MonkeyPatch) -> None:
     _serve(monkeypatch, lambda r: httpx.Response(200, json={"jobs": [{"id": 1}]}))
+    config = _configured()
     with pytest.raises(YubalError) as exc:
-        service.list_jobs(_configured())
+        service.list_jobs(config)
     assert str(exc.value) == service.UNREADABLE
 
 
@@ -348,8 +359,9 @@ def test_a_non_finite_progress_is_an_unreadable_reply(monkeypatch: pytest.Monkey
             headers={"content-type": "application/json"},
         ),
     )
+    config = _configured()
     with pytest.raises(YubalError) as exc:
-        service.list_jobs(_configured())
+        service.list_jobs(config)
     assert str(exc.value) == service.UNREADABLE
 
 

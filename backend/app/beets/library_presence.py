@@ -95,10 +95,10 @@ def _words(text: str) -> tuple[str, ...]:
     ascii_words = tuple(w for w in words if w.isascii())
     if ascii_words or not words:
         return ascii_words
-    caseless = [w for w in words if w.upper() == w.lower()]
-    if caseless:
-        return (max(caseless, key=len),)
-    return ()
+    # The longest caseless word, or none: a slice of at most one. The sort is
+    # stable, so of two words the same length the first is kept, as max does.
+    caseless = sorted((w for w in words if w.upper() == w.lower()), key=len, reverse=True)
+    return tuple(caseless[:1])
 
 
 def _wanted(artists: Sequence[str], title: str) -> _Wanted | None:
