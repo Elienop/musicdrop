@@ -13,9 +13,15 @@ export const LIST_CLASS = "border-border divide-border divide-y overflow-hidden 
  * is exactly as tall as the AlbumRow that replaces it and the list does not
  * jump when results land. AlbumRow's own container query decides the third
  * line: below 18rem of text column it stacks subtitle and meta on lines of
- * their own (88 px total), at 18rem or wider they share one line (68 px),
- * and a skeleton row matches at every width. */
-export function ResultsSkeleton({ rows }: Readonly<{ rows: number }>) {
+ * their own (88 px total), at 18rem or wider they share one line (68 px).
+ * `action` stands in for a row's Add button: without it the skeleton's text
+ * column is a button wider, crosses 18rem at a narrower viewport, and showed
+ * 68 px rows where results then landed at 88 px (measured at 440 and 480 px).
+ * The Downloads list has no button, so it leaves `action` off. */
+export function ResultsSkeleton({
+  rows,
+  action = false,
+}: Readonly<{ rows: number; action?: boolean }>) {
   return (
     <div className={LIST_CLASS}>
       {Array.from({ length: rows }, (_, i) => (
@@ -34,6 +40,8 @@ export function ResultsSkeleton({ rows }: Readonly<{ rows: number }>) {
               <Skeleton className="h-3 w-1/5" />
             </div>
           </div>
+          {/* The small Button's height; 68 px against Add's measured 69. */}
+          {action && <Skeleton className="h-8 w-17 shrink-0" />}
         </div>
       ))}
     </div>

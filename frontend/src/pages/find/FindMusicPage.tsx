@@ -217,7 +217,7 @@ function YoutubeMusicResults({
           <div className="flex h-5 items-center">
             <Skeleton className="h-3 w-16" />
           </div>
-          <ResultsSkeleton rows={4} />
+          <ResultsSkeleton rows={4} action />
         </div>
       </PageSkeleton>
     );
