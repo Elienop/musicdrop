@@ -83,7 +83,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { formatDuration, plural } from "@/lib/format";
+import { formatDuration, plural, SEGMENT_SEP } from "@/lib/format";
 import { useDeferredH1Focus } from "@/lib/useDeferredH1Focus";
 import { useFocusAfterMutation } from "@/lib/useFocusAfterMutation";
 import { cn } from "@/lib/utils";
@@ -1796,11 +1796,12 @@ function ArtworkEditPanel({
 // a table, and the actions cell goes to a second line of its own row.
 //
 // The query is `@max-`, so at 28rem and up none of these classes apply and the
-// list keeps the table layout it had. The container is a div around the table,
-// not the <tr>: CSS Containment says size containment "has no effect" on an
-// internal table box, and a container query needs it, so a <tr> container
-// would never match. A <td> would measure its cell, not the row. The div's
-// width is the row's: the table is `w-full` and, while stacked, never wider.
+// list keeps the table layout it had. The container is a div around the table:
+// CSS Containment says size containment "has no effect" on a table or any
+// table-internal box (tr, td, tbody), and a container query needs it, so none
+// of them can be the container (measured: each fails even `width >= 0px`). The
+// div's width is the row's: the table is `w-full` and, while stacked, never
+// wider.
 const STACKED_TABLE =
   "@max-[28rem]/tracks:grid @max-[28rem]/tracks:grid-cols-[auto_minmax(0,1fr)_auto]";
 const STACKED_SUBGRID =
@@ -2041,9 +2042,10 @@ const PlaylistTrackRow = memo(function PlaylistTrackRow({
               The title and the meta line WRAP rather than truncate: `truncate`
               cannot narrow an auto-layout table column (a 475px title stayed
               whole and set the column, and the actions scrolled off). Wrapping
-              at any character keeps the column's minimum one character wide,
-              while its preferred width is still the whole line, so a row that
-              fits is laid out as before. */}
+              at any character drops the title's and meta line's share of the
+              column's minimum to one character (the nowrap badges still set
+              theirs), while the preferred width is still the whole line, so a
+              list whose rows all fit is laid out as before. */}
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span
               className={cn(
@@ -2102,7 +2104,7 @@ const PlaylistTrackRow = memo(function PlaylistTrackRow({
               {track.artist}
               {track.album && (
                 <>
-                  <span aria-hidden="true"> &middot; </span>
+                  <span aria-hidden="true">{SEGMENT_SEP}</span>
                   {track.album}
                 </>
               )}
@@ -2113,9 +2115,12 @@ const PlaylistTrackRow = memo(function PlaylistTrackRow({
       <TableCell className="text-muted-foreground text-right tabular-nums">
         {formatDuration(track.duration_seconds)}
       </TableCell>
-      {/* While stacked, the actions take the row's second line, under the
-          title and starting where it starts (as the review and import rows
-          do). The title cell's bottom padding is the gap above them. */}
+      {/* While stacked, the actions take the row's second line, starting at
+          the title's edge past the `#` gutter (decision #125; the review and
+          import rows start theirs under the cover). The title cell's bottom
+          padding is the gap above them. Remove gets the same extra space
+          Match… has, but only while stacked: under a thumb it sits next to
+          Move down, and it has no confirm. */}
       <TableCell className="@max-[28rem]/tracks:col-[2/-1] @max-[28rem]/tracks:row-start-2 @max-[28rem]/tracks:pt-0">
         <div className="flex items-center justify-end gap-1 @max-[28rem]/tracks:justify-start">
           {canMatch && (
@@ -2153,6 +2158,7 @@ const PlaylistTrackRow = memo(function PlaylistTrackRow({
             ref={(el) => registerRef(`${track.uid}:remove`, el)}
             size="icon-sm"
             variant="ghost"
+            className="@max-[28rem]/tracks:ml-1"
             onClick={() => onRemove(track.uid)}
             aria-label={`Remove ${title}`}
           >

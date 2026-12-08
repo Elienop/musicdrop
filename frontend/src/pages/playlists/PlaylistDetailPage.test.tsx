@@ -4031,13 +4031,35 @@ describe("PlaylistDetailPage", () => {
       ["Match Ghosted", "Move Ghosted up", "Move Ghosted down", "Remove Ghosted"],
       ["Move Beta up", "Move Beta down", "Remove Beta"],
     ]);
+    // ...and the actions cell stays the LAST cell of its row: moving it in the
+    // DOM would move the tab order and the reading order with it.
+    expect(
+      rows.map((row) =>
+        within(row)
+          .getAllByRole("cell")
+          .map((cell) => within(cell).queryAllByRole("button").length),
+      ),
+    ).toEqual([
+      [0, 0, 0, 4],
+      [0, 0, 0, 3],
+    ]);
+    // The half of the fix that works at every width: a truncated title or meta
+    // line keeps the Title column as wide as the whole text (an auto-layout
+    // table column cannot be narrowed by `truncate`), so the actions scroll off.
+    for (const row of rows) {
+      expect(within(row).getAllByRole("cell")[1].querySelector(".truncate")).toBeNull();
+    }
     // Wiring only, not layout (jsdom lays nothing out): the stacked variants
-    // exist, and each names a container an ancestor declares. A renamed
-    // container would apply none of them, silently, and the list would scroll
-    // sideways on a phone again.
+    // exist, each names a container an ancestor declares, and every one is the
+    // owner's single threshold read as a MAX, so the wide table is untouched.
+    // A renamed container would apply none of them, silently, and the list
+    // would scroll sideways on a phone again; a `@min-` would stack desktops.
     const scope = screen.getByRole("table").parentElement as HTMLElement;
     expect(containerQueryVariants(scope)).not.toEqual([]);
     expect(unwiredContainerQueries(scope)).toEqual([]);
+    expect(
+      containerQueryVariants(scope).filter((cls) => !cls.startsWith("@max-[28rem]/tracks:")),
+    ).toEqual([]);
   });
 
   test("moving a track to the end keeps focus on its enabled reorder button", async () => {

@@ -945,8 +945,17 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   `not_shared` rows there, not one `duplicate_collapsed`, so the badge is missing; a capped list
   can also drop collapsed rows an unrestricted account would carry. Nothing false is shown. Fix
   shape, a new mechanism: prefer an unrestricted account as the badge source.
-- **Medium (older than this branch): on a phone the playlist's track list scrolls sideways and
-  hides Move and Remove** (2026-12-07, UI/UX seat, measured in the browser at 375 px). The Title
+- ~~**Medium (older than this branch): on a phone the playlist's track list scrolls sideways and
+  hides Move and Remove**~~ — **CLOSED 2026-12-08 on `fix/playlist-phone-track-rows`** (the
+  owner chose "actions drop below", [[decisions]] #125, applying #39/#41). Below 28rem of row the
+  table lays out as a grid with subgrid rows and the actions take a second line under the title;
+  title and meta wrap instead of truncating. Measured in Orca on a 1004-row playlist with Match…
+  rows, 4-digit positions and 204-character unbroken text: no sideways scroll at viewports
+  320–1920 (the 768 px Match… row included), the switch exactly at a 447/448 px row, the last
+  button 21 px inside the edge at 320, focus rings 8 px clear. Left as it is: between a 448 and
+  about a 520 px row the table is back, and its Title column is ~204 px (~105 px with a Match…
+  row), so meta lines wrap there; on `main` the same rows scrolled sideways instead.
+  Original record: (2026-12-07, UI/UX seat, measured in the browser at 375 px). The Title
   column takes the width of the meta line ("3 Doors Down · Time of My Life", 210 px), the table
   grows to 422 px in a 327 px area, and the last action sits at x=438. The comment above the
   title cell in `PlaylistDetailPage.tsx` ("a shrinkable title keeps this cell's min-content width
@@ -954,6 +963,32 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   offers **Match…** adds 16 px of sideways scroll on its own (measured: 506 px with the button,
   490 px without; the capped "Not shared" chip adds none). Needs a layout choice first: a slack
   column, `table-fixed`, or hiding Length below `sm`.
+- **Medium: on a phone the ALBUM page's track table scrolls sideways too** (2026-12-08, UI/UX
+  seat on `fix/playlist-phone-track-rows`, measured in Orca at 375 px). Same cause as the
+  playlist list fixed there: `truncate` cannot narrow an auto-layout column
+  (`AlbumDetailPage.tsx:440,442`).
+  The table has six columns (#, Title, Format, Length, Lyrics, Add to playlist). Measured: 341 px
+  in a 327 px area on a short album (14 px of sideways scroll), 621 px on a long-title album (294
+  px; its Add to playlist control ends 286 px past the edge). Needs a layout choice first.
+- **Low, owner's call recorded 2026-12-08: an undo on the playlist's "Removed" toast.** On a phone
+  Remove has no confirm and no undo; a mis-tap drops the track, and a pending row also loses its
+  remembered source text. `fix/playlist-phone-track-rows` gave Remove 8 px instead of 4 px from Move
+  down while stacked (the owner's choice); undo is the fuller fix. sonner supports a toast
+  `action` (`node_modules/sonner/dist/index.d.ts:62`); restoring a row at its position needs a
+  server path not yet confirmed to exist.
+- **Low (not measured): the stacked playlist row's action line cannot wrap below 320 px.** With a
+  Match… row and a 4-digit position about 9 px is left at 320 (estimate); at 280 (a fold phone's
+  cover screen) or 200% text it would scroll sideways. Fix shape: the three icon buttons in their
+  own group and `flex-wrap` on the outer one while stacked.
+- **Low (not measured): Safari/VoiceOver may drop the table roles of the stacked playlist list.**
+  Chromium keeps table, rowgroup, columnheader and cell under `display: grid` (measured
+  2026-12-08); WebKit has historically dropped them. Measure on an iPhone first; the fix would be
+  explicit roles. Every button's name carries the track title, so the task works either way.
+  Related, cosmetic: the stacked header labels use block `align-content` (Safari 17.4+, Chrome
+  123+); older browsers show them at the top of their cell.
+- **Low, older than `fix/playlist-phone-track-rows`: Move up/down moves the row away from a
+  finger that stays put** (2026-12-08, UI/UX seat, not measured). A second tap in the same spot
+  moves the neighbour, so two quick taps can swap two tracks back. Now reachable on phones.
 - ~~**Idea: name the share's label in the "Not shared" tooltip**~~ — **CLOSED 2026-12-08 on
   `feat/plex-owner-optional`.** The chip's popover gives each account's filter, e.g. "allows only
   label “George”". Original record: (2026-12-07). **Backend half
