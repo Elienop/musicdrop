@@ -434,6 +434,24 @@ describe("FindMusicPage", () => {
     expect(within(songs).getByRole("button", { name: "Add Linger" })).toBeInTheDocument();
   });
 
+  // Under the row it speaks for, and never between Tracks and the list it opens.
+  test("an album's refused Add line comes before its Tracks line", async () => {
+    serve();
+    server.use(
+      http.post(JOBS, () =>
+        HttpResponse.json({ detail: "yubal’s queue is full." }, { status: 502 }),
+      ),
+    );
+    renderPage("/find?q=pratts");
+    const albums = await screen.findByRole("region", { name: "Albums" });
+    const user = userEvent.setup();
+    await user.click(within(albums).getByRole("button", { name: "Tracks on Pratts & Pain" }));
+    await user.click(within(albums).getByRole("button", { name: "Add Pratts & Pain" }));
+    const alert = await within(albums).findByRole("alert");
+    const tracks = within(albums).getByRole("button", { name: "Tracks on Pratts & Pain" });
+    expect(alert.compareDocumentPosition(tracks)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
   test("a song YouTube Music marks unavailable has no Add", async () => {
     serve({ songs: [song({ available: false })], albums: [] });
     renderPage("/find?q=linger");
@@ -686,6 +704,23 @@ describe("Downloads", () => {
     expect(within(done).queryByRole("progressbar")).not.toBeInTheDocument();
   });
 
+  // yubal's codec is its text: a name every object inherits is still only a
+  // codec nobody renamed.
+  test("a codec the page does not rename shows as yubal reported it, even an object's own names", async () => {
+    const codecs = ["constructor", "toString", "__proto__", "FLAC"];
+    serve({
+      jobs: codecs.map((codec, i) =>
+        job({ id: `8f8a3c2e-1111-4a4a-9b9b-00000000005${i}`, audio_codec: codec }),
+      ),
+    });
+    renderPage();
+    const downloads = await screen.findByRole("region", { name: "Downloads" });
+    const rows = await within(downloads).findAllByRole("listitem");
+    rows.forEach((row, i) => {
+      expect(row).toHaveTextContent(`Done · ${codecs[i]} · 140 kbps`);
+    });
+  });
+
   test("a queued, reading or finishing download shows no bar and no percent", async () => {
     serve({
       jobs: [
@@ -910,23 +945,37 @@ describe("An album's tracks", () => {
         track(),
         track({ number: 2, title: "Foam", artists: ["Royel Otis", "Kevin Parker"], explicit: true }),
         track({ number: null, title: "Gone", available: false }),
+        track({
+          number: null,
+          title: "Also Gone",
+          artists: ["Royel Otis", "Kevin Parker"],
+          available: false,
+        }),
       ]),
     });
     renderPage("/find?q=pratts");
     const user = userEvent.setup();
     const button = await screen.findByRole("button", { name: "Tracks on Pratts & Pain" });
     await user.click(button);
-    const [same, own, gone] = await within(panelOf(button)).findAllByRole("listitem");
+    const [same, own, gone, goneOwn] = await within(panelOf(button)).findAllByRole("listitem");
 
     expect(within(same).queryByText("Royel Otis")).not.toBeInTheDocument();
     expect(within(own).getByText("Royel Otis, Kevin Parker")).toBeInTheDocument();
     expect(within(own).getByText("Explicit")).toHaveClass("sr-only");
     expect(within(same).queryByText("Explicit")).not.toBeInTheDocument();
-    // Greyed out by YouTube Music: in words, muted, and with no number.
+    // Greyed out by YouTube Music: in words, muted, and with no number. The
+    // word is on the second line, so the title's own line is the title's
+    // alone, as any other track's is.
     expect(within(gone).getByText("Unavailable")).toBeInTheDocument();
     expect(within(gone).getByText("Gone")).toHaveClass("text-muted-foreground");
+    expect(within(gone).getByText("Gone").parentElement).toHaveTextContent(/^Gone$/);
     expect(within(gone).getByText("-")).toBeInTheDocument();
     expect(within(same).queryByText("Unavailable")).not.toBeInTheDocument();
+    // With its own artists as well, both share that line, "Unavailable" first.
+    expect(within(goneOwn).getByText("Also Gone").parentElement).toHaveTextContent(/^Also Gone$/);
+    expect(within(goneOwn).getByText(/^Unavailable/).textContent).toBe(
+      "Unavailable ·\u00a0Royel Otis, Kevin Parker",
+    );
   });
 
   test("a failed read shows the server's one line, and Retry reads it again", async () => {
@@ -937,7 +986,7 @@ describe("An album's tracks", () => {
         reads += 1;
         return reads === 1
           ? HttpResponse.json(
-              { detail: "YouTube Music has no album for this link." },
+              { detail: "Couldn’t find this album on YouTube Music." },
               { status: 404 },
             )
           : HttpResponse.json(albumTracks());
@@ -949,7 +998,7 @@ describe("An album's tracks", () => {
     await user.click(button);
     const panel = panelOf(button);
     expect(await within(panel).findByRole("alert")).toHaveTextContent(
-      /^YouTube Music has no album for this link\.Retry$/,
+      /^Couldn’t find this album on YouTube Music\.Retry$/,
     );
     await user.click(within(panel).getByRole("button", { name: "Retry" }));
     expect(await within(panel).findByText("Fried Rice")).toBeInTheDocument();
@@ -968,6 +1017,18 @@ describe("An album's tracks", () => {
     expect(await within(panelOf(button)).findByRole("alert")).toHaveTextContent(
       /^Couldn’t load the tracks\.Retry$/,
     );
+  });
+
+  test("an album YouTube Music lists no tracks for says so, in the list's own small line", async () => {
+    serve({ tracks: albumTracks([]) });
+    renderPage("/find?q=pratts");
+    const user = userEvent.setup();
+    const button = await screen.findByRole("button", { name: "Tracks on Pratts & Pain" });
+    await user.click(button);
+    const line = await within(panelOf(button)).findByText("YouTube Music lists no tracks.");
+    // The closing line's size; its inset needs the panel's container round it.
+    expect(line).toHaveClass("text-xs", "pl-9", "@min-[20rem]/tracks:pl-13");
+    expect(line.parentElement).toHaveClass("@container/tracks");
   });
 
   test("only an album download has Tracks; a single track's video id is never sent to the route", async () => {
@@ -997,6 +1058,24 @@ describe("An album's tracks", () => {
     expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual(["Tracks on Pratts & Pain"]);
     await delay(20);
     expect(calls.tracks).toEqual([]);
+  });
+
+  // yubal calls a download an `album` by its content: a playlist that holds
+  // exactly one whole album is one, with its `PL…` id, which the tracks route
+  // (album ids only, `OLAK5uy_…`) would refuse every time.
+  test("an album download whose id is not an album's has no Tracks", async () => {
+    serve({
+      jobs: [
+        job({
+          url: "https://music.youtube.com/playlist?list=PLwholealbum",
+          kind: "album",
+          playlist_id: "PLwholealbum",
+        }),
+      ],
+    });
+    renderPage();
+    const row = await downloadRow();
+    expect(within(row).queryByRole("button", { name: /^Tracks on/ })).not.toBeInTheDocument();
   });
 
   const SIX_TRACKS = ["Fried Rice", "Sonic Blue", "Heading for the Door", "Foam", "Sofa King", "Oysters"].map(
@@ -1137,6 +1216,33 @@ describe("An album's tracks", () => {
     expect(downloads).not.toHaveTextContent("%");
   });
 
+  // yubal's log has no job id: just after Add, a link yubal downloaded before
+  // shows that run's tracks, every one ended, until yubal logs the new run.
+  // yubal is on no track, so it is still reading the link.
+  test("a fetching_info job whose live tracks have all ended reads Reading link, with no bar and no track", async () => {
+    serve({
+      jobs: [
+        job({
+          status: "fetching_info",
+          progress: 0,
+          live: {
+            total: 2,
+            tracks: [
+              { title: "Fried Rice", artist: "Royel Otis", outcome: "downloaded" },
+              { title: "Sonic Blue", artist: "Royel Otis", outcome: "already_there" },
+            ],
+          },
+        }),
+      ],
+    });
+    renderPage();
+    const row = await downloadRow();
+    expect(within(row).getByRole("status")).toHaveTextContent(/^Pratts & Pain: Reading link$/);
+    expect(within(row).queryByRole("progressbar")).not.toBeInTheDocument();
+    expect(within(row).queryByText(/^Track \d+ of \d+$/)).not.toBeInTheDocument();
+    expect(row).not.toHaveTextContent("%");
+  });
+
   test("a one-song download yubal is on reads Downloading, not Reading link", async () => {
     serve({
       jobs: [
@@ -1146,14 +1252,16 @@ describe("An album's tracks", () => {
           kind: "track",
           playlist_id: "abc123XYZ_-",
           status: "fetching_info",
-          progress: 40,
+          // yubal's reading phase ends at 10: a fetching_info job never
+          // reports more.
+          progress: 10,
           live: { total: 1, tracks: [{ title: "Linger", artist: "Royel Otis", outcome: null }] },
         }),
       ],
     });
     renderPage();
     const row = await downloadRow();
-    expect(row).toHaveTextContent(/^LingerRoyel Otis·Linger: Downloading · 40%$/);
+    expect(row).toHaveTextContent(/^LingerRoyel Otis·Linger: Downloading · 10%$/);
   });
 
   test("a list keeps its marks while yubal finishes, with nothing up next; a failed or cancelled one has none", async () => {
@@ -1236,7 +1344,11 @@ describe("An album's tracks", () => {
     });
     renderPage();
     const row = await downloadRow();
-    expect(within(row).getByText("8 downloaded · 2 already there · 1 failed")).toBeInTheDocument();
+    // getByText folds no-break spaces into spaces; the exact characters are
+    // the line's own: a count keeps its words, and only a middot breaks.
+    expect(within(row).getByText("8 downloaded · 2 already there · 1 failed").textContent).toBe(
+      "8\u00a0downloaded ·\u00a02\u00a0already\u00a0there ·\u00a01\u00a0failed",
+    );
     const user = userEvent.setup();
     const button = within(row).getByRole("button", { name: "Tracks on Pratts & Pain" });
     await user.click(button);
@@ -1268,7 +1380,7 @@ describe("An album's tracks", () => {
     const downloads = await screen.findByRole("region", { name: "Downloads" });
     const [fresh, had] = await within(downloads).findAllByRole("listitem");
     expect(fresh).not.toHaveTextContent("downloaded");
-    expect(within(had).getByText("1 already there")).toBeInTheDocument();
+    expect(within(had).getByText("1 already there").textContent).toBe("1\u00a0already\u00a0there");
   });
 
   describe("polling", () => {

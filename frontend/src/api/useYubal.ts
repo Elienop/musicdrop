@@ -121,10 +121,13 @@ export function useYoutubeMusicSearch(q: string) {
 
 /** One album's tracks from YouTube Music, by the album's playlist id
  * (`OLAK5uy_…`). The caller mounts it only once the list is opened, so it is
- * never read for every row. An album's tracks do not change, so a read is kept
- * for the session: never stale (no refetch on refocus or on reopening the
- * list) and never collected while closed. One try, like the search: a failed
- * read is the user's to repeat with Retry. */
+ * never read for every row. An album's tracks do not change, so a read that
+ * succeeded is kept for the session: never stale (no refetch on refocus or on
+ * reopening the list) and never collected while closed. One try, like the
+ * search: a failed read is not retried on its own. A failed read has no data,
+ * though, and TanStack counts a query with no data as stale whatever
+ * `staleTime` says, so it is read again on a refocus or on reopening the list,
+ * as well as by Retry. */
 export function useYoutubeMusicAlbumTracks(playlistId: string) {
   return useQuery({
     queryKey: ["find", "youtube-music", "album-tracks", playlistId],

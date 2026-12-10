@@ -437,6 +437,13 @@ function ResultRow({
         badge={explicit ? <ExplicitBadge /> : undefined}
         action={action}
       />
+      {/* Directly under the row it speaks for: above the Tracks line, so it
+          never lands between Tracks and the list that button opens. */}
+      {send.isError && (
+        <p role="alert" className="text-destructive px-4 pb-3 text-sm">
+          {send.error.message}
+        </p>
+      )}
       {(badge !== undefined || playlistId !== undefined) && (
         <div className={cn(TRACKS_LINE_CLASS, "-mt-2")}>
           {playlistId !== undefined && (
@@ -455,13 +462,7 @@ function ResultRow({
       {available && (
         <output className="sr-only">{send.isSuccess ? `Sent ${title} to yubal` : ""}</output>
       )}
-      {send.isError && (
-        <p role="alert" className="text-destructive px-4 pb-3 text-sm">
-          {send.error.message}
-        </p>
-      )}
-      {/* After Add's failure line, so that line stays under the row it
-          speaks for when the list is open. */}
+      {/* Last, right under the Tracks line whose button opens it. */}
       {playlistId !== undefined && (
         <AlbumTracksPanel id={tracksId} open={tracksOpen} playlistId={playlistId} />
       )}

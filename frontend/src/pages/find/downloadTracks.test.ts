@@ -95,6 +95,22 @@ describe("trackMarks", () => {
     ]);
   });
 
+  // yubal downloads `playlist.tracks`, which leaves greyed-out tracks out, so
+  // it never starts one: a live title lands on the AVAILABLE track that shares
+  // it, not on an unavailable one before it.
+  test("a live track never lands on a track YouTube Music greys out", () => {
+    const tracks = [
+      { title: "Interlude", available: false },
+      { title: "Interlude", available: true },
+      { title: "Sonic Blue", available: true },
+    ];
+    expect(trackMarks(tracks, live(2, ["Interlude", null]), DOWNLOADING)).toEqual([
+      null,
+      "downloading",
+      "up_next",
+    ]);
+  });
+
   test("nothing is up next while yubal is finishing (importing)", () => {
     expect(
       trackMarks(album("A", "B"), live(2, ["A", "downloaded"]), { importing: true }),
@@ -131,11 +147,13 @@ describe("currentTrackLine", () => {
 describe("totalsLine", () => {
   test("names each count that is not zero, in words", () => {
     expect(totalsLine({ downloaded: 8, already_there: 2, skipped: 0, failed: 1 })).toBe(
-      // SEGMENT_SEP: the space after each middot does not break.
-      "8 downloaded · 2 already there · 1 failed",
+      // A count keeps its words: its spaces are no-break (written out here
+      // so they are seen), as is SEGMENT_SEP's after each middot. A narrow
+      // line breaks only before a middot.
+      "8\u00a0downloaded ·\u00a02\u00a0already\u00a0there ·\u00a01\u00a0failed",
     );
     expect(totalsLine({ downloaded: 0, already_there: 0, skipped: 3, failed: 0 })).toBe(
-      "3 skipped",
+      "3\u00a0skipped",
     );
   });
 
@@ -145,7 +163,7 @@ describe("totalsLine", () => {
 
   test("one song that was already there does get a line", () => {
     expect(totalsLine({ downloaded: 0, already_there: 1, skipped: 0, failed: 0 })).toBe(
-      "1 already there",
+      "1\u00a0already\u00a0there",
     );
   });
 

@@ -104,8 +104,9 @@ export function AlbumTracksButton({
  * kept for the session (see `useYoutubeMusicAlbumTracks`), so reopening shows
  * it at once and asks nothing.
  *
- * Nothing in here is a live region: on a download the row's status word is
- * the one announcement, and the marks change every poll.
+ * Once the list is read, nothing in here is a live region: on a download the
+ * row's status word is the one announcement, and the marks change every poll.
+ * Only the read itself speaks: its loading line and its error line.
  */
 export function AlbumTracksPanel({
   id,
@@ -159,10 +160,14 @@ function TrackList({ playlistId, marks }: Readonly<{ playlistId: string; marks?:
 
   const { tracks, artists, duration_seconds: total } = query.data;
   if (tracks.length === 0) {
+    // The closing line's place and size: the panel's box (whose container the
+    // inset queries) round the line, as when there is a list.
     return (
-      <p className={cn(PANEL_CLASS, "text-muted-foreground text-sm")}>
-        YouTube Music lists no tracks.
-      </p>
+      <div className={PANEL_CLASS}>
+        <p className={cn(UNDER_TITLES_CLASS, "text-muted-foreground text-xs")}>
+          YouTube Music lists no tracks.
+        </p>
+      </div>
     );
   }
 
@@ -184,7 +189,7 @@ function TrackList({ playlistId, marks }: Readonly<{ playlistId: string; marks?:
         {tracks.map((track, i) => (
           <TrackRow
             // An album's tracks never reorder, and two can share a title.
-            key={i}
+            key={`${track.title}-${i}`}
             track={track}
             albumArtists={albumArtists}
             mark={rowMarks === null ? undefined : rowMarks[i]}
@@ -200,12 +205,18 @@ function TrackList({ playlistId, marks }: Readonly<{ playlistId: string; marks?:
 
 /**
  * One track: number, title, length, and the track's own artists only when they
- * are not the album's. A track YouTube Music greys out is muted and says
- * "Unavailable"; it has no number (YouTube Music gives it none).
+ * are not the album's. A track YouTube Music greys out has a muted title and no
+ * number (YouTube Music gives it none), and says "Unavailable" on the second
+ * line, before its own artists, so its title keeps the width any other gets.
+ *
+ * A row is one `text-sm` line (20 px) round `py-1`, 28 px, with or without a
+ * mark or the Explicit badge; a second line ("Unavailable", the track's own
+ * artists) adds its 16 px.
  *
  * `mark` is `undefined` when the list has no marks, and `null` for a track
  * with no mark in a list that has them: its slot is still there (see
- * `MarkSlot`), so a mark arriving on a poll never moves a title or a length.
+ * `MarkSlot`), so a mark arriving on a poll moves no title, no length and no
+ * row under it.
  */
 function TrackRow({
   track,
@@ -218,11 +229,17 @@ function TrackRow({
 }>) {
   const trackArtists = track.artists.join(", ");
   const showArtists = trackArtists !== "" && trackArtists !== albumArtists;
+  const secondLine = [track.available ? null : "Unavailable", showArtists ? trackArtists : null]
+    .filter((part): part is string => part !== null)
+    .join(SEGMENT_SEP);
   return (
     <li className="flex min-w-0 items-baseline gap-3 py-1 text-sm">
       <span className={NUMBER_CLASS}>{track.number ?? "-"}</span>
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="flex min-w-0 items-center gap-2">
+        {/* h-5: the line's own height, so the 22 px Explicit badge overhangs
+            it by a pixel each side, into the row's padding, rather than
+            making its row 2 px taller than the others. */}
+        <span className="flex h-5 min-w-0 items-center gap-2">
           <span
             className={cn("min-w-0 truncate", !track.available && "text-muted-foreground")}
             title={track.title}
@@ -234,13 +251,10 @@ function TrackRow({
               <ExplicitBadge />
             </span>
           )}
-          {!track.available && (
-            <span className="text-muted-foreground shrink-0 text-xs">Unavailable</span>
-          )}
         </span>
-        {showArtists && (
-          <span className="text-muted-foreground truncate text-xs" title={trackArtists}>
-            {trackArtists}
+        {secondLine !== "" && (
+          <span className="text-muted-foreground truncate text-xs" title={secondLine}>
+            {secondLine}
           </span>
         )}
       </span>
@@ -254,7 +268,7 @@ function TrackRow({
 
 /**
  * A track's mark, in a slot every row of a marked list has, so a mark arriving
- * on a poll never moves a title or a length. Not a live region.
+ * on a poll moves no title, no length and no row. Not a live region.
  *
  * Below 16.5rem (264 px) of panel, the mark is a 16 px glyph (owner,
  * 2026-12-10: below about 345 px wide; at 320 px the 80 px word slot left
@@ -269,7 +283,12 @@ function TrackRow({
  *
  * The glyph form has no text, so no baseline: the slot is one `text-sm` line
  * (20 px) tall, top-aligned, with the glyph centred in it. The word form goes
- * back to the row's baseline, as the title and the length are.
+ * back to the row's baseline, as the title and the length are, and has no
+ * fixed height: an EMPTY flex item takes its baseline from its bottom edge, so
+ * an empty 20 px slot on the baseline stood its whole height above it and made
+ * its row 33 px. At its own height an empty slot is nothing tall, and a word is
+ * its own 16 px line on the title's baseline: 28 px rows either way (measured
+ * in Chromium, 2026-12-11).
  *
  * A poll re-renders the row, not the glyph: the same mark keeps the same
  * element, so the spinner turns on without restarting. It spins with the app's
@@ -282,7 +301,7 @@ function MarkSlot({ mark }: Readonly<{ mark: TrackMark | null }>) {
       data-slot="track-mark"
       className={cn(
         "flex h-5 w-4 shrink-0 items-center self-start text-xs",
-        "@min-[16.5rem]/tracks:w-20 @min-[16.5rem]/tracks:self-baseline",
+        "@min-[16.5rem]/tracks:h-auto @min-[16.5rem]/tracks:w-20 @min-[16.5rem]/tracks:self-baseline",
         mark === "downloading" && "text-foreground font-medium",
         mark === "failed" && "text-destructive",
         mark !== "downloading" && mark !== "failed" && "text-muted-foreground",
