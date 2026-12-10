@@ -24,8 +24,8 @@ from app.youtube_music import search
 
 logger = logging.getLogger(__name__)
 
-TRACKS_FAILED: Final = "Couldn’t load the tracks. Try again in a moment."
-NOT_AN_ALBUM: Final = "YouTube Music has no album for this link."
+TRACKS_FAILED: Final = "Couldn’t load the tracks."
+NOT_AN_ALBUM: Final = "Couldn’t find this album on YouTube Music."
 
 
 class AlbumTracksError(Exception):

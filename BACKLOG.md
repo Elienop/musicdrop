@@ -881,8 +881,8 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     - **A throttled YouTube Music page reads as "no album".** ytmusicapi's `get_album_browse_id`
       never checks the HTTP status: `_send_get_request` returns the response as it is (1.12.4
       `ytmusic.py:253-264`) and the browse id is a regex over the body (`mixins/browsing.py:512-523`).
-      A 429 or 5xx page has no browse id, so the route answers 404 "YouTube Music has no album for
-      this link." where the 502 "Try again in a moment." was meant. Read from source, not measured
+      A 429 or 5xx page has no browse id, so the route answers 404 "Couldn’t find this album on
+      YouTube Music." where the 502 "Couldn’t load the tracks." was meant. Read from source, not measured
       live. Telling the two apart means making or wrapping that request ourselves, a new mechanism.
       Nothing is cached, so a second tap asks again.
     - **Two huge skip counts from yubal turn the Downloads list into a 500.** yubal's counts are
@@ -893,18 +893,27 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
       at the saved address; a genuine yubal sends single digits. Fix shape, tested by the seat on a
       copy: `Annotated[int, Field(ge=0, le=2**63 - 1)]` (Pydantic's own `Field`), the same kind of
       change as `progress: FiniteFloat`. Such a job then fails the whole list as unreadable (the
-      "one unreadable job" item above).
+      "one unreadable job" item above). The log's own `total` (`LogEntry` in `app/yubal/client.py`)
+      is unbounded the same way but only cosmetic: nothing adds it up, so a hostile `1e300` prints as
+      "Track 3 of 1e+300" (final security seat, measured on `downloadTracks.ts`). The same bound
+      would tidy it.
     - **The size cap recorded above must be per endpoint.** Every field of a yubal log entry has a
       default, so `[{},{},…]` parses: measured by the security seat, 0.6 MB of it became about 114 MB
       of objects (189 times) and held the GIL for 122 ms, against 8 times for `/api/jobs`. A genuine
       full buffer is about 195 KB (500 entries, yubal v0.10.0 `services/log_buffer.py:37`), so size
       the `/api/logs` cap from that, not from the jobs list's.
-    - **Sending the same link again straight after it finished can show the last run's marks for
-      one poll.** yubal's log has no job id, so a download is found by the last `URL:` line. yubal
-      sets `fetching_info` about a second before it writes the new line (two "Using cookies" lines
-      come first in the owner's log), and in that window the last `URL:` line is the previous run's.
-      The next poll corrects it. Telling the runs apart would need the log's clock (`HH:MM:SS`, no
-      date, yubal's own time zone) against the job's `started_at`: a new guard for a two-second flash.
+    - **Sending the link yubal downloaded last gets the previous run's `live` for one poll.** yubal's
+      log has no job id and no date, so a download is found by the last `URL:` line, and "last" means
+      yubal's most recent download of that link, however old. yubal sets `fetching_info` before it
+      writes the new line (0 to 1 s in the owner's log; two "Using cookies" lines come first), and in
+      that window the backend sends the previous run's tracks. The final code seat measured it on
+      the owner's log: `total` 8, all eight ended. The page no longer shows that as "Downloading"
+      (a `fetching_info` job reads "Downloading" only while its last live track is open). **What is
+      left:** a previous run that was cut mid-track (cancelled, timed out) still has an open last
+      track, so it reads "Downloading · Track N of M" for that one poll, and the previous run's marks
+      show for a poll if the list is open. Telling the runs apart would need the log's clock
+      (`HH:MM:SS`, yubal's own time zone) against the job's `started_at`: a new guard for a
+      two-second flash.
     - **A download longer than yubal's log loses its marks.** yubal keeps its last 500 log entries
       and a track writes about three, so past roughly 150 tracks the download's `URL:` line rolls
       off and `live` goes null: the list still shows, without marks. An album is far below that; a
@@ -916,11 +925,42 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     - **The log read shares yubal's 10 s timeout.** A yubal that answers `/api/jobs` but hangs on
       `/api/logs` makes each poll wait up to 10 s longer (measured by the security seat: the list
       came back after 10.0 s with `live` null). One process serves both routes, so only a broken
-      yubal does this.
+      yubal does this. "Up to 10 s" holds for a reply that sends nothing: httpx's timeout is per
+      phase, not a deadline, so a reply that trickles a byte at a time is not bounded at all
+      (final security seat: a 6-byte reply at one byte per 0.4 s outlasted a 0.5 s timeout). The
+      cure is the deadline in the size-cap item above. `/api/jobs` has always had the same hole.
     - **Two WARNING lines can still quote yubal's reply.** `service.list_jobs` and `service.send` log
       a reply that did not validate with its traceback, and a `ValidationError`'s text carries
       fragments of what yubal sent. They fire once per failed read, not on every poll, and were there
       before this branch. The log read's own line was cut to the exception's class for that reason.
+    - **A hostile yubal can make MusicDrop read a new album on every poll** (final security seat,
+      Low). A download's Tracks panel reads the album named by yubal's `playlist_id`, and the open
+      state belongs to the job's row, not to the id it was opened for. A yubal that sends a new
+      `OLAK5uy_…` id every 2 s gets one server read (two YouTube Music requests) and one cached
+      list per poll while the panel is open and the tab visible (measured on query-core 5.108.4: 6
+      ids, 6 fetches, 6 cache entries). That yubal is on the operator's LAN and can call YouTube
+      itself. Fix shape, not tested: close the panel when the id under it changes; adding the id to
+      the row's React key would also remount the row's status live region, so check what a
+      screen reader then hears.
+    - **One failed poll closes every open track list and drops keyboard focus** (final code and UI
+      seats, measured). The Downloads list's error arm replaces the rows, which are the first on
+      this page to hold their own state (open/closed) and a focusable control: after one 502 the
+      Tracks buttons are gone, focus is on `body`, and after Retry the lists are closed. TanStack
+      already keeps `data` on a failed refetch (`isRefetchError`, `queryObserver.ts:747`), so
+      showing the stale list under the error line needs no new state. The same family: Retry on a
+      track list's own error line, on the search's and on the Downloads list's each leave focus on
+      `body`, because a data-less query goes back to `pending` and the line unmounts
+      (`query-core/src/query.ts:1069-1073`).
+    - **The progress bar moves 5 px when "Track N of M" appears beside an existing bar** (UI seat,
+      measured: the bar's line is 18 px without the text and 28 px with it). In a genuine download
+      the bar and the text arrive together, so it shows only when the log becomes readable
+      mid-download. A fixed 28 px line would cost every one-song download 10 px; not taken.
+    - **"Tracks" is a 68 by 24 px target on touch.** That is this app's own floor (the checkbox
+      extends its hit area to 24, `components/ui/checkbox.tsx:22`; WCAG 2.5.8), not the 44 px many
+      guidelines aim for. Raising it is an app-wide decision about every `xs` button, not a patch
+      on this one.
+    - **An album shorter than a minute would close its list with "0m"**: the closing line uses the
+      dashboard's duration formatter. Read in code, not seen.
 
 - ~~**Medium: a share-restricted Plex account fails the whole playlist sync instead of getting the
   tracks it can see**~~ — **CLOSED 2026-12-07 on `fix/plex-restricted-account-sync`.** Each target
