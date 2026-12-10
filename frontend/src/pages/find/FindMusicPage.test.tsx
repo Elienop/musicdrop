@@ -999,28 +999,29 @@ describe("An album's tracks", () => {
     expect(calls.tracks).toEqual([]);
   });
 
-  test("while yubal works on an album, the row says which track, and the list marks each one", async () => {
-    const sixTracks = ["Fried Rice", "Sonic Blue", "Heading for the Door", "Foam", "Sofa King", "Oysters"].map(
-      (title, i) => track({ number: i + 1, title }),
-    );
-    serve({
-      tracks: albumTracks(sixTracks),
-      jobs: [
-        job({
-          status: "downloading",
-          progress: 50,
-          live: {
-            total: 6,
-            tracks: [
-              { title: "Fried Rice", artist: "Royel Otis", outcome: "downloaded" },
-              { title: "Sonic Blue", artist: "Royel Otis", outcome: "already_there" },
-              { title: "Heading for the Door", artist: "Royel Otis", outcome: "failed" },
-              { title: "Foam", artist: "Royel Otis", outcome: null },
-            ],
-          },
-        }),
-      ],
+  const SIX_TRACKS = ["Fried Rice", "Sonic Blue", "Heading for the Door", "Foam", "Sofa King", "Oysters"].map(
+    (title, i) => track({ number: i + 1, title }),
+  );
+
+  /** An album download whose list shows all five marks, then one track with none. */
+  function fiveMarksJob(): Job {
+    return job({
+      status: "downloading",
+      progress: 50,
+      live: {
+        total: 6,
+        tracks: [
+          { title: "Fried Rice", artist: "Royel Otis", outcome: "downloaded" },
+          { title: "Sonic Blue", artist: "Royel Otis", outcome: "already_there" },
+          { title: "Heading for the Door", artist: "Royel Otis", outcome: "failed" },
+          { title: "Foam", artist: "Royel Otis", outcome: null },
+        ],
+      },
     });
+  }
+
+  test("while yubal works on an album, the row says which track, and the list marks each one", async () => {
+    serve({ tracks: albumTracks(SIX_TRACKS), jobs: [fiveMarksJob()] });
     renderPage();
     const row = await downloadRow();
     // Without opening anything. Not in the status region: the status word is
@@ -1041,6 +1042,147 @@ describe("An album's tracks", () => {
       "Up next",
       "",
     ]);
+  });
+
+  // On the narrowest panels a mark is a glyph; the word stays as its
+  // accessible text and its tooltip. jsdom has no container queries, so the
+  // classes that make the switch are pinned here, and the browser measured it.
+  test("each mark has a glyph of its own shape, its word as accessible text, and the word as tooltip", async () => {
+    serve({ tracks: albumTracks(SIX_TRACKS), jobs: [fiveMarksJob()] });
+    renderPage();
+    const row = await downloadRow();
+    const user = userEvent.setup();
+    const button = within(row).getByRole("button", { name: "Tracks on Pratts & Pain" });
+    await user.click(button);
+    const panel = panelOf(button);
+    await within(panel).findByText("Oysters");
+
+    const slots = Array.from(panel.querySelectorAll<HTMLElement>("[data-slot='track-mark']"));
+    const words = ["Downloaded", "Already there", "Failed", "Downloading", "Up next"];
+    const shapes = new Set<string>();
+    words.forEach((word, i) => {
+      const slot = slots[i];
+      const glyph = slot.querySelector("svg");
+      if (glyph === null) throw new Error(`no glyph for ${word}`);
+      shapes.add(glyph.innerHTML);
+      // The glyph is hidden from the tree, with its word as the tooltip...
+      const wrapper = glyph.parentElement;
+      expect(wrapper).toHaveAttribute("aria-hidden", "true");
+      expect(wrapper).toHaveAttribute("title", word);
+      expect(wrapper).toHaveClass("@min-[16.5rem]/tracks:hidden");
+      // ...and the word beside it is what is read: hidden visually only on
+      // the narrowest panels, seen from 16.5rem up.
+      const text = within(slot).getByText(word);
+      expect(text).toHaveClass("sr-only", "@min-[16.5rem]/tracks:not-sr-only");
+      expect(text.closest("[aria-hidden]")).toBeNull();
+    });
+    // Five marks, five different shapes, not five colours of one.
+    expect(shapes.size).toBe(5);
+    expect(slots[3].querySelector("svg")).toHaveClass("animate-spin");
+    // The sixth track has no mark, and its slot is still there, empty.
+    expect(slots[5]).toBeEmptyDOMElement();
+  });
+
+  // yubal v0.10.0 moves a job to `downloading` only once track 1 has ended:
+  // while it downloads track 1, the job says `fetching_info`.
+  test("yubal still on its first track says fetching_info; the row reads Downloading, with the bar, the track and the marks", async () => {
+    serve({
+      jobs: [
+        job({
+          status: "fetching_info",
+          progress: 5,
+          live: { total: 3, tracks: [{ title: "Fried Rice", artist: "Royel Otis", outcome: null }] },
+        }),
+      ],
+    });
+    renderPage();
+    const row = await downloadRow();
+    expect(within(row).getByRole("status")).toHaveTextContent(/^Pratts & Pain: Downloading$/);
+    expect(row).toHaveTextContent("Downloading · 5%");
+    expect(within(row).getByRole("progressbar", { name: "Pratts & Pain progress" })).toHaveAttribute(
+      "aria-valuenow",
+      "5",
+    );
+    expect(within(row).getByText("Track 1 of 3")).toBeInTheDocument();
+
+    const user = userEvent.setup();
+    const button = within(row).getByRole("button", { name: "Tracks on Pratts & Pain" });
+    await user.click(button);
+    const panel = panelOf(button);
+    await within(panel).findByText("Fried Rice");
+    expect(markWords(panel)).toEqual(["Downloading", "Up next", ""]);
+  });
+
+  test("a fetching_info job with no track started still reads Reading link, with no bar", async () => {
+    serve({
+      jobs: [
+        job({ status: "fetching_info", progress: 0, live: null }),
+        job({
+          id: "8f8a3c2e-1111-4a4a-9b9b-000000000040",
+          title: "Sofa King",
+          status: "fetching_info",
+          progress: 0,
+          live: { total: 3, tracks: [] },
+        }),
+      ],
+    });
+    renderPage();
+    const downloads = await screen.findByRole("region", { name: "Downloads" });
+    const rows = await within(downloads).findAllByRole("listitem");
+    expect(rows.map((row) => within(row).getByRole("status").textContent)).toEqual([
+      "Pratts & Pain: Reading link",
+      "Sofa King: Reading link",
+    ]);
+    expect(within(downloads).queryByRole("progressbar")).not.toBeInTheDocument();
+    expect(downloads).not.toHaveTextContent("%");
+  });
+
+  test("a one-song download yubal is on reads Downloading, not Reading link", async () => {
+    serve({
+      jobs: [
+        job({
+          url: SONG_LINK,
+          title: "Linger",
+          kind: "track",
+          playlist_id: "abc123XYZ_-",
+          status: "fetching_info",
+          progress: 40,
+          live: { total: 1, tracks: [{ title: "Linger", artist: "Royel Otis", outcome: null }] },
+        }),
+      ],
+    });
+    renderPage();
+    const row = await downloadRow();
+    expect(row).toHaveTextContent(/^LingerRoyel Otis·Linger: Downloading · 40%$/);
+  });
+
+  test("a list keeps its marks while yubal finishes, with nothing up next; a failed or cancelled one has none", async () => {
+    const live = {
+      total: 3,
+      tracks: [
+        { title: "Fried Rice", artist: "Royel Otis", outcome: "downloaded" as const },
+        { title: "Sonic Blue", artist: "Royel Otis", outcome: "downloaded" as const },
+      ],
+    };
+    serve({
+      jobs: [
+        job({ status: "importing", live }),
+        job({ id: "8f8a3c2e-1111-4a4a-9b9b-000000000041", status: "failed", live }),
+        job({ id: "8f8a3c2e-1111-4a4a-9b9b-000000000042", status: "cancelled", live }),
+      ],
+    });
+    renderPage();
+    const downloads = await screen.findByRole("region", { name: "Downloads" });
+    await within(downloads).findAllByRole("listitem");
+    const user = userEvent.setup();
+    const [finishing, failed, cancelled] = within(downloads).getAllByRole("button", {
+      name: "Tracks on Pratts & Pain",
+    });
+    for (const button of [finishing, failed, cancelled]) await user.click(button);
+    await within(panelOf(cancelled)).findByText("Fried Rice");
+    expect(markWords(panelOf(finishing))).toEqual(["Downloaded", "Downloaded", ""]);
+    expect(markWords(panelOf(failed))).toEqual([]);
+    expect(markWords(panelOf(cancelled))).toEqual([]);
   });
 
   test("a single-track download says nothing about which track", async () => {
@@ -1197,6 +1339,92 @@ describe("An album's tracks", () => {
       expect(within(panel).queryByRole("status")).not.toBeInTheDocument();
       expect(within(panel).queryByRole("alert")).not.toBeInTheDocument();
       expect(panel.querySelector("[aria-live]")).toBeNull();
+    });
+
+    /** Serve `pages` of jobs in turn (the last one again after that), with
+     * yubal set up and the default tracks. */
+    function servePolls(pages: Job[][]) {
+      let served = 0;
+      server.use(
+        http.get(SETTINGS, () => HttpResponse.json({ base_url: "http://yubal:8000", configured: true })),
+        http.get(JOBS, () => {
+          served += 1;
+          return HttpResponse.json({ jobs: pages[Math.min(served, pages.length) - 1] });
+        }),
+        http.get(TRACKS, () => HttpResponse.json(albumTracks())),
+      );
+      return () => served;
+    }
+
+    // yubal's own fetching_info → downloading (once track 1 ends) changes
+    // nothing on screen, so the status region must not speak again.
+    test("Downloading is announced once, not again when yubal itself moves from fetching_info to downloading", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+      const fried: LiveTrack = { title: "Fried Rice", artist: "Royel Otis", outcome: null };
+      const served = servePolls([
+        [job({ status: "fetching_info", progress: 5, live: { total: 3, tracks: [fried] } })],
+        [
+          job({
+            status: "downloading",
+            progress: 40,
+            live: {
+              total: 3,
+              tracks: [
+                { ...fried, outcome: "downloaded" },
+                { title: "Sonic Blue", artist: "Royel Otis", outcome: null },
+              ],
+            },
+          }),
+        ],
+      ]);
+      renderPage();
+      await settle();
+      const row = within(screen.getByRole("region", { name: "Downloads" })).getByRole("listitem");
+      const status = within(row).getByRole("status");
+      expect(status).toHaveTextContent(/^Pratts & Pain: Downloading$/);
+
+      const changes: MutationRecord[] = [];
+      const observer = new MutationObserver((records) => changes.push(...records));
+      observer.observe(status, { childList: true, characterData: true, subtree: true });
+      await advance(2_100);
+      await settle();
+      observer.disconnect();
+
+      expect(served()).toBe(2);
+      // The poll did land: the track line moved on.
+      expect(within(row).getByText("Track 2 of 3")).toBeInTheDocument();
+      // The live region did not change at all, so nothing was announced again.
+      expect(changes).toEqual([]);
+      expect(status).toHaveTextContent(/^Pratts & Pain: Downloading$/);
+    });
+
+    // A spinner remounted every 2 s restarts its turn: a visible stutter.
+    test("a poll keeps the spinner of the track yubal is still on, not a new one", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+      const live = {
+        total: 3,
+        tracks: [
+          { title: "Fried Rice", artist: "Royel Otis", outcome: "downloaded" as const },
+          { title: "Sonic Blue", artist: "Royel Otis", outcome: null },
+        ],
+      };
+      const served = servePolls([
+        [job({ status: "downloading", progress: 40, live })],
+        [job({ status: "downloading", progress: 55, live })],
+      ]);
+      renderPage();
+      await settle();
+      const row = within(screen.getByRole("region", { name: "Downloads" })).getByRole("listitem");
+      fireEvent.click(within(row).getByRole("button", { name: "Tracks on Pratts & Pain" }));
+      await settle();
+      const spinner = row.querySelector("[data-slot='track-mark'] svg.animate-spin");
+      expect(spinner).not.toBeNull();
+
+      await advance(2_100);
+      await settle();
+      expect(served()).toBe(2);
+      expect(row).toHaveTextContent("Downloading · 55%");
+      expect(row.querySelector("[data-slot='track-mark'] svg.animate-spin")).toBe(spinner);
     });
   });
 });

@@ -3,7 +3,15 @@ import {
   type YubalLive,
   useYoutubeMusicAlbumTracks,
 } from "@/api/useYubal";
-import { Expand } from "@/components/icons";
+import {
+  type AppIcon,
+  Duration,
+  Error as ErrorIcon,
+  Expand,
+  Folder,
+  Spinner,
+  Success,
+} from "@/components/icons";
 import { ErrorState } from "@/components/system/ErrorState";
 import { PageSkeleton } from "@/components/system/PageSkeleton";
 import { Button } from "@/components/ui/button";
@@ -32,11 +40,24 @@ const MARK_WORDS: Record<TrackMark, string> = {
   up_next: "Up next",
 };
 
+/** The marks as glyphs, for the narrowest panels (owner, 2026-12-10): five
+ * SHAPES, so none is told by colour alone. Check and cross are the app's
+ * status pair (Success, Error) and the spinner its one spinner; "Already
+ * there" is a folder (the file was already in yubal's folder); "Up next" is a
+ * clock (waiting its turn). */
+const MARK_GLYPHS: Record<TrackMark, AppIcon> = {
+  downloaded: Success,
+  already_there: Folder,
+  failed: ErrorIcon,
+  downloading: Spinner,
+  up_next: Duration,
+};
+
 /** Marks for an album yubal is working on: `live` as the last poll left it
- * (null when its log could not be read), and whether it is still downloading
- * (only then is a track "Up next"). Absent, the list has no marks at all: a
- * search result, or a download yubal has finished (owner, 2026-12-10). */
-export type LiveMarks = Readonly<{ live: YubalLive | null; downloading: boolean }>;
+ * (null when its log could not be read), and whether yubal is finishing
+ * (`importing`: nothing is "Up next" then). Absent, the list has no marks at
+ * all: a search result, or a download yubal has finished (owner, 2026-12-10). */
+export type LiveMarks = Readonly<{ live: YubalLive | null; importing: boolean }>;
 
 /**
  * The disclosure that opens an album's track list. A small text button under
@@ -149,7 +170,7 @@ function TrackList({ playlistId, marks }: Readonly<{ playlistId: string; marks?:
   const rowMarks =
     marks === undefined
       ? null
-      : trackMarks(tracks, marks.live, { downloading: marks.downloading });
+      : trackMarks(tracks, marks.live, { importing: marks.importing });
   const summary = [
     `${tracks.length} ${plural(tracks.length, "track")}`,
     total === null ? null : formatTotalDuration(total),
@@ -183,8 +204,8 @@ function TrackList({ playlistId, marks }: Readonly<{ playlistId: string; marks?:
  * "Unavailable"; it has no number (YouTube Music gives it none).
  *
  * `mark` is `undefined` when the list has no marks, and `null` for a track
- * with no mark in a list that has them: its slot is still there, as wide as the
- * widest word, so a mark arriving on a poll never moves a title or a length.
+ * with no mark in a list that has them: its slot is still there (see
+ * `MarkSlot`), so a mark arriving on a poll never moves a title or a length.
  */
 function TrackRow({
   track,
@@ -223,23 +244,63 @@ function TrackRow({
           </span>
         )}
       </span>
-      {mark !== undefined && (
-        <span
-          data-slot="track-mark"
-          className={cn(
-            "w-20 shrink-0 text-xs",
-            mark === "downloading" && "text-foreground font-medium",
-            mark === "failed" && "text-destructive",
-            mark !== "downloading" && mark !== "failed" && "text-muted-foreground",
-          )}
-        >
-          {mark === null ? null : MARK_WORDS[mark]}
-        </span>
-      )}
+      {mark !== undefined && <MarkSlot mark={mark} />}
       <span className="text-muted-foreground min-w-10 shrink-0 text-right tabular-nums">
         {formatDuration(track.duration_seconds)}
       </span>
     </li>
+  );
+}
+
+/**
+ * A track's mark, in a slot every row of a marked list has, so a mark arriving
+ * on a poll never moves a title or a length. Not a live region.
+ *
+ * Below 16.5rem (264 px) of panel, the mark is a 16 px glyph (owner,
+ * 2026-12-10: below about 345 px wide; at 320 px the 80 px word slot left
+ * titles about 55 px). Its word stays as the slot's accessible text
+ * (`sr-only`) and as the glyph's tooltip. From 16.5rem up, the word shows and
+ * the glyph is gone. Both halves are in the DOM at every width; the container
+ * query only decides which one is seen. Measured: the panel's content box is
+ * the page width less 82 px (main's px-6, the list's border, the panel's
+ * px-4), so a phone at 345 px has 263 px (glyphs), at 346 px 264 (words), at
+ * 360 px 278 and at 320 px 238. A desktop window with a 15 px scrollbar
+ * switches 15 px of window later.
+ *
+ * The glyph form has no text, so no baseline: the slot is one `text-sm` line
+ * (20 px) tall, top-aligned, with the glyph centred in it. The word form goes
+ * back to the row's baseline, as the title and the length are.
+ *
+ * A poll re-renders the row, not the glyph: the same mark keeps the same
+ * element, so the spinner turns on without restarting. It spins with the app's
+ * own `animate-spin`, which the global reduced-motion rule (styles.css) stops.
+ */
+function MarkSlot({ mark }: Readonly<{ mark: TrackMark | null }>) {
+  const Glyph = mark === null ? null : MARK_GLYPHS[mark];
+  return (
+    <span
+      data-slot="track-mark"
+      className={cn(
+        "flex h-5 w-4 shrink-0 items-center self-start text-xs",
+        "@min-[16.5rem]/tracks:w-20 @min-[16.5rem]/tracks:self-baseline",
+        mark === "downloading" && "text-foreground font-medium",
+        mark === "failed" && "text-destructive",
+        mark !== "downloading" && mark !== "failed" && "text-muted-foreground",
+      )}
+    >
+      {mark !== null && Glyph !== null && (
+        <>
+          <span
+            aria-hidden="true"
+            title={MARK_WORDS[mark]}
+            className="flex @min-[16.5rem]/tracks:hidden"
+          >
+            <Glyph className={cn("size-4", mark === "downloading" && "animate-spin")} />
+          </span>
+          <span className="sr-only @min-[16.5rem]/tracks:not-sr-only">{MARK_WORDS[mark]}</span>
+        </>
+      )}
+    </span>
   );
 }
 

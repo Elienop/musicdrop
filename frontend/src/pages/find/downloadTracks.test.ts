@@ -16,7 +16,8 @@ function live(total: number | null, ...started: [string, Outcome][]): YubalLive 
   };
 }
 
-const DOWNLOADING = { downloading: true };
+/** yubal is fetching or downloading, not finishing. */
+const DOWNLOADING = { importing: false };
 
 describe("trackMarks", () => {
   test("every live track lands on its album track, in order, and the next one is up next", () => {
@@ -50,18 +51,35 @@ describe("trackMarks", () => {
   });
 
   test("a later live track never marks an earlier album track", () => {
-    // "A" again after "B": the album's only "A" is behind it, so it marks nothing.
+    // "A" again after "B": the album's only "A" is behind it, so it marks
+    // nothing, and being the track yubal is on, it leaves nothing "Up next".
     expect(
       trackMarks(album("A", "B", "C"), live(3, ["B", "downloaded"], ["A", null]), DOWNLOADING),
-    ).toEqual([null, "downloaded", "up_next"]);
+    ).toEqual([null, "downloaded", null]);
   });
 
   test("live null marks nothing, not even up next", () => {
     expect(trackMarks(album("A", "B"), null, DOWNLOADING)).toEqual([null, null]);
   });
 
-  test("no track started yet: the first is up next", () => {
-    expect(trackMarks(album("A", "B"), live(null), DOWNLOADING)).toEqual(["up_next", null]);
+  test("no track started yet: nothing is up next, since nothing says where yubal is", () => {
+    expect(trackMarks(album("A", "B"), live(null), DOWNLOADING)).toEqual([null, null]);
+  });
+
+  test("when the track yubal is on matches nothing, no row reads up next, and the matches keep their marks", () => {
+    expect(
+      trackMarks(
+        album("A", "B", "C"),
+        live(3, ["A", "downloaded"], ["B (Remix)", null]),
+        DOWNLOADING,
+      ),
+    ).toEqual(["downloaded", null, null]);
+  });
+
+  test("between two tracks (the last one ended), up next stays on the next track", () => {
+    expect(
+      trackMarks(album("A", "B", "C"), live(3, ["A", "downloaded"], ["B", "failed"]), DOWNLOADING),
+    ).toEqual(["downloaded", "failed", "up_next"]);
   });
 
   test("up next is the first AVAILABLE track yubal has not started", () => {
@@ -77,9 +95,9 @@ describe("trackMarks", () => {
     ]);
   });
 
-  test("nothing is up next once yubal has stopped downloading", () => {
+  test("nothing is up next while yubal is finishing (importing)", () => {
     expect(
-      trackMarks(album("A", "B"), live(2, ["A", "downloaded"]), { downloading: false }),
+      trackMarks(album("A", "B"), live(2, ["A", "downloaded"]), { importing: true }),
     ).toEqual(["downloaded", null]);
   });
 

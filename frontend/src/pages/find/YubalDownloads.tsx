@@ -29,6 +29,9 @@ const STATUS_WORDS: Record<YubalJob["status"], string> = {
   cancelled: "Cancelled",
 };
 
+/** The statuses yubal is done with: no marks on their track lists. */
+const FINISHED: ReadonlySet<YubalJob["status"]> = new Set(["completed", "failed", "cancelled"]);
+
 /** A codec as people write it. yubal reports `OPUS`; the rest of its codecs
  * are acronyms (MP3, AAC, FLAC), which stay as reported. */
 const CODEC_NAMES: Readonly<Record<string, string>> = { opus: "Opus", vorbis: "Vorbis" };
@@ -110,21 +113,31 @@ function DownloadRow({ job }: Readonly<{ job: YubalJob }>) {
   // Until yubal has read the link, the link is the only label the job has. It
   // came from yubal, so it is shown as text and never made a link.
   const label = job.title ?? linkText(job.url);
+  // yubal moves a job to `downloading` only once its FIRST track has ended
+  // (v0.10.0): while it downloads track 1 the job still says `fetching_info`,
+  // and a one-song download says it throughout. A track yubal has started, in
+  // `live`, is what says it is downloading; without one, "Reading link" holds.
+  // The status word is the same "Downloading" either way, so yubal's own
+  // later `fetching_info` → `downloading` changes nothing on screen and the
+  // status region announces nothing twice.
+  const downloading =
+    job.status === "downloading" ||
+    (job.status === "fetching_info" && (job.live?.tracks.length ?? 0) > 0);
+  const statusWord = downloading ? STATUS_WORDS.downloading : STATUS_WORDS[job.status];
   // The bar and the percent show only while yubal is downloading: queued and
   // reading the link have no progress yet, and what yubal's `progress` holds
   // while it finishes (`importing`) could not be confirmed from its API.
-  const downloading = job.status === "downloading";
   const percent = Math.min(100, Math.max(0, Math.round(job.progress)));
   const audio = audioLine(job);
   // Only an album's `playlist_id` names a track list: a single track's is its
   // video id, which the tracks route refuses.
   const albumId = job.kind === "album" ? job.playlist_id : null;
-  // Marks only while yubal works on the album. A finished one keeps its list
-  // with the totals and no marks (owner, 2026-12-10), even if `live` lingered.
-  const marks =
-    downloading || job.status === "importing"
-      ? { live: job.live, downloading }
-      : undefined;
+  // Marks key on `live` and on the job not being finished, never on the
+  // status word alone. A finished one keeps its list with the totals and no
+  // marks (owner, 2026-12-10), even if `live` lingered.
+  const marks = FINISHED.has(job.status)
+    ? undefined
+    : { live: job.live, importing: job.status === "importing" };
   const onTrack = downloading ? currentTrackLine(job.live) : null;
   const totals = totalsLine(job.totals);
 
@@ -143,7 +156,7 @@ function DownloadRow({ job }: Readonly<{ job: YubalJob }>) {
                 The title inside it, unseen, says which download moved. */}
             <output className={cn(job.status === "failed" && "text-destructive")}>
               <span className="sr-only">{label}: </span>
-              {STATUS_WORDS[job.status]}
+              {statusWord}
             </output>
             {downloading && `${SEGMENT_SEP}${percent}%`}
             {audio !== null && `${SEGMENT_SEP}${audio}`}

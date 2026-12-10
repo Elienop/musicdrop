@@ -16,29 +16,35 @@ export type TrackMark = "downloaded" | "already_there" | "failed" | "downloading
  * owner's three album downloads), and when they do not, no mark is better than
  * a wrong one.
  *
- * `outcome: null` is the track yubal is on now. While `downloading`, the first
- * available album track after the last match reads "Up next", unless yubal has
- * already started as many tracks as it said it would download (`total`).
+ * `outcome: null` is the track yubal is on now. "Up next" is said only where
+ * we know where yubal is: the LAST live track matched an album track (whether
+ * yubal is on it or has just ended it), yubal has not started every track it
+ * said it would (`total`), and it is not `importing` (finishing). Then it is the
+ * first available album track after that match. When the last live track
+ * matched nothing, the track after the last match may be the very one being
+ * downloaded under another title, so no row reads "Up next".
  * `live: null` (the log could not be read) marks nothing.
  */
 export function trackMarks(
   tracks: readonly Pick<YoutubeMusicAlbumTrack, "title" | "available">[],
   live: YubalLive | null,
-  { downloading }: Readonly<{ downloading: boolean }>,
+  { importing }: Readonly<{ importing: boolean }>,
 ): (TrackMark | null)[] {
   const marks: (TrackMark | null)[] = tracks.map(() => null);
   if (live === null) return marks;
 
   let from = 0;
+  let lastMatched = false;
   for (const started of live.tracks) {
     const at = tracks.findIndex((track, i) => i >= from && track.title === started.title);
+    lastMatched = at !== -1;
     if (at === -1) continue;
     marks[at] = started.outcome ?? "downloading";
     from = at + 1;
   }
 
   const allStarted = live.total !== null && live.tracks.length >= live.total;
-  if (downloading && !allStarted) {
+  if (lastMatched && !allStarted && !importing) {
     const next = tracks.findIndex((track, i) => i >= from && track.available);
     if (next !== -1) marks[next] = "up_next";
   }
