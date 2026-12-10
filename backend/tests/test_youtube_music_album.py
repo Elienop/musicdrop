@@ -171,6 +171,42 @@ def test_a_playlist_id_with_no_album_is_not_found(monkeypatch: pytest.MonkeyPatc
     assert [name for name, _ in fake.calls] == ["get_album_browse_id"]
 
 
+def test_an_album_that_is_not_the_one_asked_for_is_not_found(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # ytmusicapi takes the first "MPRE…" id on the playlist page without
+    # checking it (1.12.4 ``mixins/browsing.py:519``). For an id YouTube Music
+    # does not know, a long-running client's page still names one: measured
+    # 2026-12-11, two scratch servers each answered an invented id with another
+    # artist's single. The album says whose it is (``parsers/albums.py:33``).
+    fake = _use(monkeypatch, _FakeYTMusic(_album(audioPlaylistId="OLAK5uy_another")))
+    with pytest.raises(album.AlbumNotFound) as excinfo:
+        album.album_tracks("OLAK5uy_x")
+    assert str(excinfo.value) == album.NOT_AN_ALBUM
+    assert [name for name, _ in fake.calls] == ["get_album_browse_id", "get_album"]
+
+
+def _album_without_its_playlist_id() -> dict[str, Any]:
+    result = _album()
+    del result["audioPlaylistId"]
+    return result
+
+
+@pytest.mark.parametrize(
+    "result",
+    [_album(audioPlaylistId=None), _album_without_its_playlist_id()],
+    ids=["none", "absent"],
+)
+def test_an_album_that_names_no_playlist_id_is_kept(
+    monkeypatch: pytest.MonkeyPatch, result: dict[str, Any]
+) -> None:
+    # ytmusicapi gives None when the album's header has no play button
+    # (1.12.4 ``parsers/albums.py:33-35``); none of 12 albums read on
+    # 2026-12-11 lacked it. With nothing to compare, the album is kept.
+    _use(monkeypatch, _FakeYTMusic(result))
+    assert [t.title for t in album.album_tracks("OLAK5uy_x").tracks] == ["Track One", "Track Two"]
+
+
 def test_not_found_is_not_logged_as_a_failure(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

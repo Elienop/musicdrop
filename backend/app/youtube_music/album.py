@@ -61,6 +61,9 @@ class _Track(BaseModel):
 
 
 class _Album(BaseModel):
+    # The album's own playlist id; None when its header has no play button
+    # (1.12.4 ``parsers/albums.py:33-35``).
+    audioPlaylistId: str | None = None
     artists: list[_Named] | None = None
     # The sum of the tracks' own, 0 when none has one (1.12.4 ``helpers.py:93-103``).
     duration_seconds: int | None = None
@@ -93,7 +96,17 @@ def _read(playlist_id: str) -> _Album | None:
     browse_id = ytmusic.get_album_browse_id(playlist_id)
     if browse_id is None:
         return None
-    return _Album.model_validate(ytmusic.get_album(browse_id))
+    album = _Album.model_validate(ytmusic.get_album(browse_id))
+    # That browse id is the first "MPRE…" string on the page, unchecked (same
+    # lines). For an id YouTube Music does not know, a long-running client's
+    # page still names one: measured 2026-12-11, two scratch servers each
+    # answered an invented id with another artist's single, where a fresh
+    # process got None. The album says whose it is, and on 12 real albums that
+    # was the id asked for. One that says another's is not the album asked
+    # for; one that says nothing cannot be checked and is kept.
+    if album.audioPlaylistId is not None and album.audioPlaylistId != playlist_id:
+        return None
+    return album
 
 
 def album_tracks(playlist_id: str) -> YoutubeMusicAlbumTracks:
