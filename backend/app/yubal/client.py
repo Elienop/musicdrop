@@ -9,8 +9,8 @@ base URL httpx cannot use, and Pydantic's ``ValidationError`` (also a
 line.
 
 ``transport`` is the test seam: tests set an ``httpx.MockTransport`` so the real
-request and response handling runs without a socket. ``/api/jobs/sse`` (an
-endless stream) is deliberately never called.
+request and response handling runs without a socket. ``/api/jobs/sse`` and
+``/api/logs/sse`` (endless streams) are deliberately never called.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from datetime import datetime
 from typing import Final, Literal
 
 import httpx
-from pydantic import BaseModel, FiniteFloat
+from pydantic import BaseModel, FiniteFloat, TypeAdapter
 
 from app.models.yubal import YubalJobStatus
 
@@ -41,6 +41,18 @@ class ContentInfo(BaseModel):
     # Plain text, not yubal's enum: it is only shown, and one kind a newer yubal
     # adds must not fail the whole list.
     kind: str | None = None
+    # yubal's default is "" (its ``ContentInfo``).
+    playlist_id: str = ""
+
+
+class PhaseStats(BaseModel):
+    """yubal's ``PhaseStats``: its counts for a download, set when the job completes."""
+
+    success: int = 0
+    failed: int = 0
+    # Keys as plain text, not yubal's ``SkipReason`` enum: a reason a newer
+    # yubal adds must not fail the whole list.
+    skipped_by_reason: dict[str, int] = {}
 
 
 class Job(BaseModel):
@@ -55,8 +67,27 @@ class Job(BaseModel):
     # A genuine yubal sends NaN as null; a broken or hostile server need not.
     progress: FiniteFloat = 0.0
     content_info: ContentInfo | None = None
+    download_stats: PhaseStats | None = None
     created_at: datetime
     completed_at: datetime | None = None
+
+
+class LogEntry(BaseModel):
+    """yubal's ``LogEntry`` (``GET /api/logs``), only the fields MusicDrop reads.
+
+    Every value is plain text where yubal's is an enum (``entry_type``,
+    ``event_type``, ``status``): one value a newer yubal adds must not make the
+    whole log unreadable. ``file_path`` is read only for whether it is there.
+    """
+
+    message: str = ""
+    entry_type: str | None = None
+    event_type: str | None = None
+    total: int | None = None
+    status: str | None = None
+    file_path: str | None = None
+    track_title: str | None = None
+    track_artist: str | None = None
 
 
 class _Health(BaseModel):
@@ -71,6 +102,9 @@ class _JobsResponse(BaseModel):
 
 class _JobCreated(BaseModel):
     id: str
+
+
+_LOG_ENTRIES: Final = TypeAdapter(list[LogEntry])
 
 
 def _client(base_url: str) -> httpx.Client:
@@ -106,3 +140,15 @@ def list_jobs(base_url: str) -> list[Job]:
         response = http.get("/api/jobs")
         response.raise_for_status()
         return _JobsResponse.model_validate_json(response.content).jobs
+
+
+def read_logs(base_url: str) -> list[LogEntry]:
+    """``GET /api/logs``; yubal's buffer of its last 500 log entries, oldest first.
+
+    One buffer for every download, with no job id (v0.10.0
+    ``services/log_buffer.py:37``).
+    """
+    with _client(base_url) as http:
+        response = http.get("/api/logs")
+        response.raise_for_status()
+        return _LOG_ENTRIES.validate_json(response.content)

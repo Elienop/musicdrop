@@ -110,6 +110,7 @@ def test_an_album_maps_to_the_row_the_page_needs(monkeypatch: pytest.MonkeyPatch
         "kind": "Album",
         "explicit": True,
         "thumbnail_url": "https://lh3.example/120",
+        "playlist_id": "OLAK5uy_x",
         "url": "https://music.youtube.com/playlist?list=OLAK5uy_x",
         "library": None,
     }

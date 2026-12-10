@@ -16,12 +16,20 @@ from typing import Final
 import httpx
 from pydantic import ValidationError
 
-from app.models.yubal import YubalConnection, YubalJob
+from app.models.yubal import YubalConnection, YubalJob, YubalJobStatus, YubalLive, YubalTotals
 from app.yubal import client as client  # explicit re-export: the patchable seam
 from app.yubal.config import YubalConfig
 from app.yubal.errors import YubalError, YubalNotConfigured
+from app.yubal.live import live_tracks
 
 logger = logging.getLogger(__name__)
+
+#: The statuses yubal is working through a download's tracks in: ``live`` is
+#: read only for these, so a list with none makes its one request.
+_LIVE_STATUSES: Final[frozenset[YubalJobStatus]] = frozenset({"downloading", "importing"})
+
+#: yubal's ``SkipReason`` for a file already on disk (v0.10.0 ``/openapi.json``).
+_ALREADY_THERE: Final = "file_exists"
 
 NOT_CONFIGURED: Final = "yubal isn’t set up. Add its address in Settings → Sources."
 UNREACHABLE: Final = "Couldn’t reach yubal. Check it’s running and its address in Settings."
@@ -96,7 +104,9 @@ def list_jobs(config: YubalConfig) -> list[YubalJob]:
         raise YubalError(_failure_line(exc)) from exc
     except (httpx.HTTPError, httpx.InvalidURL) as exc:
         raise YubalError(_failure_line(exc)) from exc
-    trimmed = [_trim(job) for job in jobs]
+    active = _the_active_job(jobs)
+    live = None if active is None else _read_live(base_url, active)
+    trimmed = [_trim(job, live if job is active else None) for job in jobs]
     # Sort on the epoch seconds, not the datetimes: comparing a naive
     # ``created_at`` with a timezone-aware one raises TypeError, past every
     # except arm above. A genuine yubal sends ``Z`` times; a broken or hostile
@@ -105,7 +115,41 @@ def list_jobs(config: YubalConfig) -> list[YubalJob]:
     return trimmed
 
 
-def _trim(job: client.Job) -> YubalJob:
+def _the_active_job(jobs: list[client.Job]) -> client.Job | None:
+    """The one job yubal is downloading or importing, if exactly one is.
+
+    yubal runs one download at a time, and its log has no job id: with none
+    there is nothing to read, and with two the log cannot say which is which.
+    """
+    active = [job for job in jobs if job.status in _LIVE_STATUSES]
+    return active[0] if len(active) == 1 else None
+
+
+def _read_live(base_url: str, job: client.Job) -> YubalLive | None:
+    """What yubal's log says about ``job``; None whenever the log cannot be read."""
+    try:
+        entries = client.read_logs(base_url)
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError):
+        # DEBUG, not WARNING: the page asks every 2 s while a download runs,
+        # and the list itself is fine. The traceback is there at debug level.
+        logger.debug("yubal's log could not be read; no live tracks", exc_info=True)
+        return None
+    return live_tracks(entries, job.url)
+
+
+def _totals(stats: client.PhaseStats | None) -> YubalTotals | None:
+    if stats is None:
+        return None
+    already_there = stats.skipped_by_reason.get(_ALREADY_THERE, 0)
+    return YubalTotals(
+        downloaded=stats.success,
+        already_there=already_there,
+        skipped=sum(stats.skipped_by_reason.values()) - already_there,
+        failed=stats.failed,
+    )
+
+
+def _trim(job: client.Job, live: YubalLive | None) -> YubalJob:
     info = job.content_info or client.ContentInfo()
     return YubalJob(
         id=job.id,
@@ -121,6 +165,9 @@ def _trim(job: client.Job) -> YubalJob:
         audio_bitrate=info.audio_bitrate,
         created_at=job.created_at,
         completed_at=job.completed_at,
+        playlist_id=info.playlist_id or None,
+        totals=_totals(job.download_stats),
+        live=live,
     )
 
 

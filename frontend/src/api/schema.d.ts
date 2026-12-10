@@ -2211,6 +2211,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/find/youtube-music/albums/{playlist_id}/tracks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Youtube Music Album Tracks */
+        get: operations["youtube_music_album_tracks_api_find_youtube_music_albums__playlist_id__tracks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -5684,6 +5701,9 @@ export interface components {
          *     image. ``library`` is null when the album was not checked against the
          *     library: the whole check did not run, or the album cannot be looked up, as
          *     when it has no artist.
+         *
+         *     ``playlist_id`` is YouTube Music's id for the album's playlist (``OLAK5uy_…``),
+         *     the one in ``url``: the key of the album's track list.
          */
         YoutubeMusicAlbum: {
             /** Title */
@@ -5698,10 +5718,50 @@ export interface components {
             explicit: boolean;
             /** Thumbnail Url */
             thumbnail_url: string | null;
+            /** Playlist Id */
+            playlist_id: string;
             /** Url */
             url: string;
             /** Library */
             library: ("in_library" | "other_version" | "not_in_library") | null;
+        };
+        /**
+         * YoutubeMusicAlbumTrack
+         * @description One track of an album, as YouTube Music lists it.
+         *
+         *     ``number`` is the album's own track number. It is null for a track YouTube
+         *     Music greys out, which also comes with ``available`` false. ``artists`` are
+         *     the track's own, or the album's when YouTube Music names none for the track.
+         */
+        YoutubeMusicAlbumTrack: {
+            /** Number */
+            number: number | null;
+            /** Title */
+            title: string;
+            /** Artists */
+            artists: string[];
+            /** Duration Seconds */
+            duration_seconds: number | null;
+            /** Explicit */
+            explicit: boolean;
+            /** Available */
+            available: boolean;
+        };
+        /**
+         * YoutubeMusicAlbumTracks
+         * @description GET /find/youtube-music/albums/{playlist_id}/tracks: one album's tracks, in album order.
+         *
+         *     ``artists`` are the album's own, so a row can leave out a track's artists
+         *     when they are the same. ``duration_seconds`` is the whole album's length,
+         *     null when no track has one.
+         */
+        YoutubeMusicAlbumTracks: {
+            /** Artists */
+            artists: string[];
+            /** Duration Seconds */
+            duration_seconds: number | null;
+            /** Tracks */
+            tracks: components["schemas"]["YoutubeMusicAlbumTrack"][];
         };
         /**
          * YoutubeMusicResults
@@ -5773,6 +5833,13 @@ export interface components {
          *     ``playlist``, ``track`` in v0.10.0), passed through as text. ``audio_codec``
          *     and ``audio_bitrate`` (kbps) are yubal's values as it reports them; the page
          *     shows them only on a ``completed`` job.
+         *
+         *     ``playlist_id`` is the id yubal records for what it downloads: an album's
+         *     playlist id (``OLAK5uy_…``) for an album, the video id for a single track;
+         *     null until yubal has read the link. ``totals`` are yubal's counts, which it
+         *     reports when a download completes; null until then. ``live`` is set only
+         *     while exactly one job is ``downloading`` or ``importing``, on that job, and
+         *     only when yubal's log can be read and names this job's link; otherwise null.
          */
         YubalJob: {
             /** Id */
@@ -5807,6 +5874,10 @@ export interface components {
             created_at: string;
             /** Completed At */
             completed_at: string | null;
+            /** Playlist Id */
+            playlist_id: string | null;
+            totals: components["schemas"]["YubalTotals"] | null;
+            live: components["schemas"]["YubalLive"] | null;
         };
         /**
          * YubalJobList
@@ -5817,6 +5888,33 @@ export interface components {
         YubalJobList: {
             /** Jobs */
             jobs: components["schemas"]["YubalJob"][];
+        };
+        /**
+         * YubalLive
+         * @description The tracks yubal has started in the download it is on, in the order it started them.
+         *
+         *     Read from yubal's log. ``total`` is how many tracks yubal is downloading in
+         *     this job, null until it starts the first.
+         */
+        YubalLive: {
+            /** Total */
+            total: number | null;
+            /** Tracks */
+            tracks: components["schemas"]["YubalLiveTrack"][];
+        };
+        /**
+         * YubalLiveTrack
+         * @description One track yubal has started in the download it is on.
+         *
+         *     ``outcome`` is null while yubal is still on this track.
+         */
+        YubalLiveTrack: {
+            /** Title */
+            title: string;
+            /** Artist */
+            artist: string | null;
+            /** Outcome */
+            outcome: ("downloaded" | "already_there" | "failed") | null;
         };
         /**
          * YubalSendRequest
@@ -5857,6 +5955,23 @@ export interface components {
         YubalSettingsUpdate: {
             /** Base Url */
             base_url: string;
+        };
+        /**
+         * YubalTotals
+         * @description yubal's own counts for a completed download.
+         *
+         *     ``already_there`` counts tracks whose file was already on disk; ``skipped``
+         *     counts every other reason yubal skipped a track.
+         */
+        YubalTotals: {
+            /** Downloaded */
+            downloaded: number;
+            /** Already There */
+            already_there: number;
+            /** Skipped */
+            skipped: number;
+            /** Failed */
+            failed: number;
         };
     };
     responses: never;
@@ -14320,6 +14435,74 @@ export interface operations {
                 };
             };
             /** @description The YouTube Music search failed; the detail is one line. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    youtube_music_album_tracks_api_find_youtube_music_albums__playlist_id__tracks_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The album's YouTube Music playlist id, as in a result's `playlist_id`. */
+                playlist_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["YoutubeMusicAlbumTracks"];
+                };
+            };
+            /** @description Rejected by the host guard before the route ran: the Host header (or X-Forwarded-Host, when present) is not an allowed name (DNS-rebinding allowlist; bare IP literals, localhost, and MUSICDROP_ALLOWED_HOSTS pass). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Rejected by the session gate before the route ran: no valid MusicDrop session cookie was presented (missing, tampered with, or expired). Sign in at POST /api/auth/login. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description YouTube Music has no album for this playlist id; the detail is one line. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description The album's tracks could not be read; the detail is one line. */
             502: {
                 headers: {
                     [name: string]: unknown;
