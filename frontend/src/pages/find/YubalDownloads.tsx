@@ -1,3 +1,5 @@
+import { useId, useState } from "react";
+
 import { type YubalJob, useYubalJobs } from "@/api/useYubal";
 import { AlbumRow } from "@/components/system/AlbumRow";
 import { ErrorState } from "@/components/system/ErrorState";
@@ -6,6 +8,12 @@ import { SectionLabel } from "@/components/system/SectionLabel";
 import { Progress } from "@/components/ui/progress";
 import { SEGMENT_SEP } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import {
+  AlbumTracksButton,
+  AlbumTracksPanel,
+  TRACKS_LINE_CLASS,
+} from "@/pages/find/AlbumTracks";
+import { currentTrackLine, totalsLine } from "@/pages/find/downloadTracks";
 import { LIST_CLASS, ResultsSkeleton } from "@/pages/find/ResultsSkeleton";
 
 /** yubal's status, in words. */
@@ -97,6 +105,8 @@ export function YubalDownloads() {
 }
 
 function DownloadRow({ job }: Readonly<{ job: YubalJob }>) {
+  const [tracksOpen, setTracksOpen] = useState(false);
+  const tracksId = useId();
   // Until yubal has read the link, the link is the only label the job has. It
   // came from yubal, so it is shown as text and never made a link.
   const label = job.title ?? linkText(job.url);
@@ -106,6 +116,17 @@ function DownloadRow({ job }: Readonly<{ job: YubalJob }>) {
   const downloading = job.status === "downloading";
   const percent = Math.min(100, Math.max(0, Math.round(job.progress)));
   const audio = audioLine(job);
+  // Only an album's `playlist_id` names a track list: a single track's is its
+  // video id, which the tracks route refuses.
+  const albumId = job.kind === "album" ? job.playlist_id : null;
+  // Marks only while yubal works on the album. A finished one keeps its list
+  // with the totals and no marks (owner, 2026-12-10), even if `live` lingered.
+  const marks =
+    downloading || job.status === "importing"
+      ? { live: job.live, downloading }
+      : undefined;
+  const onTrack = downloading ? currentTrackLine(job.live) : null;
+  const totals = totalsLine(job.totals);
 
   return (
     <li>
@@ -130,7 +151,7 @@ function DownloadRow({ job }: Readonly<{ job: YubalJob }>) {
         }
       />
       {downloading && (
-        <div className="px-4 pb-3">
+        <div className="flex items-center gap-3 px-4 pb-3">
           {/* The shadcn Progress primitive's own bar, sized like
               JobProgress's. The fill's leading edge stays square: that is
               the primitive's default, and we do not override a primitive's
@@ -138,9 +159,33 @@ function DownloadRow({ job }: Readonly<{ job: YubalJob }>) {
           <Progress
             value={percent}
             aria-label={`${label} progress`}
-            className="bg-muted h-1.5"
+            className="bg-muted h-1.5 min-w-0 flex-1"
           />
+          {/* Which track, beside the bar (JobProgress's "3 / 8" place). Not
+              part of the status region: it moves every poll, and the status
+              word is the row's one announcement. */}
+          {onTrack !== null && (
+            <span className="text-muted-foreground shrink-0 text-xs tabular-nums">{onTrack}</span>
+          )}
         </div>
+      )}
+      {(albumId !== null || totals !== null) && (
+        // Under the bar while there is one; tucked under the row like the
+        // result rows' badge line once there is not.
+        <div className={cn(TRACKS_LINE_CLASS, !downloading && "-mt-2")}>
+          {albumId !== null && (
+            <AlbumTracksButton
+              albumTitle={label}
+              open={tracksOpen}
+              controls={tracksId}
+              onToggle={() => setTracksOpen((open) => !open)}
+            />
+          )}
+          {totals !== null && <span className="min-w-0">{totals}</span>}
+        </div>
+      )}
+      {albumId !== null && (
+        <AlbumTracksPanel id={tracksId} open={tracksOpen} playlistId={albumId} marks={marks} />
       )}
     </li>
   );

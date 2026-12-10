@@ -10,6 +10,9 @@ export type YubalJob = components["schemas"]["YubalJob"];
 export type YubalSent = components["schemas"]["YubalSent"];
 export type YoutubeMusicSong = components["schemas"]["YoutubeMusicSong"];
 export type YoutubeMusicAlbum = components["schemas"]["YoutubeMusicAlbum"];
+export type YoutubeMusicAlbumTrack = components["schemas"]["YoutubeMusicAlbumTrack"];
+export type YubalLive = components["schemas"]["YubalLive"];
+export type YubalTotals = components["schemas"]["YubalTotals"];
 
 const SETTINGS_KEY = ["yubal", "settings"] as const;
 const JOBS_KEY = ["yubal", "jobs"] as const;
@@ -113,5 +116,27 @@ export function useYoutubeMusicSearch(q: string) {
     // Results for a query don't move while you read them; a refocus should not
     // spend another two seconds re-running the same search.
     staleTime: 5 * 60_000,
+  });
+}
+
+/** One album's tracks from YouTube Music, by the album's playlist id
+ * (`OLAK5uy_…`). The caller mounts it only once the list is opened, so it is
+ * never read for every row. An album's tracks do not change, so a read is kept
+ * for the session: never stale (no refetch on refocus or on reopening the
+ * list) and never collected while closed. One try, like the search: a failed
+ * read is the user's to repeat with Retry. */
+export function useYoutubeMusicAlbumTracks(playlistId: string) {
+  return useQuery({
+    queryKey: ["find", "youtube-music", "album-tracks", playlistId],
+    queryFn: () =>
+      unwrapLine(
+        client.GET("/api/find/youtube-music/albums/{playlist_id}/tracks", {
+          params: { path: { playlist_id: playlistId } },
+        }),
+        "Couldn’t load the tracks.",
+      ),
+    retry: false,
+    staleTime: Infinity,
+    gcTime: Infinity,
   });
 }

@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { delay, http, HttpResponse } from "msw";
 import { useNavigate } from "react-router";
@@ -12,14 +12,19 @@ import { renderWithProviders } from "@/test/render";
 type Song = components["schemas"]["YoutubeMusicSong"];
 type Album = components["schemas"]["YoutubeMusicAlbum"];
 type Job = components["schemas"]["YubalJob"];
+type AlbumTrack = components["schemas"]["YoutubeMusicAlbumTrack"];
+type AlbumTracks = components["schemas"]["YoutubeMusicAlbumTracks"];
+type LiveTrack = components["schemas"]["YubalLiveTrack"];
 
 const ORIGIN = window.location.origin;
 const SETTINGS = `${ORIGIN}/api/yubal/settings`;
 const JOBS = `${ORIGIN}/api/yubal/jobs`;
 const SEARCH = `${ORIGIN}/api/find/youtube-music`;
+const TRACKS = `${ORIGIN}/api/find/youtube-music/albums/:playlistId/tracks`;
 
 const SONG_LINK = "https://music.youtube.com/watch?v=abc123XYZ_-";
-const ALBUM_LINK = "https://music.youtube.com/playlist?list=OLAK5uy_album1";
+const ALBUM_ID = "OLAK5uy_album1";
+const ALBUM_LINK = `https://music.youtube.com/playlist?list=${ALBUM_ID}`;
 
 function song(overrides: Partial<Song> = {}): Song {
   return {
@@ -45,6 +50,7 @@ function album(overrides: Partial<Album> = {}): Album {
     kind: "Album",
     explicit: false,
     thumbnail_url: "https://lh3.googleusercontent.com/album=w120-h120",
+    playlist_id: ALBUM_ID,
     url: ALBUM_LINK,
     library: null,
     ...overrides,
@@ -66,7 +72,38 @@ function job(overrides: Partial<Job> = {}): Job {
     audio_bitrate: 140,
     created_at: "2026-12-08T10:00:00Z",
     completed_at: "2026-12-08T10:03:00Z",
+    playlist_id: ALBUM_ID,
+    totals: null,
+    live: null,
     ...overrides,
+  };
+}
+
+function track(overrides: Partial<AlbumTrack> = {}): AlbumTrack {
+  return {
+    number: 1,
+    title: "Fried Rice",
+    artists: ["Royel Otis"],
+    duration_seconds: 192,
+    explicit: false,
+    available: true,
+    ...overrides,
+  };
+}
+
+/** Three tracks: 3:12 + 2:58 + 3:25, 9 min 35 s. */
+const THREE_TRACKS: AlbumTrack[] = [
+  track(),
+  track({ number: 2, title: "Sonic Blue", duration_seconds: 178 }),
+  track({ number: 3, title: "Heading for the Door", duration_seconds: 205 }),
+];
+
+/** The tracks route's answer for `tracks`, the album's length their sum. */
+function albumTracks(tracks: AlbumTrack[] = THREE_TRACKS): AlbumTracks {
+  return {
+    artists: ["Royel Otis"],
+    duration_seconds: tracks.reduce((sum, t) => sum + (t.duration_seconds ?? 0), 0),
+    tracks,
   };
 }
 
@@ -78,14 +115,16 @@ function serve({
   songs = [song()],
   albums = [album()],
   libraryChecked = true,
+  tracks = albumTracks(),
 }: {
   configured?: boolean;
   jobs?: Job[];
   songs?: Song[];
   albums?: Album[];
   libraryChecked?: boolean;
+  tracks?: AlbumTracks;
 } = {}) {
-  const calls = { search: [] as string[], jobs: 0 };
+  const calls = { search: [] as string[], jobs: 0, tracks: [] as string[] };
   server.use(
     http.get(SETTINGS, () =>
       HttpResponse.json({ base_url: configured ? "http://yubal:8000" : "", configured }),
@@ -97,6 +136,10 @@ function serve({
     http.get(SEARCH, ({ request }) => {
       calls.search.push(new URL(request.url).searchParams.get("q") ?? "");
       return HttpResponse.json({ songs, albums, library_checked: libraryChecked });
+    }),
+    http.get(TRACKS, ({ params }) => {
+      calls.tracks.push(String(params.playlistId));
+      return HttpResponse.json(tracks);
     }),
   );
   return calls;
@@ -780,6 +823,380 @@ describe("Downloads", () => {
 
       await advance(60_000);
       expect(served).toBe(2);
+    });
+  });
+});
+
+describe("An album's tracks", () => {
+  /** The panel a Tracks button opens, by its own `aria-controls`. */
+  function panelOf(button: HTMLElement): HTMLElement {
+    const id = button.getAttribute("aria-controls");
+    const panel = id === null ? null : document.getElementById(id);
+    if (panel === null) throw new Error("the Tracks button controls nothing");
+    return panel;
+  }
+
+  /** The words in each track's mark slot, in album order ("" for a slot with
+   * no mark); an empty array when the list has no mark slots at all. */
+  function markWords(panel: HTMLElement): string[] {
+    return Array.from(panel.querySelectorAll("[data-slot='track-mark']"), (el) => el.textContent);
+  }
+
+  async function downloadRow() {
+    const downloads = await screen.findByRole("region", { name: "Downloads" });
+    return within(downloads).findByRole("listitem");
+  }
+
+  test("an album result opens its tracks on demand, reads them once, and keeps focus on Tracks", async () => {
+    const calls = serve();
+    renderPage("/find?q=pratts");
+    const albums = await screen.findByRole("region", { name: "Albums" });
+    const button = within(albums).getByRole("button", { name: "Tracks on Pratts & Pain" });
+    const panel = panelOf(button);
+    // Closed by default, and nothing read for a row nobody opened.
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    expect(panel).not.toBeVisible();
+    expect(calls.tracks).toEqual([]);
+
+    const user = userEvent.setup();
+    await user.click(button);
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    expect(button).toHaveFocus();
+    const rows = await within(panel).findAllByRole("listitem");
+    expect(calls.tracks).toEqual([ALBUM_ID]);
+    expect(rows).toHaveLength(3);
+    expect(within(rows[0]).getByText("1")).toBeInTheDocument();
+    expect(within(rows[0]).getByText("Fried Rice")).toBeInTheDocument();
+    expect(within(rows[0]).getByText("3:12")).toBeInTheDocument();
+    // Its count and length close the list.
+    expect(within(panel).getByText("3 tracks · 9m")).toBeInTheDocument();
+    // A search result has no marks: nothing is downloading.
+    expect(markWords(panel)).toEqual([]);
+
+    // Closed and opened again: there at once, and not read again.
+    await user.click(button);
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    expect(panel).not.toBeVisible();
+    await user.keyboard("{Enter}");
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    expect(within(panel).getByText("Fried Rice")).toBeInTheDocument();
+    await delay(20);
+    expect(calls.tracks).toEqual([ALBUM_ID]);
+  });
+
+  test("a song has no Tracks", async () => {
+    serve();
+    renderPage("/find?q=linger");
+    const songs = await screen.findByRole("region", { name: "Songs" });
+    expect(within(songs).queryByRole("button", { name: /^Tracks/ })).not.toBeInTheDocument();
+  });
+
+  // "Tracks" leads the line the library badge already had, so the badge is
+  // still Add's description and nothing but the badge.
+  test("an album's Tracks shares the badge's line, and Add still describes only the badge", async () => {
+    serve({ songs: [], albums: [album({ library: "other_version" })] });
+    renderPage("/find?q=pratts");
+    const albums = await screen.findByRole("region", { name: "Albums" });
+    const button = within(albums).getByRole("button", { name: "Tracks on Pratts & Pain" });
+    expect(button.parentElement).toHaveTextContent(/^TracksOther version in library$/);
+    expect(within(albums).getByRole("button", { name: "Add Pratts & Pain" })).toHaveAccessibleDescription(
+      "Other version in library",
+    );
+  });
+
+  test("a track shows its own artists only when they are not the album's, its explicit mark, and when it is unavailable", async () => {
+    serve({
+      tracks: albumTracks([
+        track(),
+        track({ number: 2, title: "Foam", artists: ["Royel Otis", "Kevin Parker"], explicit: true }),
+        track({ number: null, title: "Gone", available: false }),
+      ]),
+    });
+    renderPage("/find?q=pratts");
+    const user = userEvent.setup();
+    const button = await screen.findByRole("button", { name: "Tracks on Pratts & Pain" });
+    await user.click(button);
+    const [same, own, gone] = await within(panelOf(button)).findAllByRole("listitem");
+
+    expect(within(same).queryByText("Royel Otis")).not.toBeInTheDocument();
+    expect(within(own).getByText("Royel Otis, Kevin Parker")).toBeInTheDocument();
+    expect(within(own).getByText("Explicit")).toHaveClass("sr-only");
+    expect(within(same).queryByText("Explicit")).not.toBeInTheDocument();
+    // Greyed out by YouTube Music: in words, muted, and with no number.
+    expect(within(gone).getByText("Unavailable")).toBeInTheDocument();
+    expect(within(gone).getByText("Gone")).toHaveClass("text-muted-foreground");
+    expect(within(gone).getByText("-")).toBeInTheDocument();
+    expect(within(same).queryByText("Unavailable")).not.toBeInTheDocument();
+  });
+
+  test("a failed read shows the server's one line, and Retry reads it again", async () => {
+    const calls = serve();
+    let reads = 0;
+    server.use(
+      http.get(TRACKS, () => {
+        reads += 1;
+        return reads === 1
+          ? HttpResponse.json(
+              { detail: "YouTube Music has no album for this link." },
+              { status: 404 },
+            )
+          : HttpResponse.json(albumTracks());
+      }),
+    );
+    renderPage("/find?q=pratts");
+    const user = userEvent.setup();
+    const button = await screen.findByRole("button", { name: "Tracks on Pratts & Pain" });
+    await user.click(button);
+    const panel = panelOf(button);
+    expect(await within(panel).findByRole("alert")).toHaveTextContent(
+      /^YouTube Music has no album for this link\.Retry$/,
+    );
+    await user.click(within(panel).getByRole("button", { name: "Retry" }));
+    expect(await within(panel).findByText("Fried Rice")).toBeInTheDocument();
+    expect(within(panel).queryByRole("alert")).not.toBeInTheDocument();
+    expect(reads).toBe(2);
+    expect(calls.tracks).toEqual([]);
+  });
+
+  test("a bodyless failure shows the page's own line, never a status", async () => {
+    serve();
+    server.use(http.get(TRACKS, () => new HttpResponse(null, { status: 502 })));
+    renderPage("/find?q=pratts");
+    const user = userEvent.setup();
+    const button = await screen.findByRole("button", { name: "Tracks on Pratts & Pain" });
+    await user.click(button);
+    expect(await within(panelOf(button)).findByRole("alert")).toHaveTextContent(
+      /^Couldn’t load the tracks\.Retry$/,
+    );
+  });
+
+  test("only an album download has Tracks; a single track's video id is never sent to the route", async () => {
+    const calls = serve({
+      jobs: [
+        job(),
+        job({
+          id: "8f8a3c2e-1111-4a4a-9b9b-000000000020",
+          url: SONG_LINK,
+          title: "Linger",
+          kind: "track",
+          playlist_id: "abc123XYZ_-",
+        }),
+        job({
+          id: "8f8a3c2e-1111-4a4a-9b9b-000000000021",
+          url: "https://music.youtube.com/playlist?list=PLmix",
+          title: "Mix",
+          kind: "playlist",
+          playlist_id: "PLmix",
+        }),
+      ],
+    });
+    renderPage();
+    const downloads = await screen.findByRole("region", { name: "Downloads" });
+    await within(downloads).findAllByRole("listitem");
+    const buttons = within(downloads).getAllByRole("button", { name: /^Tracks on/ });
+    expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual(["Tracks on Pratts & Pain"]);
+    await delay(20);
+    expect(calls.tracks).toEqual([]);
+  });
+
+  test("while yubal works on an album, the row says which track, and the list marks each one", async () => {
+    const sixTracks = ["Fried Rice", "Sonic Blue", "Heading for the Door", "Foam", "Sofa King", "Oysters"].map(
+      (title, i) => track({ number: i + 1, title }),
+    );
+    serve({
+      tracks: albumTracks(sixTracks),
+      jobs: [
+        job({
+          status: "downloading",
+          progress: 50,
+          live: {
+            total: 6,
+            tracks: [
+              { title: "Fried Rice", artist: "Royel Otis", outcome: "downloaded" },
+              { title: "Sonic Blue", artist: "Royel Otis", outcome: "already_there" },
+              { title: "Heading for the Door", artist: "Royel Otis", outcome: "failed" },
+              { title: "Foam", artist: "Royel Otis", outcome: null },
+            ],
+          },
+        }),
+      ],
+    });
+    renderPage();
+    const row = await downloadRow();
+    // Without opening anything. Not in the status region: the status word is
+    // the one thing the row announces.
+    expect(within(row).getByText("Track 4 of 6")).toBeInTheDocument();
+    expect(within(row).getByRole("status")).toHaveTextContent(/^Pratts & Pain: Downloading$/);
+
+    const user = userEvent.setup();
+    const button = within(row).getByRole("button", { name: "Tracks on Pratts & Pain" });
+    await user.click(button);
+    const panel = panelOf(button);
+    await within(panel).findByText("Oysters");
+    expect(markWords(panel)).toEqual([
+      "Downloaded",
+      "Already there",
+      "Failed",
+      "Downloading",
+      "Up next",
+      "",
+    ]);
+  });
+
+  test("a single-track download says nothing about which track", async () => {
+    serve({
+      jobs: [
+        job({
+          url: SONG_LINK,
+          title: "Linger",
+          kind: "track",
+          playlist_id: "abc123XYZ_-",
+          status: "downloading",
+          progress: 50,
+          live: { total: 1, tracks: [{ title: "Linger", artist: "Royel Otis", outcome: null }] },
+        }),
+      ],
+    });
+    renderPage();
+    const row = await downloadRow();
+    // The row's whole text: title, artist, status, percent, and nothing more.
+    expect(row).toHaveTextContent(/^LingerRoyel Otis·Linger: Downloading · 50%$/);
+  });
+
+  // The log could not be read on this poll: no marks, and each row keeps the
+  // slot a mark would take, so nothing moves when the next poll brings them.
+  test("with live unreadable, an active album's list shows no marks and keeps their space", async () => {
+    serve({ jobs: [job({ status: "downloading", progress: 50, live: null })] });
+    renderPage();
+    const row = await downloadRow();
+    expect(within(row).queryByText(/^Track \d+ of \d+$/)).not.toBeInTheDocument();
+    const user = userEvent.setup();
+    const button = within(row).getByRole("button", { name: "Tracks on Pratts & Pain" });
+    await user.click(button);
+    const panel = panelOf(button);
+    await within(panel).findByText("Fried Rice");
+    expect(markWords(panel)).toEqual(["", "", ""]);
+    expect(within(panel).getByText("3 tracks · 9m")).toBeInTheDocument();
+  });
+
+  test("a finished download shows yubal's totals in words, and its list has no marks", async () => {
+    serve({
+      jobs: [
+        job({
+          totals: { downloaded: 8, already_there: 2, skipped: 0, failed: 1 },
+          // Even were `live` still there: a finished download has no marks.
+          live: {
+            total: 3,
+            tracks: [{ title: "Fried Rice", artist: "Royel Otis", outcome: "downloaded" }],
+          },
+        }),
+      ],
+    });
+    renderPage();
+    const row = await downloadRow();
+    expect(within(row).getByText("8 downloaded · 2 already there · 1 failed")).toBeInTheDocument();
+    const user = userEvent.setup();
+    const button = within(row).getByRole("button", { name: "Tracks on Pratts & Pain" });
+    await user.click(button);
+    const panel = panelOf(button);
+    await within(panel).findByText("Fried Rice");
+    expect(markWords(panel)).toEqual([]);
+    expect(panel).not.toHaveTextContent("Downloaded");
+  });
+
+  test("a finished song says \"1 already there\", and never a lone \"1 downloaded\"", async () => {
+    serve({
+      jobs: [
+        job({
+          title: "Linger",
+          kind: "track",
+          playlist_id: "abc123XYZ_-",
+          totals: { downloaded: 1, already_there: 0, skipped: 0, failed: 0 },
+        }),
+        job({
+          id: "8f8a3c2e-1111-4a4a-9b9b-000000000030",
+          title: "Kool Aid",
+          kind: "track",
+          playlist_id: "def456",
+          totals: { downloaded: 0, already_there: 1, skipped: 0, failed: 0 },
+        }),
+      ],
+    });
+    renderPage();
+    const downloads = await screen.findByRole("region", { name: "Downloads" });
+    const [fresh, had] = await within(downloads).findAllByRole("listitem");
+    expect(fresh).not.toHaveTextContent("downloaded");
+    expect(within(had).getByText("1 already there")).toBeInTheDocument();
+  });
+
+  describe("polling", () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    async function advance(ms: number) {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    }
+
+    // See the Downloads polling tests: 1 ms steps reach TanStack's notify.
+    async function settle() {
+      for (let i = 0; i < 5; i += 1) await advance(1);
+    }
+
+    test("a poll moves the marks without closing the list, moving focus, or announcing", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+      let served = 0;
+      let trackReads = 0;
+      const first: LiveTrack = { title: "Fried Rice", artist: "Royel Otis", outcome: null };
+      server.use(
+        http.get(SETTINGS, () => HttpResponse.json({ base_url: "http://yubal:8000", configured: true })),
+        http.get(JOBS, () => {
+          served += 1;
+          const tracks: LiveTrack[] =
+            served === 1
+              ? [first]
+              : [
+                  { ...first, outcome: "downloaded" },
+                  { title: "Sonic Blue", artist: "Royel Otis", outcome: null },
+                ];
+          return HttpResponse.json({
+            jobs: [job({ status: "downloading", progress: 30, live: { total: 3, tracks } })],
+          });
+        }),
+        http.get(TRACKS, () => {
+          trackReads += 1;
+          return HttpResponse.json(albumTracks());
+        }),
+      );
+      renderPage();
+      await settle();
+      const row = within(screen.getByRole("region", { name: "Downloads" })).getByRole("listitem");
+      const button = within(row).getByRole("button", { name: "Tracks on Pratts & Pain" });
+      // fireEvent, not userEvent: userEvent waits on the timers this test holds.
+      act(() => button.focus());
+      fireEvent.click(button);
+      await settle();
+      const panel = panelOf(button);
+      expect(markWords(panel)).toEqual(["Downloading", "Up next", ""]);
+      expect(within(row).getByText("Track 1 of 3")).toBeInTheDocument();
+
+      await advance(2_100);
+      await settle();
+      expect(served).toBe(2);
+      expect(markWords(panel)).toEqual(["Downloaded", "Downloading", "Up next"]);
+      expect(within(row).getByText("Track 2 of 3")).toBeInTheDocument();
+      // Still open, still the focus, and the list was not read again.
+      expect(button).toHaveAttribute("aria-expanded", "true");
+      expect(panel).toBeVisible();
+      expect(button).toHaveFocus();
+      expect(trackReads).toBe(1);
+      // Nothing in the list is a live region: the status word is the row's
+      // one announcement.
+      expect(within(panel).queryByRole("status")).not.toBeInTheDocument();
+      expect(within(panel).queryByRole("alert")).not.toBeInTheDocument();
+      expect(panel.querySelector("[aria-live]")).toBeNull();
     });
   });
 });

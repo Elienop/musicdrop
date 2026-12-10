@@ -1,0 +1,261 @@
+import {
+  type YoutubeMusicAlbumTrack,
+  type YubalLive,
+  useYoutubeMusicAlbumTracks,
+} from "@/api/useYubal";
+import { Expand } from "@/components/icons";
+import { ErrorState } from "@/components/system/ErrorState";
+import { PageSkeleton } from "@/components/system/PageSkeleton";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { formatDuration, formatTotalDuration, plural, SEGMENT_SEP } from "@/lib/format";
+import { cn } from "@/lib/utils";
+import { type TrackMark, trackMarks } from "@/pages/find/downloadTracks";
+import { ExplicitBadge } from "@/pages/find/ExplicitBadge";
+
+/** The line under a row that holds "Tracks" (and, beside it, a result's library
+ * badge or a download's totals). It starts where the row's title starts: px-4 +
+ * the 40 px cover + gap-3 = 68 px (`pl-17`), the badge line's own inset. It
+ * wraps rather than overflow: at 320 px it is about 200 px wide, and "Tracks"
+ * plus "Other version in library" is wider than that. Muted and `text-xs`, the
+ * register of the badge beside it: the ghost button sets no colour of its own,
+ * so "Tracks" takes the line's rather than a colour set on the primitive. */
+export const TRACKS_LINE_CLASS =
+  "text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 pr-4 pb-3 pl-17 text-xs";
+
+/** The marks, in words: a mark is read, never told by colour alone. */
+const MARK_WORDS: Record<TrackMark, string> = {
+  downloaded: "Downloaded",
+  already_there: "Already there",
+  failed: "Failed",
+  downloading: "Downloading",
+  up_next: "Up next",
+};
+
+/** Marks for an album yubal is working on: `live` as the last poll left it
+ * (null when its log could not be read), and whether it is still downloading
+ * (only then is a track "Up next"). Absent, the list has no marks at all: a
+ * search result, or a download yubal has finished (owner, 2026-12-10). */
+export type LiveMarks = Readonly<{ live: YubalLive | null; downloading: boolean }>;
+
+/**
+ * The disclosure that opens an album's track list. A small text button under
+ * the row rather than a control beside Add: at 320 px the title line is about
+ * 105 px with Add inline, and this takes none of it.
+ *
+ * Its text lines up with the title above it: ghost `xs` pads a button with an
+ * icon by `px-1.5`, and `-ml-1.5` moves the box, not the primitive's padding,
+ * so the hover fill still has room around the word. The caret is sized up from
+ * `xs`'s 12 px for the reason JobProgress's View glyph is (owner, 2026-09-20).
+ * The name says which album, so tabbing row to row never hears "Tracks" twice
+ * for two different albums; it starts with the visible word.
+ */
+export function AlbumTracksButton({
+  albumTitle,
+  open,
+  controls,
+  onToggle,
+}: Readonly<{ albumTitle: string; open: boolean; controls: string; onToggle: () => void }>) {
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="xs"
+      aria-expanded={open}
+      aria-controls={controls}
+      aria-label={`Tracks on ${albumTitle}`}
+      onClick={onToggle}
+      className="-ml-1.5"
+    >
+      Tracks
+      <Expand
+        aria-hidden="true"
+        className={cn("size-4 transition-transform", open && "rotate-180")}
+      />
+    </Button>
+  );
+}
+
+/**
+ * The album's tracks, under the row whose button opens it. Always in the DOM
+ * so the button's `aria-controls` points at something; its content mounts only
+ * while open, and that is the only time the track list is read. Once read it is
+ * kept for the session (see `useYoutubeMusicAlbumTracks`), so reopening shows
+ * it at once and asks nothing.
+ *
+ * Nothing in here is a live region: on a download the row's status word is
+ * the one announcement, and the marks change every poll.
+ */
+export function AlbumTracksPanel({
+  id,
+  open,
+  playlistId,
+  marks,
+}: Readonly<{ id: string; open: boolean; playlistId: string; marks?: LiveMarks }>) {
+  return (
+    <div id={id} hidden={!open}>
+      {open && <TrackList playlistId={playlistId} marks={marks} />}
+    </div>
+  );
+}
+
+/** The panel's own box. A container, because the number column's width is a
+ * question about the panel, not the viewport (the Downloads column is 24rem at
+ * xl and full width below it). Measured: the panel is 350 px in that column
+ * (22rem missed it by 2 px) and about 294 px on a 360 px phone. From 20rem the
+ * number column is the cover's
+ * 40 px, so the track titles start where the album's title does; below it, 24
+ * px, which gives a 320 px phone back 16 px of title. */
+const PANEL_CLASS = "@container/tracks px-4 pb-3";
+const NUMBER_CLASS =
+  "text-muted-foreground min-w-6 shrink-0 text-right tabular-nums @min-[20rem]/tracks:min-w-10";
+/** The summary line starts under the titles: the number column + gap-3. */
+const UNDER_TITLES_CLASS = "pl-9 @min-[20rem]/tracks:pl-13";
+
+function TrackList({ playlistId, marks }: Readonly<{ playlistId: string; marks?: LiveMarks }>) {
+  const query = useYoutubeMusicAlbumTracks(playlistId);
+
+  if (query.isPending) {
+    return (
+      <PageSkeleton announce="Loading tracks…">
+        <div className={PANEL_CLASS}>
+          <TrackBones />
+        </div>
+      </PageSkeleton>
+    );
+  }
+  if (query.isError) {
+    return (
+      <div className="px-4 pb-3">
+        <ErrorState
+          variant="inline"
+          message={query.error.message}
+          onRetry={() => void query.refetch()}
+        />
+      </div>
+    );
+  }
+
+  const { tracks, artists, duration_seconds: total } = query.data;
+  if (tracks.length === 0) {
+    return (
+      <p className={cn(PANEL_CLASS, "text-muted-foreground text-sm")}>
+        YouTube Music lists no tracks.
+      </p>
+    );
+  }
+
+  const albumArtists = artists.join(", ");
+  const rowMarks =
+    marks === undefined
+      ? null
+      : trackMarks(tracks, marks.live, { downloading: marks.downloading });
+  const summary = [
+    `${tracks.length} ${plural(tracks.length, "track")}`,
+    total === null ? null : formatTotalDuration(total),
+  ]
+    .filter((part): part is string => part !== null)
+    .join(SEGMENT_SEP);
+
+  return (
+    <div className={PANEL_CLASS}>
+      <ol className="flex flex-col">
+        {tracks.map((track, i) => (
+          <TrackRow
+            // An album's tracks never reorder, and two can share a title.
+            key={i}
+            track={track}
+            albumArtists={albumArtists}
+            mark={rowMarks === null ? undefined : rowMarks[i]}
+          />
+        ))}
+      </ol>
+      <p className={cn(UNDER_TITLES_CLASS, "text-muted-foreground pt-1 text-xs tabular-nums")}>
+        {summary}
+      </p>
+    </div>
+  );
+}
+
+/**
+ * One track: number, title, length, and the track's own artists only when they
+ * are not the album's. A track YouTube Music greys out is muted and says
+ * "Unavailable"; it has no number (YouTube Music gives it none).
+ *
+ * `mark` is `undefined` when the list has no marks, and `null` for a track
+ * with no mark in a list that has them: its slot is still there, as wide as the
+ * widest word, so a mark arriving on a poll never moves a title or a length.
+ */
+function TrackRow({
+  track,
+  albumArtists,
+  mark,
+}: Readonly<{
+  track: YoutubeMusicAlbumTrack;
+  albumArtists: string;
+  mark: TrackMark | null | undefined;
+}>) {
+  const trackArtists = track.artists.join(", ");
+  const showArtists = trackArtists !== "" && trackArtists !== albumArtists;
+  return (
+    <li className="flex min-w-0 items-baseline gap-3 py-1 text-sm">
+      <span className={NUMBER_CLASS}>{track.number ?? "-"}</span>
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="flex min-w-0 items-center gap-2">
+          <span
+            className={cn("min-w-0 truncate", !track.available && "text-muted-foreground")}
+            title={track.title}
+          >
+            {track.title}
+          </span>
+          {track.explicit && (
+            <span className="flex shrink-0 items-center">
+              <ExplicitBadge />
+            </span>
+          )}
+          {!track.available && (
+            <span className="text-muted-foreground shrink-0 text-xs">Unavailable</span>
+          )}
+        </span>
+        {showArtists && (
+          <span className="text-muted-foreground truncate text-xs" title={trackArtists}>
+            {trackArtists}
+          </span>
+        )}
+      </span>
+      {mark !== undefined && (
+        <span
+          data-slot="track-mark"
+          className={cn(
+            "w-20 shrink-0 text-xs",
+            mark === "downloading" && "text-foreground font-medium",
+            mark === "failed" && "text-destructive",
+            mark !== "downloading" && mark !== "failed" && "text-muted-foreground",
+          )}
+        >
+          {mark === null ? null : MARK_WORDS[mark]}
+        </span>
+      )}
+      <span className="text-muted-foreground min-w-10 shrink-0 text-right tabular-nums">
+        {formatDuration(track.duration_seconds)}
+      </span>
+    </li>
+  );
+}
+
+/** Three bones in a track row's shape (a 28 px row: `py-1` round a 20 px line). */
+function TrackBones() {
+  return (
+    <div className="flex flex-col">
+      {Array.from({ length: 3 }, (_, i) => (
+        <div key={i} className="flex h-7 items-center gap-3">
+          <span className={NUMBER_CLASS}>
+            <Skeleton className="ml-auto size-3" />
+          </span>
+          <Skeleton className="h-3 w-1/2" />
+          <Skeleton className="ml-auto h-3 w-8 shrink-0" />
+        </div>
+      ))}
+    </div>
+  );
+}
