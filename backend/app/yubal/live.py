@@ -50,10 +50,10 @@ def _end_open_track(tracks: list[YubalLiveTrack], outcome: YubalTrackOutcome) ->
 
 def _file_outcome(entry: LogEntry) -> YubalTrackOutcome | None:
     # A cover or m3u line has a path but no status (``services/artifacts.py:194-198,
-    # 271-275``), so yubal types it ``file``, not ``status`` (its API package's
-    # ``services/log_buffer.py:160-180``). The closing "Album download complete"
-    # is a status with no path (``playlist_download_service.py:242``).
-    if entry.entry_type != "status" or entry.file_path is None:
+    # 271-275``), so the lookup on its missing status drops it. The closing
+    # "Album download complete" is a status with no path
+    # (``playlist_download_service.py:242``).
+    if entry.file_path is None:
         return None
     return _FILE_OUTCOMES.get(entry.status or "")
 
@@ -62,10 +62,14 @@ def live_tracks(entries: Sequence[LogEntry], url: str) -> YubalLive | None:
     """The tracks yubal has started for ``url``'s download; None if the log cannot say.
 
     A track starts at its ``track_download`` line (``download_service.py:457-468``)
-    and ends at its file line. One that reaches the next track's start, or the
-    "Downloads complete" stats line (``playlist_download_service.py:411-423``),
-    with no file line failed. The last one started with neither after it is the
-    one yubal is on.
+    and ends at its file line. One that reaches the next track's start, or a
+    stats line, with no file line failed. The last one started with neither
+    after it is the one yubal is on.
+
+    Any stats line will do: the only one that can follow a track's start is
+    "Downloads complete" (``playlist_download_service.py:411-423``). The
+    extractor's own (``extractor.py:356-370``) is written while extracting,
+    which ends before the first track starts (``playlist_download_service.py:190-211``).
     """
     download = _this_download(entries, url)
     if download is None:

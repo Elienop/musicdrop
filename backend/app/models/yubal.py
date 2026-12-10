@@ -116,8 +116,11 @@ class YubalJob(BaseModel):
     playlist id (``OLAK5uy_…``) for an album, the video id for a single track;
     null until yubal has read the link. ``totals`` are yubal's counts, which it
     reports when a download completes; null until then. ``live`` is set only
-    while exactly one job is ``downloading`` or ``importing``, on that job, and
-    only when yubal's log can be read and names this job's link; otherwise null.
+    while exactly one job is ``fetching_info``, ``downloading`` or
+    ``importing``, on that job, and only when yubal's log can be read and names
+    this job's link; otherwise null. ``fetching_info`` is included because yubal
+    leaves a job there until its first track has ended, so that track
+    downloads under it.
     """
 
     id: str

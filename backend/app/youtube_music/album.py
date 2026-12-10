@@ -3,7 +3,9 @@
 The key is the album's playlist id (``OLAK5uy_…``): the id in the link Add sends
 to yubal, and the one yubal records for the download. ytmusicapi turns it into
 the album's browse id (1.12.4 ``mixins/browsing.py:504``), then reads the album
-(``mixins/browsing.py:525``): two requests per read, nothing kept.
+(``mixins/browsing.py:525``): two requests per read, nothing kept; three when
+this is the shared client's first use (no search has run yet), which also
+fetches the visitor id (``ytmusic.py:173-174``).
 
 Synchronous, like the search: the route runs :func:`album_tracks` in the
 threadpool. ``get_client`` is the test seam: tests replace it with a fake that

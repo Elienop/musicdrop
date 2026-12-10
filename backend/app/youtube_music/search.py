@@ -97,7 +97,10 @@ class _AlbumResult(BaseModel):
 # ``context`` dict into each body by reference, reading it, never editing it
 # (1.12.4 ``ytmusic.py:166-176,236-237``). So sharing it between threads is safe.
 # The album track list's GET (``get_album_browse_id``) reads the same headers
-# and writes nothing more (``ytmusic.py:253-264``).
+# and writes nothing more on the client (``ytmusic.py:253-264``). It does enter
+# ``warnings.catch_warnings()`` on every call (``mixins/browsing.py:514-516``),
+# which swaps the process-wide warning filters and is not thread-safe: two
+# reads at once can leave its DeprecationWarning "ignore" filter in place.
 _build_lock = threading.Lock()
 
 

@@ -231,7 +231,7 @@ def test_list_returns_the_trimmed_jobs(client: TestClient, monkeypatch: pytest.M
     }
 
 
-def test_live_carries_only_titles_artists_and_outcomes(
+def test_live_carries_only_the_total_titles_artists_and_outcomes(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = "/music/Secret Folder/One.opus"

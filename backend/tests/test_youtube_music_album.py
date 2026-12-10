@@ -145,6 +145,16 @@ def test_missing_flags_read_as_available_and_not_explicit(
     }
 
 
+def test_a_track_with_no_title_is_listed_with_an_empty_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # ytmusicapi gives None when it finds no title column (1.12.4
+    # ``parsers/playlists.py:244``).
+    _use(monkeypatch, _FakeYTMusic(_album(tracks=[_track(title=None)])))
+    (track,) = album.album_tracks("OLAK5uy_x").tracks
+    assert track.title == ""
+
+
 def test_an_album_whose_tracks_have_no_length_has_no_total(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

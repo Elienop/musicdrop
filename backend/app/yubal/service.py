@@ -24,9 +24,16 @@ from app.yubal.live import live_tracks
 
 logger = logging.getLogger(__name__)
 
-#: The statuses yubal is working through a download's tracks in: ``live`` is
-#: read only for these, so a list with none makes its one request.
-_LIVE_STATUSES: Final[frozenset[YubalJobStatus]] = frozenset({"downloading", "importing"})
+#: The statuses yubal can be working through a download's tracks in: ``live``
+#: is read only for these, so a list with none makes its one request.
+#: ``fetching_info`` is one: yubal moves a job to ``downloading`` only through
+#: the progress its downloader yields (``sync_service.py:389-390, 415-431``),
+#: and the first is yielded once track 1 has ended (v0.10.0
+#: ``services/download_service.py:457-471``, ``playlist_download_service.py:388-403``),
+#: so track 1 downloads while the job still reads ``fetching_info``.
+_LIVE_STATUSES: Final[frozenset[YubalJobStatus]] = frozenset(
+    {"fetching_info", "downloading", "importing"}
+)
 
 #: yubal's ``SkipReason`` for a file already on disk (v0.10.0 ``/openapi.json``).
 _ALREADY_THERE: Final = "file_exists"
@@ -116,7 +123,7 @@ def list_jobs(config: YubalConfig) -> list[YubalJob]:
 
 
 def _the_active_job(jobs: list[client.Job]) -> client.Job | None:
-    """The one job yubal is downloading or importing, if exactly one is.
+    """The one job yubal is reading, downloading or importing, if exactly one is.
 
     yubal runs one download at a time, and its log has no job id: with none
     there is nothing to read, and with two the log cannot say which is which.
@@ -129,10 +136,16 @@ def _read_live(base_url: str, job: client.Job) -> YubalLive | None:
     """What yubal's log says about ``job``; None whenever the log cannot be read."""
     try:
         entries = client.read_logs(base_url)
-    except (httpx.HTTPError, httpx.InvalidURL, ValueError):
+    except (httpx.HTTPError, ValueError) as exc:
+        # No ``httpx.InvalidURL``: the same base URL has just built
+        # ``/api/jobs`` in ``list_jobs``, so building ``/api/logs`` cannot fail
+        # (nor raise idna's ValueError). ``ValueError`` is here for Pydantic's
+        # ``ValidationError``: a reply that did not validate.
         # DEBUG, not WARNING: the page asks every 2 s while a download runs,
-        # and the list itself is fine. The traceback is there at debug level.
-        logger.debug("yubal's log could not be read; no live tracks", exc_info=True)
+        # and the list itself is fine. The class only, no traceback: an
+        # HTTPStatusError's text holds the request URL, with any ``user:pass@``
+        # in the saved base URL, and a ValidationError's quotes yubal's reply.
+        logger.debug("yubal's log could not be read (%s); no live tracks", type(exc).__name__)
         return None
     return live_tracks(entries, job.url)
 

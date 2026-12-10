@@ -41,8 +41,10 @@ class ContentInfo(BaseModel):
     # Plain text, not yubal's enum: it is only shown, and one kind a newer yubal
     # adds must not fail the whole list.
     kind: str | None = None
-    # yubal's default is "" (its ``ContentInfo``).
-    playlist_id: str = ""
+    # yubal's default is "" (its ``ContentInfo``). Nullable like every field
+    # here: a null from a newer yubal must not fail the whole list. The service
+    # reads "" and null alike as null.
+    playlist_id: str | None = None
 
 
 class PhaseStats(BaseModel):
@@ -143,10 +145,11 @@ def list_jobs(base_url: str) -> list[Job]:
 
 
 def read_logs(base_url: str) -> list[LogEntry]:
-    """``GET /api/logs``; yubal's buffer of its last 500 log entries, oldest first.
+    """``GET /api/logs``; yubal's buffer of its last 500 log entries (v0.10.0
+    ``services/log_buffer.py:37``), oldest first.
 
-    One buffer for every download, with no job id (v0.10.0
-    ``services/log_buffer.py:37``).
+    One buffer for every download: no field yubal puts on an entry is a job id
+    (``services/log_buffer.py:108-120, 130-149``).
     """
     with _client(base_url) as http:
         response = http.get("/api/logs")
