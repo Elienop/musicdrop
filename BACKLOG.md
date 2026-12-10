@@ -876,6 +876,51 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
       at the first search's date (`ytmusicapi/helpers.py:38`) and its visitor id is cached
       (`ytmusic.py:165-176`). Whether YouTube ever rejects either was not confirmed; a restart
       clears both.
+  - **From the seats on the album track list and yubal's live tracks (`feat/find-download-tracks`),
+    2026-12-10, recorded not built.** The same threat model: one operator, their own yubal.
+    - **A throttled YouTube Music page reads as "no album".** ytmusicapi's `get_album_browse_id`
+      never checks the HTTP status: `_send_get_request` returns the response as it is (1.12.4
+      `ytmusic.py:253-264`) and the browse id is a regex over the body (`mixins/browsing.py:512-523`).
+      A 429 or 5xx page has no browse id, so the route answers 404 "YouTube Music has no album for
+      this link." where the 502 "Try again in a moment." was meant. Read from source, not measured
+      live. Telling the two apart means making or wrapping that request ourselves, a new mechanism.
+      Nothing is cached, so a second tap asks again.
+    - **Two huge skip counts from yubal turn the Downloads list into a 500.** yubal's counts are
+      unbounded integers (`PhaseStats` in `app/yubal/client.py`). Pydantic accepts an integer of up
+      to 4,300 digits; the sum of two such skip counts (`_totals`, `app/yubal/service.py`) has 4,301,
+      which Python refuses to render. Measured through the route by the security seat: a plain 500
+      and an ERROR traceback where the one-line 502 was meant. It needs a broken or hostile server
+      at the saved address; a genuine yubal sends single digits. Fix shape, tested by the seat on a
+      copy: `Annotated[int, Field(ge=0, le=2**63 - 1)]` (Pydantic's own `Field`), the same kind of
+      change as `progress: FiniteFloat`. Such a job then fails the whole list as unreadable (the
+      "one unreadable job" item above).
+    - **The size cap recorded above must be per endpoint.** Every field of a yubal log entry has a
+      default, so `[{},{},…]` parses: measured by the security seat, 0.6 MB of it became about 114 MB
+      of objects (189 times) and held the GIL for 122 ms, against 8 times for `/api/jobs`. A genuine
+      full buffer is about 195 KB (500 entries, yubal v0.10.0 `services/log_buffer.py:37`), so size
+      the `/api/logs` cap from that, not from the jobs list's.
+    - **Sending the same link again straight after it finished can show the last run's marks for
+      one poll.** yubal's log has no job id, so a download is found by the last `URL:` line. yubal
+      sets `fetching_info` about a second before it writes the new line (two "Using cookies" lines
+      come first in the owner's log), and in that window the last `URL:` line is the previous run's.
+      The next poll corrects it. Telling the runs apart would need the log's clock (`HH:MM:SS`, no
+      date, yubal's own time zone) against the job's `started_at`: a new guard for a two-second flash.
+    - **A download longer than yubal's log loses its marks.** yubal keeps its last 500 log entries
+      and a track writes about three, so past roughly 150 tracks the download's `URL:` line rolls
+      off and `live` goes null: the list still shows, without marks. An album is far below that; a
+      long playlist is not, and a playlist has no track list today.
+    - **A yubal log that stays unreadable is silent.** The page polls every 2 s while a download
+      runs, so the failure is logged at DEBUG only. If a newer yubal changes its log's shape, the
+      marks simply stop and nothing at the shipped log level says why. A log-once would be a new
+      mechanism.
+    - **The log read shares yubal's 10 s timeout.** A yubal that answers `/api/jobs` but hangs on
+      `/api/logs` makes each poll wait up to 10 s longer (measured by the security seat: the list
+      came back after 10.0 s with `live` null). One process serves both routes, so only a broken
+      yubal does this.
+    - **Two WARNING lines can still quote yubal's reply.** `service.list_jobs` and `service.send` log
+      a reply that did not validate with its traceback, and a `ValidationError`'s text carries
+      fragments of what yubal sent. They fire once per failed read, not on every poll, and were there
+      before this branch. The log read's own line was cut to the exception's class for that reason.
 
 - ~~**Medium: a share-restricted Plex account fails the whole playlist sync instead of getting the
   tracks it can see**~~ — **CLOSED 2026-12-07 on `fix/plex-restricted-account-sync`.** Each target
