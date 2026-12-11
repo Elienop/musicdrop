@@ -10655,6 +10655,91 @@
           }
         }
       }
+    },
+    "/api/find/youtube-music/albums/{playlist_id}/tracks": {
+      "get": {
+        "tags": [
+          "find"
+        ],
+        "summary": "Youtube Music Album Tracks",
+        "operationId": "youtube_music_album_tracks_api_find_youtube_music_albums__playlist_id__tracks_get",
+        "parameters": [
+          {
+            "name": "playlist_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^OLAK5uy_[A-Za-z0-9_-]{1,120}$",
+              "description": "The album's YouTube Music playlist id, as in a result's `playlist_id`.",
+              "title": "Playlist Id"
+            },
+            "description": "The album's YouTube Music playlist id, as in a result's `playlist_id`."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/YoutubeMusicAlbumTracks"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "YouTube Music has no album for this playlist id; the detail is one line.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The album's tracks could not be read; the detail is one line.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Rejected by the host guard before the route ran: the Host header (or X-Forwarded-Host, when present) is not an allowed name (DNS-rebinding allowlist; bare IP literals, localhost, and MUSICDROP_ALLOWED_HOSTS pass).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Rejected by the session gate before the route ran: no valid MusicDrop session cookie was presented (missing, tampered with, or expired). Sign in at POST /api/auth/login.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -18519,6 +18604,10 @@
             ],
             "title": "Thumbnail Url"
           },
+          "playlist_id": {
+            "type": "string",
+            "title": "Playlist Id"
+          },
           "url": {
             "type": "string",
             "title": "Url"
@@ -18548,11 +18637,105 @@
           "kind",
           "explicit",
           "thumbnail_url",
+          "playlist_id",
           "url",
           "library"
         ],
         "title": "YoutubeMusicAlbum",
-        "description": "One album result.\n\n``kind`` is YouTube Music's own label (``Album``, ``Single`` or ``EP``).\n``url`` is the link Add sends to yubal. ``thumbnail_url`` is a list-row sized\nimage. ``library`` is null when the album was not checked against the\nlibrary: the whole check did not run, or the album cannot be looked up, as\nwhen it has no artist."
+        "description": "One album result.\n\n``kind`` is YouTube Music's own label (``Album``, ``Single`` or ``EP``).\n``url`` is the link Add sends to yubal. ``thumbnail_url`` is a list-row sized\nimage. ``library`` is null when the album was not checked against the\nlibrary: the whole check did not run, or the album cannot be looked up, as\nwhen it has no artist.\n\n``playlist_id`` is YouTube Music's id for the album's playlist (``OLAK5uy_\u2026``),\nthe one in ``url``: the key of the album's track list."
+      },
+      "YoutubeMusicAlbumTrack": {
+        "properties": {
+          "number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Number"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "artists": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Artists"
+          },
+          "duration_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Seconds"
+          },
+          "explicit": {
+            "type": "boolean",
+            "title": "Explicit"
+          },
+          "available": {
+            "type": "boolean",
+            "title": "Available"
+          }
+        },
+        "type": "object",
+        "required": [
+          "number",
+          "title",
+          "artists",
+          "duration_seconds",
+          "explicit",
+          "available"
+        ],
+        "title": "YoutubeMusicAlbumTrack",
+        "description": "One track of an album, as YouTube Music lists it.\n\n``number`` is the album's own track number. It is null for a track YouTube\nMusic greys out, which also comes with ``available`` false. ``artists`` are\nthe track's own, or the album's when YouTube Music names none for the track."
+      },
+      "YoutubeMusicAlbumTracks": {
+        "properties": {
+          "artists": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Artists"
+          },
+          "duration_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Seconds"
+          },
+          "tracks": {
+            "items": {
+              "$ref": "#/components/schemas/YoutubeMusicAlbumTrack"
+            },
+            "type": "array",
+            "title": "Tracks"
+          }
+        },
+        "type": "object",
+        "required": [
+          "artists",
+          "duration_seconds",
+          "tracks"
+        ],
+        "title": "YoutubeMusicAlbumTracks",
+        "description": "GET /find/youtube-music/albums/{playlist_id}/tracks: one album's tracks, in album order.\n\n``artists`` are the album's own, so a row can leave out a track's artists\nwhen they are the same. ``duration_seconds`` is the whole album's length,\nnull when no track has one."
       },
       "YoutubeMusicResults": {
         "properties": {
@@ -18824,6 +19007,37 @@
               }
             ],
             "title": "Completed At"
+          },
+          "playlist_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Playlist Id"
+          },
+          "totals": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/YubalTotals"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "live": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/YubalLive"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -18840,10 +19054,13 @@
           "audio_codec",
           "audio_bitrate",
           "created_at",
-          "completed_at"
+          "completed_at",
+          "playlist_id",
+          "totals",
+          "live"
         ],
         "title": "YubalJob",
-        "description": "One yubal download, trimmed to what the Downloads list shows.\n\n``url`` is the link that was sent: the only label a job has until yubal has\nread it (``title`` and the rest are null while ``status`` is ``pending``).\n``progress`` runs 0 to 100. ``kind`` is yubal's own word (``album``,\n``playlist``, ``track`` in v0.10.0), passed through as text. ``audio_codec``\nand ``audio_bitrate`` (kbps) are yubal's values as it reports them; the page\nshows them only on a ``completed`` job."
+        "description": "One yubal download, trimmed to what the Downloads list shows.\n\n``url`` is the link that was sent: the only label a job has until yubal has\nread it (``title`` and the rest are null while ``status`` is ``pending``).\n``progress`` runs 0 to 100. ``kind`` is yubal's own word (``album``,\n``playlist``, ``track`` in v0.10.0), passed through as text. ``audio_codec``\nand ``audio_bitrate`` (kbps) are yubal's values as it reports them; the page\nshows them only on a ``completed`` job.\n\n``playlist_id`` is the id yubal records for what it downloads: the playlist\nid for an album or a playlist, the video id for a single track; null until\nyubal has read the link. An album's own id is ``OLAK5uy_\u2026``, but yubal also\ncalls a playlist whose tracks are exactly one whole album an ``album``, and\nthat one keeps the playlist's id, which the tracks route refuses.\n\n``totals`` are yubal's counts, which it reports when a download completes;\nnull until then. ``live`` is set only while exactly one job is\n``fetching_info``, ``downloading`` or ``importing``, on that job, and only\nwhen yubal's log can be read and names this job's link; otherwise null.\n``fetching_info`` is included because yubal leaves a job there until its\nfirst track has ended, so that track downloads under it."
       },
       "YubalJobList": {
         "properties": {
@@ -18861,6 +19078,78 @@
         ],
         "title": "YubalJobList",
         "description": "GET /yubal/jobs: yubal's downloads, newest first.\n\nyubal keeps this list in memory (up to 200), so it is empty after yubal restarts."
+      },
+      "YubalLive": {
+        "properties": {
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total"
+          },
+          "tracks": {
+            "items": {
+              "$ref": "#/components/schemas/YubalLiveTrack"
+            },
+            "type": "array",
+            "title": "Tracks"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total",
+          "tracks"
+        ],
+        "title": "YubalLive",
+        "description": "The tracks yubal has started in the download it is on, in the order it started them.\n\nRead from yubal's log. ``total`` is how many tracks yubal is downloading in\nthis job, null until it starts the first."
+      },
+      "YubalLiveTrack": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "artist": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artist"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "downloaded",
+                  "already_there",
+                  "failed"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "artist",
+          "outcome"
+        ],
+        "title": "YubalLiveTrack",
+        "description": "One track yubal has started in the download it is on.\n\n``outcome`` is null while yubal is still on this track."
       },
       "YubalSendRequest": {
         "properties": {
@@ -18925,6 +19214,35 @@
         ],
         "title": "YubalSettingsUpdate",
         "description": "PUT body: yubal's base URL, e.g. ``http://192.168.1.10:3010``. Empty clears it."
+      },
+      "YubalTotals": {
+        "properties": {
+          "downloaded": {
+            "type": "integer",
+            "title": "Downloaded"
+          },
+          "already_there": {
+            "type": "integer",
+            "title": "Already There"
+          },
+          "skipped": {
+            "type": "integer",
+            "title": "Skipped"
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "downloaded",
+          "already_there",
+          "skipped",
+          "failed"
+        ],
+        "title": "YubalTotals",
+        "description": "yubal's own counts for a completed download.\n\n``already_there`` counts tracks whose file was already on disk; ``skipped``\ncounts every other reason yubal skipped a track."
       }
     },
     "securitySchemes": {

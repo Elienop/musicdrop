@@ -62,6 +62,46 @@ class YubalSent(BaseModel):
     id: str
 
 
+#: How one track of the download yubal is on ended: it wrote the file, it found
+#: the file already there, or it moved on without writing one.
+YubalTrackOutcome = Literal["downloaded", "already_there", "failed"]
+
+
+class YubalLiveTrack(BaseModel):
+    """One track yubal has started in the download it is on.
+
+    ``outcome`` is null while yubal is still on this track.
+    """
+
+    title: str
+    artist: str | None
+    outcome: YubalTrackOutcome | None
+
+
+class YubalLive(BaseModel):
+    """The tracks yubal has started in the download it is on, in the order it started them.
+
+    Read from yubal's log. ``total`` is how many tracks yubal is downloading in
+    this job, null until it starts the first.
+    """
+
+    total: int | None
+    tracks: list[YubalLiveTrack]
+
+
+class YubalTotals(BaseModel):
+    """yubal's own counts for a completed download.
+
+    ``already_there`` counts tracks whose file was already on disk; ``skipped``
+    counts every other reason yubal skipped a track.
+    """
+
+    downloaded: int
+    already_there: int
+    skipped: int
+    failed: int
+
+
 class YubalJob(BaseModel):
     """One yubal download, trimmed to what the Downloads list shows.
 
@@ -71,6 +111,19 @@ class YubalJob(BaseModel):
     ``playlist``, ``track`` in v0.10.0), passed through as text. ``audio_codec``
     and ``audio_bitrate`` (kbps) are yubal's values as it reports them; the page
     shows them only on a ``completed`` job.
+
+    ``playlist_id`` is the id yubal records for what it downloads: the playlist
+    id for an album or a playlist, the video id for a single track; null until
+    yubal has read the link. An album's own id is ``OLAK5uy_…``, but yubal also
+    calls a playlist whose tracks are exactly one whole album an ``album``, and
+    that one keeps the playlist's id, which the tracks route refuses.
+
+    ``totals`` are yubal's counts, which it reports when a download completes;
+    null until then. ``live`` is set only while exactly one job is
+    ``fetching_info``, ``downloading`` or ``importing``, on that job, and only
+    when yubal's log can be read and names this job's link; otherwise null.
+    ``fetching_info`` is included because yubal leaves a job there until its
+    first track has ended, so that track downloads under it.
     """
 
     id: str
@@ -86,6 +139,9 @@ class YubalJob(BaseModel):
     audio_bitrate: int | None
     created_at: datetime
     completed_at: datetime | None
+    playlist_id: str | None
+    totals: YubalTotals | None
+    live: YubalLive | None
 
 
 class YubalJobList(BaseModel):

@@ -15,7 +15,7 @@ from typing import Any
 import httpx
 import pytest
 
-from app.models.yubal import YubalConnection
+from app.models.yubal import YubalConnection, YubalJob, YubalLive, YubalLiveTrack, YubalTotals
 from app.yubal import client, service
 from app.yubal.config import YubalConfig
 from app.yubal.errors import YubalError, YubalNotConfigured
@@ -234,6 +234,9 @@ def test_list_trims_each_job_to_what_the_page_needs(monkeypatch: pytest.MonkeyPa
         "audio_bitrate": 141,
         "created_at": datetime(2026, 12, 4, 22, 8, 59, 102467, tzinfo=UTC),
         "completed_at": datetime(2026, 12, 4, 22, 9, 23, 966403, tzinfo=UTC),
+        "playlist_id": "OLAK5uy_n",
+        "totals": {"downloaded": 2, "already_there": 0, "skipped": 0, "failed": 0},
+        "live": None,
     }
     assert seen[0].method == "GET"
     assert str(seen[0].url) == f"{_BASE}/api/jobs"
@@ -365,6 +368,418 @@ def test_a_non_finite_progress_is_an_unreadable_reply(monkeypatch: pytest.Monkey
     assert str(exc.value) == service.UNREADABLE
 
 
+# --- totals and playlist id -------------------------------------------------
+
+
+def _list_one(monkeypatch: pytest.MonkeyPatch, job: dict[str, Any]) -> YubalJob:
+    _serve(monkeypatch, lambda r: httpx.Response(200, json={"jobs": [job]}))
+    (trimmed,) = service.list_jobs(_configured())
+    return trimmed
+
+
+def test_a_finished_job_carries_yubals_totals(monkeypatch: pytest.MonkeyPatch) -> None:
+    stats = {
+        "success": 5,
+        "failed": 1,
+        "skipped_by_reason": {"file_exists": 2, "ugc": 1, "region_unavailable": 3},
+    }
+    job = _list_one(monkeypatch, _job(download_stats=stats))
+    assert job.totals == YubalTotals(downloaded=5, already_there=2, skipped=4, failed=1)
+
+
+def test_a_skip_reason_a_newer_yubal_adds_counts_as_skipped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stats = {"success": 1, "failed": 0, "skipped_by_reason": {"some_new_reason": 2}}
+    job = _list_one(monkeypatch, _job(download_stats=stats))
+    assert job.totals == YubalTotals(downloaded=1, already_there=0, skipped=2, failed=0)
+
+
+def test_totals_default_like_yubals_own(monkeypatch: pytest.MonkeyPatch) -> None:
+    # PhaseStats defaults every count to 0 and the reasons to {} (v0.10.0 /openapi.json).
+    job = _list_one(monkeypatch, _job(download_stats={}))
+    assert job.totals == YubalTotals(downloaded=0, already_there=0, skipped=0, failed=0)
+
+
+def test_a_job_without_download_stats_has_no_totals(monkeypatch: pytest.MonkeyPatch) -> None:
+    absent = _job()
+    del absent["download_stats"]
+    assert _list_one(monkeypatch, absent).totals is None
+    assert _list_one(monkeypatch, _job(download_stats=None)).totals is None
+
+
+def test_the_playlist_id_is_yubals_own(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _list_one(monkeypatch, _job()).playlist_id == "OLAK5uy_n"
+
+
+def test_an_empty_or_missing_playlist_id_is_null(monkeypatch: pytest.MonkeyPatch) -> None:
+    # yubal defaults ``playlist_id`` to "" (v0.10.0 /openapi.json ``ContentInfo``).
+    info = {**_job()["content_info"], "playlist_id": ""}
+    assert _list_one(monkeypatch, _job(content_info=info)).playlist_id is None
+    pending = _job(status="pending", content_info=None, download_stats=None)
+    assert _list_one(monkeypatch, pending).playlist_id is None
+
+
+def test_a_null_playlist_id_does_not_fail_the_list(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Every other ``ContentInfo`` field is nullable here; a yubal sending null
+    # for this one must not make the whole list unreadable.
+    info = {**_job()["content_info"], "playlist_id": None}
+    assert _list_one(monkeypatch, _job(content_info=info)).playlist_id is None
+
+
+# --- live: what yubal is on --------------------------------------------------
+
+_URL = "https://music.youtube.com/playlist?list=OLAK5uy_n"
+_OTHER_URL = "https://music.youtube.com/playlist?list=OLAK5uy_other"
+#: Stand-ins for what must never leave the log: a file path and message text.
+_SECRET_DIR = "/music/Secret Folder"
+
+
+def _entry(message: str, entry_type: str = "default", **fields: Any) -> dict[str, Any]:
+    """One ``LogEntry`` as yubal v0.10.0 serialises it (``log_buffer.py:130-153``)."""
+    return {
+        "timestamp": "12:00:00",
+        "level": "INFO",
+        "message": message,
+        "entry_type": entry_type,
+        **fields,
+    }
+
+
+def _download_header(url: str) -> list[dict[str, Any]]:
+    # The extractor's own stats line comes before the first track starts (v0.10.0
+    # ``services/extractor.py:356-370``, then ``playlist_download_service.py:388-392``).
+    extraction = {"stats_type": "extraction", "success": 4, "failed": 0, "skipped_by_reason": {}}
+    return [
+        _entry("Starting new download", "header", header="New Download"),
+        _entry(f"URL: {url}"),
+        _entry("Fetching metadata", "phase", phase="extracting", phase_num=1),
+        _entry("Album contains 4 tracks", "stats", stats=extraction),
+        _entry("Downloading 4 tracks", "phase", phase="downloading", phase_num=2),
+    ]
+
+
+def _start(current: int, total: int, title: str, artist: str | None = "Artist A") -> dict[str, Any]:
+    return _entry(
+        f"{artist} - {title}",
+        "progress",
+        event_type="track_download",
+        current=current,
+        total=total,
+        track_title=title,
+        track_artist=artist,
+    )
+
+
+def _wrote(status: str, name: str) -> dict[str, Any]:
+    path = f"{_SECRET_DIR}/{name}.opus"
+    return _entry(f"Downloaded: '{path}'", "status", status=status, file_path=path)
+
+
+def _stats_line() -> dict[str, Any]:
+    stats = {"stats_type": "download", "success": 1, "failed": 1, "skipped_by_reason": {}}
+    return _entry("Downloads complete", "stats", stats=stats)
+
+
+def _serve_yubal(
+    monkeypatch: pytest.MonkeyPatch,
+    jobs: list[dict[str, Any]],
+    logs: Handler | list[dict[str, Any]],
+) -> list[httpx.Request]:
+    """yubal's two routes: the jobs list, and ``logs`` for ``/api/logs``."""
+    logs_handler: Handler = logs if callable(logs) else (lambda r: httpx.Response(200, json=logs))
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/logs":
+            return logs_handler(request)
+        return httpx.Response(200, json={"jobs": jobs})
+
+    return _serve(monkeypatch, handle)
+
+
+def _active(status: str = "downloading", **overrides: Any) -> dict[str, Any]:
+    return _job(status=status, progress=40.0, download_stats=None, completed_at=None, **overrides)
+
+
+def _live_of(jobs: list[YubalJob], job_id: str) -> YubalLive | None:
+    (job,) = (j for j in jobs if j.id == job_id)
+    return job.live
+
+
+@pytest.mark.parametrize("status", ["pending", "completed", "failed", "cancelled"])
+def test_with_no_job_downloading_the_log_is_not_read(
+    monkeypatch: pytest.MonkeyPatch, status: str
+) -> None:
+    seen = _serve_yubal(monkeypatch, [_job(status=status)], [])
+    (job,) = service.list_jobs(_configured())
+    assert job.live is None
+    assert [r.url.path for r in seen] == ["/api/jobs"]
+
+
+def test_a_job_still_reading_its_link_shows_its_first_track_open(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # yubal moves a job on from ``fetching_info`` only once its first track has
+    # ended (``services/download_service.py:457-471``): while track 1 downloads,
+    # the job is still ``fetching_info``.
+    log = [*_download_header(_URL), _start(1, 4, "One")]
+    seen = _serve_yubal(monkeypatch, [_active("fetching_info")], log)
+    (job,) = service.list_jobs(_configured())
+    assert job.live == YubalLive(
+        total=4, tracks=[YubalLiveTrack(title="One", artist="Artist A", outcome=None)]
+    )
+    assert [r.url.path for r in seen] == ["/api/jobs", "/api/logs"]
+
+
+def test_an_empty_list_reads_no_log(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen = _serve_yubal(monkeypatch, [], [])
+    assert service.list_jobs(_configured()) == []
+    assert [r.url.path for r in seen] == ["/api/jobs"]
+
+
+def test_the_downloading_job_lists_the_tracks_yubal_started(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    log = [
+        # An earlier download: none of it is this job's.
+        *_download_header(_OTHER_URL),
+        _start(1, 1, "Elsewhere"),
+        _wrote("success", "Elsewhere"),
+        _stats_line(),
+        # This job's download.
+        *_download_header(_URL),
+        _start(1, 4, "One"),
+        _entry("Found lyrics from lrclib for 'One'"),
+        _wrote("success", "One"),
+        _start(2, 4, "Two", artist=None),
+        _wrote("skipped", "Two"),
+        _start(3, 4, "Three"),
+        _entry("Track 'Three' failed: no video", level="ERROR"),
+        _start(4, 4, "Four"),
+    ]
+    jobs = [_job(id="done", created_at="2026-12-04T10:00:00Z"), _active(id="now")]
+    seen = _serve_yubal(monkeypatch, jobs, log)
+    listed = service.list_jobs(_configured())
+    assert _live_of(listed, "now") == YubalLive(
+        total=4,
+        tracks=[
+            YubalLiveTrack(title="One", artist="Artist A", outcome="downloaded"),
+            YubalLiveTrack(title="Two", artist=None, outcome="already_there"),
+            YubalLiveTrack(title="Three", artist="Artist A", outcome="failed"),
+            YubalLiveTrack(title="Four", artist="Artist A", outcome=None),
+        ],
+    )
+    # A finished download shows yubal's totals, never per-track marks.
+    assert _live_of(listed, "done") is None
+    assert [r.url.path for r in seen] == ["/api/jobs", "/api/logs"]
+
+
+def test_an_importing_job_ends_its_last_track_at_the_stats_line(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    log = [
+        *_download_header(_URL),
+        _start(1, 2, "One"),
+        _wrote("success", "One"),
+        _start(2, 2, "Two"),
+        _entry("Track 'Two' failed: no video", level="ERROR"),
+        _stats_line(),
+        # After the loop: the cover, m3u, ReplayGain, the failed-tracks summary
+        # (itself a header) and the closing line mark nothing.
+        _entry("Saving cover", "phase", phase="composing", phase_num=3),
+        _entry(
+            f"Saved cover: '{_SECRET_DIR}/cover.jpg'",
+            "file",
+            file_type="cover",
+            file_path=f"{_SECRET_DIR}/cover.jpg",
+        ),
+        _entry(
+            f"Saved M3U: '{_SECRET_DIR}/x.m3u'",
+            "file",
+            file_type="m3u",
+            file_path=f"{_SECRET_DIR}/x.m3u",
+        ),
+        _entry("Failed Downloads (1 track)", "header", header="Failed Downloads (1 track)"),
+        _entry(
+            "Artist A - Two: no video",
+            "status",
+            status="failed",
+            track_title="Two",
+            track_artist="Artist A",
+        ),
+        _entry("Album download complete", "status", status="success"),
+    ]
+    _serve_yubal(monkeypatch, [_active("importing")], log)
+    (job,) = service.list_jobs(_configured())
+    assert job.live == YubalLive(
+        total=2,
+        tracks=[
+            YubalLiveTrack(title="One", artist="Artist A", outcome="downloaded"),
+            YubalLiveTrack(title="Two", artist="Artist A", outcome="failed"),
+        ],
+    )
+
+
+def test_before_the_first_track_live_is_empty_not_null(monkeypatch: pytest.MonkeyPatch) -> None:
+    _serve_yubal(monkeypatch, [_active()], _download_header(_URL))
+    (job,) = service.list_jobs(_configured())
+    assert job.live == YubalLive(total=None, tracks=[])
+
+
+@pytest.mark.parametrize(
+    "log",
+    [
+        # The last URL line is another download's.
+        [*_download_header(_URL), _start(1, 1, "One"), *_download_header(_OTHER_URL)],
+        # No URL line at all (the buffer is only the last 500 entries).
+        [_start(1, 1, "One"), _wrote("success", "One")],
+        # A URL line that only starts with this job's url.
+        [*_download_header(_URL + "x"), _start(1, 1, "One")],
+        [],
+    ],
+    ids=["another-download-after", "no-url-line", "longer-url", "empty-log"],
+)
+def test_live_is_null_unless_the_last_url_line_is_this_jobs(
+    monkeypatch: pytest.MonkeyPatch, log: list[dict[str, Any]]
+) -> None:
+    _serve_yubal(monkeypatch, [_active()], log)
+    (job,) = service.list_jobs(_configured())
+    assert job.live is None
+
+
+def test_two_downloading_jobs_read_no_log(monkeypatch: pytest.MonkeyPatch) -> None:
+    # yubal runs one download at a time; two at once is a state the log
+    # cannot attribute, so neither gets live and the log is not read.
+    jobs = [_active(id="a"), _active("importing", id="b")]
+    seen = _serve_yubal(monkeypatch, jobs, [*_download_header(_URL), _start(1, 1, "One")])
+    assert [j.live for j in service.list_jobs(_configured())] == [None, None]
+    assert [r.url.path for r in seen] == ["/api/jobs"]
+
+
+def test_values_a_newer_yubal_may_add_do_not_fail_live(monkeypatch: pytest.MonkeyPatch) -> None:
+    log = [
+        *_download_header(_URL),
+        _entry("Something new", "a_new_entry_type"),
+        _entry("Retrying", event_type="a_new_event_type"),
+        _start(1, 1, "One"),
+        # A status word yubal v0.10.0 never writes on a file line: not a mark.
+        _entry("Replaced", "status", status="replaced", file_path=f"{_SECRET_DIR}/One.opus"),
+    ]
+    _serve_yubal(monkeypatch, [_active()], log)
+    (job,) = service.list_jobs(_configured())
+    assert job.live == YubalLive(
+        total=1, tracks=[YubalLiveTrack(title="One", artist="Artist A", outcome=None)]
+    )
+
+
+def test_only_a_line_with_a_status_and_a_file_marks_a_track(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    log = [
+        *_download_header(_URL),
+        _start(1, 1, "One"),
+        # A status with no file, like the closing "Album download complete".
+        _entry("Album download complete", "status", status="success"),
+        # A file with no status, like the cover's (``services/artifacts.py:271-275``).
+        _entry("Saved cover", "file", file_type="cover", file_path=f"{_SECRET_DIR}/cover.jpg"),
+    ]
+    _serve_yubal(monkeypatch, [_active()], log)
+    (job,) = service.list_jobs(_configured())
+    assert job.live == YubalLive(
+        total=1, tracks=[YubalLiveTrack(title="One", artist="Artist A", outcome=None)]
+    )
+
+
+def test_a_started_track_without_a_title_leaves_live_null(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    started = {**_start(1, 1, "One"), "track_title": None}
+    _serve_yubal(monkeypatch, [_active()], [*_download_header(_URL), started])
+    (job,) = service.list_jobs(_configured())
+    assert job.live is None
+
+
+def _refuse(request: httpx.Request) -> httpx.Response:
+    raise httpx.ConnectError("connection refused", request=request)
+
+
+def _time_out(request: httpx.Request) -> httpx.Response:
+    raise httpx.ReadTimeout("timed out", request=request)
+
+
+@pytest.mark.parametrize(
+    ("logs", "error"),
+    [
+        (lambda r: httpx.Response(500, text="Traceback: boom"), "HTTPStatusError"),
+        (lambda r: httpx.Response(404, json={"detail": "Not Found"}), "HTTPStatusError"),
+        # An error status is not a log, even with a body shaped like one.
+        (
+            lambda r: httpx.Response(503, json=[*_download_header(_URL), _start(1, 1, "One")]),
+            "HTTPStatusError",
+        ),
+        (_refuse, "ConnectError"),
+        (_time_out, "ReadTimeout"),
+        # yubal's single-page app answers 200 HTML for an /api/* path it lacks.
+        (lambda r: httpx.Response(200, html="<!doctype html><html></html>"), "ValidationError"),
+        (lambda r: httpx.Response(200, json={"entries": []}), "ValidationError"),
+        (
+            lambda r: httpx.Response(200, json=[{**_entry(f"URL: {_URL}"), "total": "many"}]),
+            "ValidationError",
+        ),
+    ],
+    ids=[
+        "500",
+        "404",
+        "503-with-a-log",
+        "unreachable",
+        "timeout",
+        "html",
+        "not-a-list",
+        "bad-entry",
+    ],
+)
+def test_a_log_that_cannot_be_read_leaves_live_null_and_the_rest_as_it_was(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, logs: Handler, error: str
+) -> None:
+    jobs = [_job(id="done", created_at="2026-12-04T10:00:00Z"), _active(id="now")]
+    _serve_yubal(monkeypatch, jobs, [])
+    baseline = service.list_jobs(_configured())
+
+    caplog.set_level(logging.DEBUG, logger="app.yubal")
+    seen = _serve_yubal(monkeypatch, jobs, logs)
+    assert service.list_jobs(_configured()) == baseline
+    assert [j.live for j in baseline] == [None, None]
+    # Asked once: no retry.
+    assert [r.url.path for r in seen] == ["/api/jobs", "/api/logs"]
+    # The page polls every 2 s while a download runs: DEBUG, never a WARNING.
+    (record,) = caplog.records
+    assert record.levelno == logging.DEBUG
+    # The exception's class only: no traceback, which would carry the request
+    # URL or pieces of yubal's reply.
+    assert record.exc_info is None
+    assert record.getMessage() == f"yubal's log could not be read ({error}); no live tracks"
+
+
+def test_the_unread_log_line_carries_no_password_and_no_reply(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/logs":
+            return httpx.Response(403, text="forbidden-reply-text")
+        return httpx.Response(200, json={"jobs": [_active()]})
+
+    _serve(monkeypatch, handle)
+    # ``app`` logs at uvicorn's level, so at DEBUG under ``--log-level debug``
+    # (``app/main.py``).
+    caplog.set_level(logging.DEBUG, logger="app")
+    (job,) = service.list_jobs(YubalConfig(base_url="http://owner:s3cret-pw@yubal:3010"))
+    assert job.live is None
+    assert caplog.records
+    assert all(record.exc_info is None for record in caplog.records)
+    for leak in ("s3cret-pw", "owner:", "/api/logs", "forbidden-reply-text"):
+        assert leak not in caplog.text
+
+
 # --- connection test ------------------------------------------------------
 
 
@@ -441,11 +856,12 @@ _TEN_SECONDS = {"connect": 10.0, "read": 10.0, "write": 10.0, "pool": 10.0}
         (lambda: client.health(_BASE), {"status": "healthy"}),
         (lambda: client.create_job(_BASE, "https://music.youtube.com/watch?v=a"), {"id": "j"}),
         (lambda: client.list_jobs(_BASE), {"jobs": []}),
+        (lambda: client.read_logs(_BASE), []),
     ],
-    ids=["health", "create_job", "list_jobs"],
+    ids=["health", "create_job", "list_jobs", "read_logs"],
 )
 def test_every_request_has_a_timeout(
-    monkeypatch: pytest.MonkeyPatch, call: Callable[[], object], reply: dict[str, Any]
+    monkeypatch: pytest.MonkeyPatch, call: Callable[[], object], reply: object
 ) -> None:
     seen = _serve(monkeypatch, lambda r: httpx.Response(200, json=reply))
     call()

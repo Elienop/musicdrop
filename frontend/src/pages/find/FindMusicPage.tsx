@@ -31,6 +31,12 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatDuration, plural, SEGMENT_SEP } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import {
+  AlbumTracksButton,
+  AlbumTracksPanel,
+  TRACKS_LINE_CLASS,
+} from "@/pages/find/AlbumTracks";
+import { ExplicitBadge } from "@/pages/find/ExplicitBadge";
 import { LIST_CLASS, ResultsSkeleton } from "@/pages/find/ResultsSkeleton";
 import { YubalDownloads } from "@/pages/find/YubalDownloads";
 
@@ -328,6 +334,7 @@ function AlbumResultRow({
       available
       canAdd={canAdd}
       hintId={hintId}
+      playlistId={album.playlist_id}
     />
   );
 }
@@ -353,6 +360,7 @@ function ResultRow({
   available,
   canAdd,
   hintId,
+  playlistId,
 }: Readonly<{
   cover: string | null;
   title: string;
@@ -364,15 +372,21 @@ function ResultRow({
   available: boolean;
   canAdd: boolean;
   hintId?: string;
+  /** An album's playlist id: the row can open the album's tracks. */
+  playlistId?: string;
 }>) {
   const send = useSendToYubal();
   const inert = send.isPending || send.isSuccess;
+  const [tracksOpen, setTracksOpen] = useState(false);
+  const tracksId = useId();
 
   // The library badge takes a line of its own under the row (owner,
   // 2026-12-08): at 320 px the text column is 105 px and "Other version in
   // library" is 139 px, so on the meta line it was clipped. The line starts
   // where the title starts (px-4 + the 40 px cover + gap-3 = 68 px, `pl-17`)
-  // and may run under Add, which sits beside the lines above.
+  // and may run under Add, which sits beside the lines above. An album's
+  // "Tracks" leads that line, so every album's opens at the same x whether
+  // or not it has a badge; the badge keeps its own id for Add to point at.
   const badgeId = useId();
   const badge = libraryBadge(library);
 
@@ -420,19 +434,27 @@ function ResultRow({
         title={title}
         subtitle={subtitle}
         meta={meta}
-        badge={
-          explicit ? (
-            <Badge variant="secondary">
-              <span aria-hidden="true">E</span>
-              <span className="sr-only">Explicit</span>
-            </Badge>
-          ) : undefined
-        }
+        badge={explicit ? <ExplicitBadge /> : undefined}
         action={action}
       />
-      {badge !== undefined && (
-        <div id={badgeId} className="-mt-2 pr-4 pb-3 pl-17">
-          {badge}
+      {/* Directly under the row it speaks for: above the Tracks line, so it
+          never lands between Tracks and the list that button opens. */}
+      {send.isError && (
+        <p role="alert" className="text-destructive px-4 pb-3 text-sm">
+          {send.error.message}
+        </p>
+      )}
+      {(badge !== undefined || playlistId !== undefined) && (
+        <div className={cn(TRACKS_LINE_CLASS, "-mt-2")}>
+          {playlistId !== undefined && (
+            <AlbumTracksButton
+              albumTitle={title}
+              open={tracksOpen}
+              controls={tracksId}
+              onToggle={() => setTracksOpen((open) => !open)}
+            />
+          )}
+          {badge !== undefined && <span id={badgeId}>{badge}</span>}
         </div>
       )}
       {/* Always mounted, so "Sent" is announced when it lands (the
@@ -440,10 +462,9 @@ function ResultRow({
       {available && (
         <output className="sr-only">{send.isSuccess ? `Sent ${title} to yubal` : ""}</output>
       )}
-      {send.isError && (
-        <p role="alert" className="text-destructive px-4 pb-3 text-sm">
-          {send.error.message}
-        </p>
+      {/* Last, right under the Tracks line whose button opens it. */}
+      {playlistId !== undefined && (
+        <AlbumTracksPanel id={tracksId} open={tracksOpen} playlistId={playlistId} />
       )}
     </li>
   );

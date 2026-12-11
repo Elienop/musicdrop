@@ -45,6 +45,9 @@ class YoutubeMusicAlbum(BaseModel):
     image. ``library`` is null when the album was not checked against the
     library: the whole check did not run, or the album cannot be looked up, as
     when it has no artist.
+
+    ``playlist_id`` is YouTube Music's id for the album's playlist (``OLAK5uy_…``),
+    the one in ``url``: the key of the album's track list.
     """
 
     title: str
@@ -53,6 +56,7 @@ class YoutubeMusicAlbum(BaseModel):
     kind: str | None
     explicit: bool
     thumbnail_url: str | None
+    playlist_id: str
     url: str
     library: LibraryPresence | None
 
@@ -68,3 +72,32 @@ class YoutubeMusicResults(BaseModel):
     songs: list[YoutubeMusicSong]
     albums: list[YoutubeMusicAlbum]
     library_checked: bool
+
+
+class YoutubeMusicAlbumTrack(BaseModel):
+    """One track of an album, as YouTube Music lists it.
+
+    ``number`` is the album's own track number. It is null for a track YouTube
+    Music greys out, which also comes with ``available`` false. ``artists`` are
+    the track's own, or the album's when YouTube Music names none for the track.
+    """
+
+    number: int | None
+    title: str
+    artists: list[str]
+    duration_seconds: int | None
+    explicit: bool
+    available: bool
+
+
+class YoutubeMusicAlbumTracks(BaseModel):
+    """GET /find/youtube-music/albums/{playlist_id}/tracks: one album's tracks, in album order.
+
+    ``artists`` are the album's own, so a row can leave out a track's artists
+    when they are the same. ``duration_seconds`` is the whole album's length,
+    null when no track has one.
+    """
+
+    artists: list[str]
+    duration_seconds: int | None
+    tracks: list[YoutubeMusicAlbumTrack]

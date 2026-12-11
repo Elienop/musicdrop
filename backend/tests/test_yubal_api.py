@@ -221,9 +221,73 @@ def test_list_returns_the_trimmed_jobs(client: TestClient, monkeypatch: pytest.M
                 "audio_bitrate": None,
                 "created_at": "2026-12-07T13:24:32.693758Z",
                 "completed_at": None,
+                "playlist_id": None,
+                "totals": None,
+                # This fake answers every path with the jobs body, which is
+                # not a log: the list still answers, without live tracks.
+                "live": None,
             }
         ]
     }
+
+
+def test_live_carries_only_the_total_titles_artists_and_outcomes(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = "/music/Secret Folder/One.opus"
+
+    def entry(message: str, entry_type: str = "default", **fields: Any) -> dict[str, Any]:
+        return {
+            "timestamp": "12:00:00",
+            "level": "INFO",
+            "message": message,
+            "entry_type": entry_type,
+            **fields,
+        }
+
+    log = [
+        entry("Starting new download", "header", header="New Download"),
+        entry(f"URL: {_LINK}"),
+        entry(
+            "Artist A - One",
+            "progress",
+            event_type="track_download",
+            current=1,
+            total=2,
+            track_title="One",
+            track_artist="Artist A",
+        ),
+        entry("Found lyrics from lrclib for 'One'"),
+        entry(f"Downloaded: '{path}'", "status", status="success", file_path=path),
+        entry(
+            "Artist A - Two",
+            "progress",
+            event_type="track_download",
+            current=2,
+            total=2,
+            track_title="Two",
+            track_artist="Artist A",
+        ),
+    ]
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/logs":
+            return httpx.Response(200, json=log)
+        return httpx.Response(200, json={"jobs": [_job()]})
+
+    _serve(monkeypatch, handle)
+    _configure(client)
+    r = client.get("/api/yubal/jobs")
+    assert r.status_code == 200
+    assert r.json()["jobs"][0]["live"] == {
+        "total": 2,
+        "tracks": [
+            {"title": "One", "artist": "Artist A", "outcome": "downloaded"},
+            {"title": "Two", "artist": "Artist A", "outcome": None},
+        ],
+    }
+    for leak in ("Secret Folder", "Downloaded:", "lrclib", "URL:", "New Download"):
+        assert leak not in r.text
 
 
 def test_list_unconfigured_is_409(client: TestClient) -> None:

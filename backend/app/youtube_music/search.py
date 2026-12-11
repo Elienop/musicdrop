@@ -96,6 +96,11 @@ class _AlbumResult(BaseModel):
 # the last write wins), and ``_send_request`` puts the client's nested
 # ``context`` dict into each body by reference, reading it, never editing it
 # (1.12.4 ``ytmusic.py:166-176,236-237``). So sharing it between threads is safe.
+# The album track list's GET (``get_album_browse_id``) reads the same headers
+# and writes nothing more on the client (``ytmusic.py:253-264``). It does enter
+# ``warnings.catch_warnings()`` on every call (``mixins/browsing.py:514-516``),
+# which swaps the process-wide warning filters and is not thread-safe: two
+# reads at once can leave its DeprecationWarning "ignore" filter in place.
 _build_lock = threading.Lock()
 
 
@@ -110,10 +115,18 @@ def _build_client() -> YTMusic:
     return YTMusic(requests_session=session)
 
 
-def get_client() -> Searcher:
-    """The shared, unauthenticated ytmusicapi client (built on first use)."""
+def shared_client() -> YTMusic:
+    """The one unauthenticated ytmusicapi client (built on first use).
+
+    Shared by the search and the album track list (``app.youtube_music.album``).
+    """
     with _build_lock:
         return _build_client()
+
+
+def get_client() -> Searcher:
+    """The shared client, as the search uses it."""
+    return shared_client()
 
 
 def _names(named: list[_Named] | None) -> list[str]:
@@ -169,6 +182,7 @@ def _album(raw: dict[str, object]) -> YoutubeMusicAlbum | None:
         kind=result.type,
         explicit=bool(result.isExplicit),
         thumbnail_url=_row_thumbnail(result.thumbnails),
+        playlist_id=result.playlistId,
         url=url,
         library=None,
     )

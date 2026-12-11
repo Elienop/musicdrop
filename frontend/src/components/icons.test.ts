@@ -48,6 +48,7 @@ const CONCEPTS = [
   "Resolved",
   "Missing",
   "Folder",
+  "UpNext",
   // Actions
   "Add",
   "Remove",
