@@ -1027,7 +1027,7 @@ describe("An album's tracks", () => {
     await user.click(button);
     const line = await within(panelOf(button)).findByText("YouTube Music lists no tracks.");
     // The closing line's size; its inset needs the panel's container round it.
-    expect(line).toHaveClass("text-xs", "pl-9", "@min-[20rem]/tracks:pl-13");
+    expect(line).toHaveClass("text-xs", "pl-13");
     expect(line.parentElement).toHaveClass("@container/tracks");
   });
 
@@ -1123,7 +1123,7 @@ describe("An album's tracks", () => {
     ]);
   });
 
-  // On the narrowest panels a mark is a glyph; the word stays as its
+  // On a phone's panel a mark is a glyph; the word stays as its
   // accessible text and its tooltip. jsdom has no container queries, so the
   // classes that make the switch are pinned here, and the browser measured it.
   test("each mark has a glyph of its own shape, its word as accessible text, and the word as tooltip", async () => {
@@ -1148,11 +1148,11 @@ describe("An album's tracks", () => {
       const wrapper = glyph.parentElement;
       expect(wrapper).toHaveAttribute("aria-hidden", "true");
       expect(wrapper).toHaveAttribute("title", word);
-      expect(wrapper).toHaveClass("@min-[16.5rem]/tracks:hidden");
+      expect(wrapper).toHaveClass("@min-[21rem]/tracks:hidden");
       // ...and the word beside it is what is read: hidden visually only on
-      // the narrowest panels, seen from 16.5rem up.
+      // a phone's panel, seen from 21rem up.
       const text = within(slot).getByText(word);
-      expect(text).toHaveClass("sr-only", "@min-[16.5rem]/tracks:not-sr-only");
+      expect(text).toHaveClass("sr-only", "@min-[21rem]/tracks:not-sr-only");
       expect(text.closest("[aria-hidden]")).toBeNull();
     });
     // Five marks, five different shapes, not five colours of one.

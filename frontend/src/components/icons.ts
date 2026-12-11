@@ -52,6 +52,7 @@ export {
   ShieldCheckIcon as Resolved,
   MinusIcon as Missing,
   FolderIcon as Folder,
+  HourglassIcon as UpNext,
   // Actions
   PlusIcon as Add,
   TrashIcon as Remove,

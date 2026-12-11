@@ -5,12 +5,12 @@ import {
 } from "@/api/useYubal";
 import {
   type AppIcon,
-  Duration,
   Error as ErrorIcon,
   Expand,
   Folder,
   Spinner,
   Success,
+  UpNext,
 } from "@/components/icons";
 import { ErrorState } from "@/components/system/ErrorState";
 import { PageSkeleton } from "@/components/system/PageSkeleton";
@@ -40,17 +40,18 @@ const MARK_WORDS: Record<TrackMark, string> = {
   up_next: "Up next",
 };
 
-/** The marks as glyphs, for the narrowest panels (owner, 2026-12-10): five
- * SHAPES, so none is told by colour alone. Check and cross are the app's
- * status pair (Success, Error) and the spinner its one spinner; "Already
- * there" is a folder (the file was already in yubal's folder); "Up next" is a
- * clock (waiting its turn). */
+/** The marks as glyphs, for a phone's panel (owner, 2026-12-10): five SHAPES,
+ * so none is told by colour alone. Check and cross are the app's status pair
+ * (Success, Error) and the spinner its one spinner; "Already there" is a
+ * folder (the file was already in yubal's folder); "Up next" is an hourglass
+ * (owner, 2026-12-11: the clock is the app's duration icon and sat right
+ * beside the track's length). */
 const MARK_GLYPHS: Record<TrackMark, AppIcon> = {
   downloaded: Success,
   already_there: Folder,
   failed: ErrorIcon,
   downloading: Spinner,
-  up_next: Duration,
+  up_next: UpNext,
 };
 
 /** Marks for an album yubal is working on: `live` as the last poll left it
@@ -121,18 +122,17 @@ export function AlbumTracksPanel({
   );
 }
 
-/** The panel's own box. A container, because the number column's width is a
- * question about the panel, not the viewport (the Downloads column is 24rem at
- * xl and full width below it). Measured: the panel is 350 px in that column
- * (22rem missed it by 2 px) and about 294 px on a 360 px phone. From 20rem the
- * number column is the cover's
- * 40 px, so the track titles start where the album's title does; below it, 24
- * px, which gives a 320 px phone back 16 px of title. */
+/** The panel's own box. A container, because whether a mark is a glyph or a
+ * word is a question about the panel, not the viewport (the Downloads column is
+ * 24rem at xl and full width below it; see `MarkSlot`). Measured: the panel's
+ * content is 350 px in that column and the page width less 82 px on a phone. */
 const PANEL_CLASS = "@container/tracks px-4 pb-3";
-const NUMBER_CLASS =
-  "text-muted-foreground min-w-6 shrink-0 text-right tabular-nums @min-[20rem]/tracks:min-w-10";
+/** The number column is the cover's 40 px at every width, so a track's title
+ * starts where the album's does (owner, 2026-12-11: line up everywhere; until
+ * then a phone's column was 24 px and its titles sat 16 px to the left). */
+const NUMBER_CLASS = "text-muted-foreground min-w-10 shrink-0 text-right tabular-nums";
 /** The summary line starts under the titles: the number column + gap-3. */
-const UNDER_TITLES_CLASS = "pl-9 @min-[20rem]/tracks:pl-13";
+const UNDER_TITLES_CLASS = "pl-13";
 
 function TrackList({ playlistId, marks }: Readonly<{ playlistId: string; marks?: LiveMarks }>) {
   const query = useYoutubeMusicAlbumTracks(playlistId);
@@ -160,8 +160,8 @@ function TrackList({ playlistId, marks }: Readonly<{ playlistId: string; marks?:
 
   const { tracks, artists, duration_seconds: total } = query.data;
   if (tracks.length === 0) {
-    // The closing line's place and size: the panel's box (whose container the
-    // inset queries) round the line, as when there is a list.
+    // The closing line's place and size: the panel's box round the line, as
+    // when there is a list.
     return (
       <div className={PANEL_CLASS}>
         <p className={cn(UNDER_TITLES_CLASS, "text-muted-foreground text-xs")}>
@@ -270,16 +270,16 @@ function TrackRow({
  * A track's mark, in a slot every row of a marked list has, so a mark arriving
  * on a poll moves no title, no length and no row. Not a live region.
  *
- * Below 16.5rem (264 px) of panel, the mark is a 16 px glyph (owner,
- * 2026-12-10: below about 345 px wide; at 320 px the 80 px word slot left
- * titles about 55 px). Its word stays as the slot's accessible text
- * (`sr-only`) and as the glyph's tooltip. From 16.5rem up, the word shows and
- * the glyph is gone. Both halves are in the DOM at every width; the container
- * query only decides which one is seen. Measured: the panel's content box is
- * the page width less 82 px (main's px-6, the list's border, the panel's
- * px-4), so a phone at 345 px has 263 px (glyphs), at 346 px 264 (words), at
- * 360 px 278 and at 320 px 238. A desktop window with a 15 px scrollbar
- * switches 15 px of window later.
+ * Below 21rem (336 px) of panel, the mark is a 16 px glyph (owner,
+ * 2026-12-11: phones up to about 415 px wide; first ruled 2026-12-10 for below
+ * about 345 px, but the 80 px word slot left a 360 px phone's titles 98 px).
+ * Its word stays as the slot's accessible text (`sr-only`) and as the glyph's
+ * tooltip. From 21rem up, the word shows and the glyph is gone. Both halves
+ * are in the DOM at every width; the container query only decides which one is
+ * seen. Measured: the panel's content box is the page width less 82 px (main's
+ * px-6, the list's border, the panel's px-4), so a phone at 417 px has 335 px
+ * (glyphs) and at 418 px 336 (words); the Downloads column's 350 px is words.
+ * A desktop window with a 15 px scrollbar switches 15 px of window later.
  *
  * The glyph form has no text, so no baseline: the slot is one `text-sm` line
  * (20 px) tall, top-aligned, with the glyph centred in it. The word form goes
@@ -301,7 +301,7 @@ function MarkSlot({ mark }: Readonly<{ mark: TrackMark | null }>) {
       data-slot="track-mark"
       className={cn(
         "flex h-5 w-4 shrink-0 items-center self-start text-xs",
-        "@min-[16.5rem]/tracks:h-auto @min-[16.5rem]/tracks:w-20 @min-[16.5rem]/tracks:self-baseline",
+        "@min-[21rem]/tracks:h-auto @min-[21rem]/tracks:w-20 @min-[21rem]/tracks:self-baseline",
         mark === "downloading" && "text-foreground font-medium",
         mark === "failed" && "text-destructive",
         mark !== "downloading" && mark !== "failed" && "text-muted-foreground",
@@ -312,11 +312,11 @@ function MarkSlot({ mark }: Readonly<{ mark: TrackMark | null }>) {
           <span
             aria-hidden="true"
             title={MARK_WORDS[mark]}
-            className="flex @min-[16.5rem]/tracks:hidden"
+            className="flex @min-[21rem]/tracks:hidden"
           >
             <Glyph className={cn("size-4", mark === "downloading" && "animate-spin")} />
           </span>
-          <span className="sr-only @min-[16.5rem]/tracks:not-sr-only">{MARK_WORDS[mark]}</span>
+          <span className="sr-only @min-[21rem]/tracks:not-sr-only">{MARK_WORDS[mark]}</span>
         </>
       )}
     </span>
