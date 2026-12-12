@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { delay, http, HttpResponse } from "msw";
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 import type { components } from "@/api/schema";
@@ -162,6 +162,13 @@ function PageWithBack() {
   );
 }
 
+/** The page plus a record of every router entry it was shown at: one key per
+ * navigation, so a test can say that nothing navigated. */
+function PageWithEntries({ keys }: Readonly<{ keys: Set<string> }>) {
+  keys.add(useLocation().key);
+  return <FindMusicPage />;
+}
+
 /** Answer each POST to the jobs route; `posts` counts them. */
 function servePosts() {
   const posts: unknown[] = [];
@@ -298,12 +305,67 @@ describe("FindMusicPage", () => {
     const box = screen.getByRole("searchbox", { name: "Search YouTube Music" });
     expect(box).toHaveValue("linger");
 
+    // Typed over the selected query, so the box is never empty on the way.
     const user = userEvent.setup();
-    await user.clear(box);
-    await user.type(box, "royel otis{Enter}");
+    await user.type(box, "royel otis{Enter}", {
+      initialSelectionStart: 0,
+      initialSelectionEnd: "linger".length,
+    });
     await waitFor(() => expect(box).toHaveValue("royel otis"));
     await user.click(screen.getByRole("button", { name: "Back" }));
     await waitFor(() => expect(box).toHaveValue("linger"));
+  });
+
+  test("emptying the box clears the search at once, with no call, and Back returns to it", async () => {
+    const calls = serve();
+    renderWithProviders(<PageWithBack />, { route: "/find?q=linger", path: "/find" });
+    await screen.findByRole("region", { name: "Songs" });
+    const box = screen.getByRole("searchbox", { name: "Search YouTube Music" });
+
+    const user = userEvent.setup();
+    await user.clear(box);
+    expect(screen.queryByRole("region", { name: "Songs" })).not.toBeInTheDocument();
+    expect(screen.getByText("Find songs and albums to download.")).toBeInTheDocument();
+    expect(screen.getByText("YouTube Music", { selector: "p" })).toBeInTheDocument();
+    expect(box).toHaveValue("");
+    expect(box).toHaveFocus();
+
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    await screen.findByRole("region", { name: "Songs" });
+    expect(box).toHaveValue("linger");
+    expect(calls.search).toEqual(["linger"]);
+  });
+
+  test("a box left holding only spaces clears the search too", async () => {
+    serve();
+    renderPage("/find?q=linger");
+    await screen.findByRole("region", { name: "Songs" });
+    const box = screen.getByRole("searchbox", { name: "Search YouTube Music" });
+    fireEvent.change(box, { target: { value: "   " } });
+    expect(screen.queryByRole("region", { name: "Songs" })).not.toBeInTheDocument();
+    expect(screen.getByText("Find songs and albums to download.")).toBeInTheDocument();
+    expect(box).toHaveValue("");
+  });
+
+  test("editing the box without emptying it keeps the results on screen", async () => {
+    serve();
+    renderPage("/find?q=linger");
+    await screen.findByRole("region", { name: "Songs" });
+    const user = userEvent.setup();
+    await user.type(screen.getByRole("searchbox", { name: "Search YouTube Music" }), "{Backspace}");
+    expect(screen.getByRole("searchbox", { name: "Search YouTube Music" })).toHaveValue("linge");
+    expect(screen.getByRole("region", { name: "Songs" })).toBeInTheDocument();
+  });
+
+  test("with no search on screen, typing and emptying the box goes nowhere", async () => {
+    serve();
+    const keys = new Set<string>();
+    renderWithProviders(<PageWithEntries keys={keys} />, { route: "/find", path: "/find" });
+    const user = userEvent.setup();
+    const box = screen.getByRole("searchbox", { name: "Search YouTube Music" });
+    await user.type(box, "a{Backspace}");
+    expect(box).toHaveValue("");
+    expect(keys.size).toBe(1);
   });
 
   test("the box stops at the server's 200-character bound", async () => {
