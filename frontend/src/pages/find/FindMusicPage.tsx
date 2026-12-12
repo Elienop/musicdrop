@@ -66,7 +66,12 @@ function libraryBadge(library: YoutubeMusicSong["library"]) {
  *
  * The query lives in the URL (`?q=`), so a search survives a reload and Back
  * returns to the previous one. It is set on submit only: each search is two
- * YouTube Music calls, about 2 s, so it never runs per keystroke.
+ * YouTube Music calls, about 2 s, so it never runs per keystroke. Emptying the
+ * box takes the query out of the URL at once, which costs no call: the page is
+ * back at its prompt, and Back returns to the search. A search made from the
+ * prompt takes the prompt's place in history, so Back from a search is always
+ * the search before it (or the page before Find music), never an empty prompt
+ * left behind by clearing the box.
  *
  * Search needs nothing set up. Add needs yubal: until its address is saved,
  * Add is disabled, one line says where to set it up, and the Downloads list is
@@ -92,7 +97,11 @@ export function FindMusicPage() {
     // The same query again is a request to run it again (after a failure, say):
     // the URL would not change, so nothing else would.
     if (next === q) void search.refetch();
-    else setSearchParams({ q: next });
+    else setSearchParams({ q: next }, { replace: q === "" });
+  }
+
+  function handleClear() {
+    setSearchParams({});
   }
 
   return (
@@ -140,7 +149,12 @@ export function FindMusicPage() {
         )}
       >
         <div className={cn("flex min-w-0 flex-col gap-6", configured && "xl:contents")}>
-          <SearchForm query={q} busy={search.isFetching} onSearch={handleSearch} />
+          <SearchForm
+            query={q}
+            busy={search.isFetching}
+            onSearch={handleSearch}
+            onClear={handleClear}
+          />
           <div className={cn("min-w-0", configured && "xl:col-start-1 xl:row-start-2")}>
             <YoutubeMusicResults
               q={q}
@@ -161,17 +175,25 @@ export function FindMusicPage() {
 }
 
 /** The search box. Submitting (Enter or the button) is the only thing that
- * searches; an empty box does nothing. When the URL's query changes (Back, a
- * link) the box takes it, so it always shows the query whose results are on
- * screen. That reset happens during render rather than by remounting: a
- * remount on submit would throw keyboard focus off the box. `busy` swaps the
- * button's icon for the spinner while a search runs, a re-run included, whose
- * old results stay on screen meanwhile. */
+ * searches. A box emptied while a search is on screen clears that search
+ * (`onClear`), so an empty box never sits above old results; an empty box with
+ * no search on screen does nothing. When the URL's query changes (Back, a link)
+ * the box takes it, so it always shows the query whose results are on screen.
+ * That reset happens during render rather than by remounting: a remount on
+ * submit would throw keyboard focus off the box. `busy` swaps the button's
+ * icon for the spinner while a search runs, a re-run included, whose old
+ * results stay on screen meanwhile. */
 function SearchForm({
   query,
   busy,
   onSearch,
-}: Readonly<{ query: string; busy: boolean; onSearch: (q: string) => void }>) {
+  onClear,
+}: Readonly<{
+  query: string;
+  busy: boolean;
+  onSearch: (q: string) => void;
+  onClear: () => void;
+}>) {
   const [draft, setDraft] = useState(query);
   const [shownQuery, setShownQuery] = useState(query);
   if (query !== shownQuery) {
@@ -193,7 +215,11 @@ function SearchForm({
         placeholder="Song or album"
         maxLength={MAX_QUERY_LENGTH}
         value={draft}
-        onChange={(e) => setDraft(e.target.value)}
+        onChange={(e) => {
+          const next = e.target.value;
+          setDraft(next);
+          if (query !== "" && next.trim() === "") onClear();
+        }}
       />
       <Button type="submit">
         {busy ? (

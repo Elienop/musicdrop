@@ -976,6 +976,18 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
       on this one.
     - **An album shorter than a minute would close its list with "0m"**: the closing line uses the
       dashboard's duration formatter. Read in code, not seen.
+  - **From the search-box fix and its code seat on `fix/find-search-clear`, 2026-12-12, recorded
+    not built.** Emptying the box now clears the search at once (owner: *"As soon as box is
+    empty"*); what that leaves:
+    - **A letter typed in the instant after the box is emptied may be lost.** react-router applies
+      the address change inside `startTransition` (`node_modules/react-router/dist/development/
+      lib/components.js:159`, 8.5.3), and when it lands the box takes the address's (empty) term,
+      overwriting what was typed meanwhile. Reproduced only in jsdom, with two changes inside one
+      `act`; in a browser the window is one render and was not measured. Fixing it means the box
+      no longer taking the term from the address after its own clear, which is a new mechanism:
+      measure it in a browser first.
+    - **The small x of the search box and Escape were reasoned, not tried.** Both fire `input`,
+      so both should clear the search the same way. The x is not shown by the app's input style.
   - **From the owner's first real download and the seats on `fix/find-keep-failed-marks`,
     2026-12-12, recorded not built.** A finished download now keeps "Failed" on the tracks that
     failed (owner: *"Failed only"*), read from yubal's log; what that leaves:
