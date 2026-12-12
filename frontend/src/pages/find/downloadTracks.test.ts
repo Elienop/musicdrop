@@ -117,6 +117,39 @@ describe("trackMarks", () => {
     ).toEqual(["downloaded", null]);
   });
 
+  describe("a finished download", () => {
+    const FINISHED = { importing: false, finished: true };
+
+    test("keeps only Failed, and nothing is up next whatever total says", () => {
+      expect(
+        trackMarks(
+          album("A", "B", "C", "D", "E"),
+          live(5, ["A", "downloaded"], ["B", "failed"], ["C", "already_there"], ["D", "failed"]),
+          FINISHED,
+        ),
+      ).toEqual([null, "failed", null, "failed", null]);
+    });
+
+    // The match runs on every live track, so a failed track that shares its
+    // title with an earlier downloaded one lands on its own row, not the first.
+    test("a failed track lands on its own row when an earlier one shares its title", () => {
+      expect(
+        trackMarks(
+          album("Intro", "Song", "Intro"),
+          live(3, ["Intro", "downloaded"], ["Song", "downloaded"], ["Intro", "failed"]),
+          FINISHED,
+        ),
+      ).toEqual([null, null, "failed"]);
+    });
+
+    test("with nothing failed, or no live, the list has no marks at all", () => {
+      expect(
+        trackMarks(album("A", "B"), live(2, ["A", "downloaded"], ["B", "already_there"]), FINISHED),
+      ).toBeNull();
+      expect(trackMarks(album("A", "B"), null, FINISHED)).toBeNull();
+    });
+  });
+
   test("nothing is up next once yubal has started every track it said it would", () => {
     // YouTube Music lists three; yubal downloads two.
     expect(

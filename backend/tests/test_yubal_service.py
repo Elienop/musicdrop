@@ -569,7 +569,7 @@ def test_the_downloading_job_lists_the_tracks_yubal_started(
             YubalLiveTrack(title="Four", artist="Artist A", outcome=None),
         ],
     )
-    # A finished download shows yubal's totals, never per-track marks.
+    # A finished download yubal counted no failed track in shows totals only.
     assert _live_of(listed, "done") is None
     assert [r.url.path for r in seen] == ["/api/jobs", "/api/logs"]
 
@@ -697,6 +697,317 @@ def test_a_started_track_without_a_title_leaves_live_null(
     _serve_yubal(monkeypatch, [_active()], [*_download_header(_URL), started])
     (job,) = service.list_jobs(_configured())
     assert job.live is None
+
+
+# --- live: a finished download that failed a track ---------------------------
+
+#: Stand-in for yubal's failure reason, which must never reach the page.
+_REASON = "HTTP Error 403: Forbidden"
+
+
+def _failed_summary(*titles: str) -> list[dict[str, Any]]:
+    """yubal's "Failed Downloads" block (``playlist_download_service.py:425-446``)."""
+    word = "track" if len(titles) == 1 else "tracks"
+    header = f"Failed Downloads ({len(titles)} {word})"
+    return [
+        _entry(header, "header", level="WARNING", header=header),
+        *(
+            _entry(
+                f"Artist A - {title}: {_REASON}",
+                "status",
+                level="WARNING",
+                status="failed",
+                track_title=title,
+                track_artist="Artist A",
+            )
+            for title in titles
+        ),
+    ]
+
+
+def _closed_download(url: str, *tracks: tuple[str, str]) -> list[dict[str, Any]]:
+    """One whole download of ``url``: each ``(title, status)`` track, then yubal's closing lines.
+
+    ``status`` is the file line's (``success``, ``skipped``) or ``failed`` for none.
+    """
+    lines = _download_header(url)
+    failed: list[str] = []
+    for number, (title, status) in enumerate(tracks, 1):
+        lines.append(_start(number, len(tracks), title))
+        if status == "failed":
+            lines.append(_entry(f"Track '{title}' failed: {_REASON}", level="ERROR"))
+            failed.append(title)
+        else:
+            lines.append(_wrote(status, title))
+    lines.append(_stats_line())
+    lines.append(_entry("Saving cover", "phase", phase="composing", phase_num=3))
+    if failed:
+        lines.extend(_failed_summary(*failed))
+    lines.append(_entry("Album download complete", "status", status="success"))
+    return lines
+
+
+def _finished(success: int, failed: int, file_exists: int = 0, **overrides: Any) -> dict[str, Any]:
+    reasons = {"file_exists": file_exists} if file_exists else {}
+    stats = {"success": success, "failed": failed, "skipped_by_reason": reasons}
+    return _job(download_stats=stats, **overrides)
+
+
+def _track(title: str, outcome: str | None) -> YubalLiveTrack:
+    return YubalLiveTrack.model_validate({"title": title, "artist": "Artist A", "outcome": outcome})
+
+
+def test_a_finished_download_keeps_its_marks_in_the_shape_yubal_writes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Measured on the owner's yubal v0.10.0, 2026-12-12: track 1 retried and
+    # failed with no file line, the rest downloaded, then the loop's stats, the
+    # cover and ReplayGain phases, the "Failed Downloads" block naming track 1
+    # again, and the closing line.
+    log = [
+        *_download_header(_URL),
+        _start(1, 3, "Overture"),
+        _entry("Transient error (attempt 1/4), retrying", level="WARNING"),
+        _entry("Transient error (attempt 2/4), retrying", level="WARNING"),
+        _entry(f"Failed to download after 4 attempts: {_REASON}", level="ERROR"),
+        _entry(f"Track 'Overture' failed: {_REASON}", level="ERROR"),
+        _start(2, 3, "Sarajevo"),
+        _entry("Found lyrics from lrclib for 'Sarajevo'"),
+        _wrote("success", "Sarajevo"),
+        _start(3, 3, "I Am"),
+        _wrote("success", "I Am"),
+        _stats_line(),
+        _entry("Saving cover", "phase", phase="composing", phase_num=3),
+        _entry("Applying ReplayGain to 2 file(s)", "phase", phase="normalizing", phase_num=4),
+        *_failed_summary("Overture"),
+        _entry("Album download complete", "status", status="success"),
+    ]
+    seen = _serve_yubal(monkeypatch, [_finished(2, 1)], log)
+    (job,) = service.list_jobs(_configured())
+    assert job.live == YubalLive(
+        total=3,
+        tracks=[
+            _track("Overture", "failed"),
+            _track("Sarajevo", "downloaded"),
+            _track("I Am", "downloaded"),
+        ],
+    )
+    assert [r.url.path for r in seen] == ["/api/jobs", "/api/logs"]
+
+
+@pytest.mark.parametrize(
+    "job",
+    [
+        _finished(2, 0),
+        _finished(0, 0, file_exists=2),
+        _job(download_stats=None),
+        # Only a completed job keeps marks; yubal sets counts on no other
+        # (``services/job_executor.py:257-263``).
+        _finished(1, 1, status="failed"),
+        _finished(1, 1, status="cancelled"),
+    ],
+    ids=["no-failed", "all-already-there", "no-counts", "status-failed", "status-cancelled"],
+)
+def test_a_finished_download_without_a_failed_track_reads_no_log(
+    monkeypatch: pytest.MonkeyPatch, job: dict[str, Any]
+) -> None:
+    log = _closed_download(_URL, ("One", "failed"), ("Two", "success"))
+    seen = _serve_yubal(monkeypatch, [job], log)
+    (listed,) = service.list_jobs(_configured())
+    assert listed.live is None
+    assert [r.url.path for r in seen] == ["/api/jobs"]
+
+
+def test_a_finished_download_keeps_its_marks_after_later_downloads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    log = [
+        *_closed_download(_URL, ("One", "failed"), ("Two", "skipped"), ("Three", "success")),
+        *_closed_download(_OTHER_URL, ("Elsewhere", "success")),
+        # A link that only starts with this job's, with the same counts: not its.
+        *_closed_download(_URL + "x", ("X1", "failed"), ("X2", "skipped"), ("X3", "success")),
+    ]
+    _serve_yubal(monkeypatch, [_finished(1, 1, file_exists=1)], log)
+    (job,) = service.list_jobs(_configured())
+    assert job.live == YubalLive(
+        total=3,
+        tracks=[
+            _track("One", "failed"),
+            _track("Two", "already_there"),
+            _track("Three", "downloaded"),
+        ],
+    )
+
+
+def test_the_same_link_twice_gives_each_job_the_run_that_matches_its_counts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Sending an album again after a failure is the natural thing to do, so the
+    # log holds two downloads of one link. Each job's counts pick its own.
+    log = [
+        *_closed_download(_URL, ("One", "failed"), ("Two", "success")),
+        *_closed_download(_URL, ("One", "failed"), ("Two", "skipped")),
+    ]
+    jobs = [
+        _finished(1, 1, id="first", created_at="2026-12-04T10:00:00Z"),
+        _finished(0, 1, file_exists=1, id="again", created_at="2026-12-05T10:00:00Z"),
+    ]
+    seen = _serve_yubal(monkeypatch, jobs, log)
+    listed = service.list_jobs(_configured())
+    assert _live_of(listed, "first") == YubalLive(
+        total=2, tracks=[_track("One", "failed"), _track("Two", "downloaded")]
+    )
+    assert _live_of(listed, "again") == YubalLive(
+        total=2, tracks=[_track("One", "failed"), _track("Two", "already_there")]
+    )
+    assert [r.url.path for r in seen] == ["/api/jobs", "/api/logs"]
+
+
+def test_two_runs_with_the_same_counts_give_the_latest_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The log cannot tell two runs of one link with the same counts apart. The
+    # latest is the newest job's own; an older job of that link would show it too.
+    log = [
+        *_closed_download(_URL, ("One", "failed"), ("Two", "success")),
+        *_closed_download(_URL, ("One", "success"), ("Two", "failed")),
+    ]
+    _serve_yubal(monkeypatch, [_finished(1, 1)], log)
+    (job,) = service.list_jobs(_configured())
+    assert job.live == YubalLive(
+        total=2, tracks=[_track("One", "downloaded"), _track("Two", "failed")]
+    )
+
+
+@pytest.mark.parametrize(
+    ("job", "log"),
+    [
+        # yubal counted two downloaded; the log's run downloaded one.
+        (_finished(2, 1), _closed_download(_URL, ("One", "failed"), ("Two", "success"))),
+        # yubal counted two failed.
+        (_finished(1, 2), _closed_download(_URL, ("One", "failed"), ("Two", "success"))),
+        # yubal counted a third track, already there; the run has no such track.
+        # Only that count differs.
+        (
+            _finished(1, 1, file_exists=1),
+            _closed_download(_URL, ("One", "failed"), ("Two", "success")),
+        ),
+        # A run cut off while on its third track (the next download starts):
+        # the two tracks it ended agree with the counts, the open one does not.
+        (
+            _finished(1, 1),
+            [
+                *_download_header(_URL),
+                _start(1, 3, "One"),
+                _start(2, 3, "Two"),
+                _wrote("success", "Two"),
+                _start(3, 3, "Three"),
+                *_closed_download(_OTHER_URL, ("Elsewhere", "success")),
+            ],
+        ),
+    ],
+    ids=["downloaded-differs", "failed-differs", "already-there-differs", "cut-off-run"],
+)
+def test_a_finished_download_whose_counts_disagree_with_the_log_has_no_marks(
+    monkeypatch: pytest.MonkeyPatch, job: dict[str, Any], log: list[dict[str, Any]]
+) -> None:
+    _serve_yubal(monkeypatch, [job], log)
+    (listed,) = service.list_jobs(_configured())
+    assert listed.live is None
+
+
+@pytest.mark.parametrize(
+    "log",
+    [
+        # The whole download rolled out of yubal's 500-entry buffer.
+        _closed_download(_OTHER_URL, ("Elsewhere", "success")),
+        # Its start rolled out: the tracks are there, its URL line is not.
+        _closed_download(_URL, ("One", "failed"), ("Two", "success"))[2:],
+        [],
+        # A track line without a title: that download is not read. (The guard
+        # itself is pinned on the active path; here the counts would disagree too.)
+        [
+            {**entry, "track_title": None} if entry.get("event_type") else entry
+            for entry in _closed_download(_URL, ("One", "failed"), ("Two", "success"))
+        ],
+    ],
+    ids=["rolled-out", "start-rolled-out", "empty-log", "untitled-track"],
+)
+def test_a_finished_download_the_log_cannot_place_has_no_marks(
+    monkeypatch: pytest.MonkeyPatch, log: list[dict[str, Any]]
+) -> None:
+    _serve_yubal(monkeypatch, [_finished(1, 1)], log)
+    (job,) = service.list_jobs(_configured())
+    assert job.live is None
+
+
+@pytest.mark.parametrize(
+    "logs",
+    [lambda r: httpx.Response(500, text="Traceback: boom"), lambda r: _refuse(r)],
+    ids=["500", "unreachable"],
+)
+def test_a_finished_download_with_an_unreadable_log_still_lists(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, logs: Handler
+) -> None:
+    caplog.set_level(logging.DEBUG, logger="app.yubal")
+    seen = _serve_yubal(monkeypatch, [_finished(1, 1)], logs)
+    (job,) = service.list_jobs(_configured())
+    assert job.live is None
+    assert job.totals == YubalTotals(downloaded=1, already_there=0, skipped=0, failed=1)
+    assert [r.url.path for r in seen] == ["/api/jobs", "/api/logs"]
+    (record,) = caplog.records
+    assert record.levelno == logging.DEBUG
+
+
+def test_one_log_read_serves_the_active_job_and_a_finished_one_of_the_same_link(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The album failed a track, and the owner sent it again: the new run is
+    # the active job's (the last URL line), the earlier one the finished job's.
+    log = [
+        *_closed_download(_URL, ("One", "failed"), ("Two", "success")),
+        *_download_header(_URL),
+        _start(1, 2, "One"),
+        _wrote("success", "One"),
+        _start(2, 2, "Two"),
+    ]
+    jobs = [
+        _finished(1, 1, id="done", created_at="2026-12-04T10:00:00Z"),
+        _active(id="now"),
+    ]
+    seen = _serve_yubal(monkeypatch, jobs, log)
+    listed = service.list_jobs(_configured())
+    assert _live_of(listed, "done") == YubalLive(
+        total=2, tracks=[_track("One", "failed"), _track("Two", "downloaded")]
+    )
+    assert _live_of(listed, "now") == YubalLive(
+        total=2, tracks=[_track("One", "downloaded"), _track("Two", None)]
+    )
+    assert [r.url.path for r in seen] == ["/api/jobs", "/api/logs"]
+
+
+def test_one_log_read_serves_the_active_job_and_finished_ones_of_other_links(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    log = [
+        *_closed_download(_URL, ("One", "failed"), ("Two", "success")),
+        *_closed_download(_OTHER_URL, ("Elsewhere", "failed")),
+        *_download_header(_URL + "x"),
+        _start(1, 1, "Now"),
+    ]
+    jobs = [
+        _finished(1, 1, id="done", created_at="2026-12-04T10:00:00Z"),
+        _finished(0, 1, id="other", url=_OTHER_URL, created_at="2026-12-05T10:00:00Z"),
+        _active(id="now", url=_URL + "x"),
+    ]
+    seen = _serve_yubal(monkeypatch, jobs, log)
+    listed = service.list_jobs(_configured())
+    assert _live_of(listed, "done") == YubalLive(
+        total=2, tracks=[_track("One", "failed"), _track("Two", "downloaded")]
+    )
+    assert _live_of(listed, "other") == YubalLive(total=1, tracks=[_track("Elsewhere", "failed")])
+    assert _live_of(listed, "now") == YubalLive(total=1, tracks=[_track("Now", None)])
+    assert [r.url.path for r in seen] == ["/api/jobs", "/api/logs"]
 
 
 def _refuse(request: httpx.Request) -> httpx.Response:

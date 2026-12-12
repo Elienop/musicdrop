@@ -20,12 +20,12 @@ from app.models.yubal import YubalConnection, YubalJob, YubalJobStatus, YubalLiv
 from app.yubal import client as client  # explicit re-export: the patchable seam
 from app.yubal.config import YubalConfig
 from app.yubal.errors import YubalError, YubalNotConfigured
-from app.yubal.live import live_tracks
+from app.yubal.live import finished_tracks, live_tracks
 
 logger = logging.getLogger(__name__)
 
-#: The statuses yubal can be working through a download's tracks in: ``live``
-#: is read only for these, so a list with none makes its one request.
+#: The statuses yubal can be working through a download's tracks in: the one
+#: job in one of these gets the download yubal is on as its ``live``.
 #: ``fetching_info`` is one: yubal moves a job to ``downloading`` only through
 #: the progress its downloader yields (``sync_service.py:389-390, 415-431``),
 #: and the first is yielded once track 1 has ended (v0.10.0
@@ -112,8 +112,10 @@ def list_jobs(config: YubalConfig) -> list[YubalJob]:
     except (httpx.HTTPError, httpx.InvalidURL) as exc:
         raise YubalError(_failure_line(exc)) from exc
     active = _the_active_job(jobs)
-    live = None if active is None else _read_live(base_url, active)
-    trimmed = [_trim(job, live if job is active else None) for job in jobs]
+    # One log read serves every job that gets ``live``, and none is made when no job can.
+    wanted = active is not None or any(_failed_totals(job) is not None for job in jobs)
+    entries = _read_log(base_url) if wanted else None
+    trimmed = [_trim(job, _live(job, active, entries)) for job in jobs]
     # Sort on the epoch seconds, not the datetimes: comparing a naive
     # ``created_at`` with a timezone-aware one raises TypeError, past every
     # except arm above. A genuine yubal sends ``Z`` times; a broken or hostile
@@ -132,10 +134,33 @@ def _the_active_job(jobs: list[client.Job]) -> client.Job | None:
     return active[0] if len(active) == 1 else None
 
 
-def _read_live(base_url: str, job: client.Job) -> YubalLive | None:
-    """What yubal's log says about ``job``; None whenever the log cannot be read."""
+def _failed_totals(job: client.Job) -> YubalTotals | None:
+    """yubal's totals for a completed job that failed a track; None for any other job.
+
+    Such a job keeps its marks, so the page can say which tracks failed.
+    """
+    totals = _totals(job.download_stats)
+    if job.status != "completed" or totals is None or totals.failed == 0:
+        return None
+    return totals
+
+
+def _live(
+    job: client.Job, active: client.Job | None, entries: list[client.LogEntry] | None
+) -> YubalLive | None:
+    """What yubal's log says about ``job``'s tracks; None if it cannot say."""
+    if entries is None:
+        return None
+    if job is active:
+        return live_tracks(entries, job.url)
+    totals = _failed_totals(job)
+    return None if totals is None else finished_tracks(entries, job.url, totals)
+
+
+def _read_log(base_url: str) -> list[client.LogEntry] | None:
+    """yubal's log; None whenever it cannot be read."""
     try:
-        entries = client.read_logs(base_url)
+        return client.read_logs(base_url)
     except (httpx.HTTPError, ValueError) as exc:
         # No ``httpx.InvalidURL``: the same base URL has just built
         # ``/api/jobs`` in ``list_jobs``, so building ``/api/logs`` cannot fail
@@ -147,7 +172,6 @@ def _read_live(base_url: str, job: client.Job) -> YubalLive | None:
         # in the saved base URL, and a ValidationError's quotes yubal's reply.
         logger.debug("yubal's log could not be read (%s); no live tracks", type(exc).__name__)
         return None
-    return live_tracks(entries, job.url)
 
 
 def _totals(stats: client.PhaseStats | None) -> YubalTotals | None:

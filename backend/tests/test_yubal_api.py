@@ -231,43 +231,40 @@ def test_list_returns_the_trimmed_jobs(client: TestClient, monkeypatch: pytest.M
     }
 
 
+def _entry(message: str, entry_type: str = "default", **fields: Any) -> dict[str, Any]:
+    """One yubal ``LogEntry`` as ``GET /api/logs`` serves it."""
+    return {
+        "timestamp": "12:00:00",
+        "level": "INFO",
+        "message": message,
+        "entry_type": entry_type,
+        **fields,
+    }
+
+
+def _started(current: int, total: int, title: str) -> dict[str, Any]:
+    return _entry(
+        f"Artist A - {title}",
+        "progress",
+        event_type="track_download",
+        current=current,
+        total=total,
+        track_title=title,
+        track_artist="Artist A",
+    )
+
+
 def test_live_carries_only_the_total_titles_artists_and_outcomes(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     path = "/music/Secret Folder/One.opus"
-
-    def entry(message: str, entry_type: str = "default", **fields: Any) -> dict[str, Any]:
-        return {
-            "timestamp": "12:00:00",
-            "level": "INFO",
-            "message": message,
-            "entry_type": entry_type,
-            **fields,
-        }
-
     log = [
-        entry("Starting new download", "header", header="New Download"),
-        entry(f"URL: {_LINK}"),
-        entry(
-            "Artist A - One",
-            "progress",
-            event_type="track_download",
-            current=1,
-            total=2,
-            track_title="One",
-            track_artist="Artist A",
-        ),
-        entry("Found lyrics from lrclib for 'One'"),
-        entry(f"Downloaded: '{path}'", "status", status="success", file_path=path),
-        entry(
-            "Artist A - Two",
-            "progress",
-            event_type="track_download",
-            current=2,
-            total=2,
-            track_title="Two",
-            track_artist="Artist A",
-        ),
+        _entry("Starting new download", "header", header="New Download"),
+        _entry(f"URL: {_LINK}"),
+        _started(1, 2, "One"),
+        _entry("Found lyrics from lrclib for 'One'"),
+        _entry(f"Downloaded: '{path}'", "status", status="success", file_path=path),
+        _started(2, 2, "Two"),
     ]
 
     def handle(request: httpx.Request) -> httpx.Response:
@@ -287,6 +284,52 @@ def test_live_carries_only_the_total_titles_artists_and_outcomes(
         ],
     }
     for leak in ("Secret Folder", "Downloaded:", "lrclib", "URL:", "New Download"):
+        assert leak not in r.text
+
+
+def test_a_finished_download_keeps_its_failed_track_but_never_the_reason(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = "/music/Secret Folder/Two.opus"
+    reason = "unable to download video data: HTTP Error 403: Forbidden"
+    log = [
+        _entry("Starting new download", "header", header="New Download"),
+        _entry(f"URL: {_LINK}"),
+        _started(1, 2, "One"),
+        _entry(f"Track 'One' failed: {reason}", level="ERROR"),
+        _started(2, 2, "Two"),
+        _entry(f"Downloaded: '{path}'", "status", status="success", file_path=path),
+        _entry("Downloads complete", "stats", stats={"success": 1, "failed": 1}),
+        _entry("Failed Downloads (1 track)", "header", header="Failed Downloads (1 track)"),
+        _entry(
+            f"Artist A - One: {reason}",
+            "status",
+            status="failed",
+            track_title="One",
+            track_artist="Artist A",
+        ),
+        _entry("Album download complete", "status", status="success"),
+    ]
+    stats = {"success": 1, "failed": 1, "skipped_by_reason": {}}
+    finished = _job(status="completed", progress=100.0, download_stats=stats)
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/logs":
+            return httpx.Response(200, json=log)
+        return httpx.Response(200, json={"jobs": [finished]})
+
+    _serve(monkeypatch, handle)
+    _configure(client)
+    r = client.get("/api/yubal/jobs")
+    assert r.status_code == 200
+    assert r.json()["jobs"][0]["live"] == {
+        "total": 2,
+        "tracks": [
+            {"title": "One", "artist": "Artist A", "outcome": "failed"},
+            {"title": "Two", "artist": "Artist A", "outcome": "downloaded"},
+        ],
+    }
+    for leak in ("403", "Forbidden", "Secret Folder", "Failed Downloads", "URL:"):
         assert leak not in r.text
 
 

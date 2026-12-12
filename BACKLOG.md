@@ -901,7 +901,18 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
       default, so `[{},{},…]` parses: measured by the security seat, 0.6 MB of it became about 114 MB
       of objects (189 times) and held the GIL for 122 ms, against 8 times for `/api/jobs`. A genuine
       full buffer is about 195 KB (500 entries, yubal v0.10.0 `services/log_buffer.py:37`), so size
-      the `/api/logs` cap from that, not from the jobs list's.
+      the `/api/logs` cap from that, not from the jobs list's. **A byte cap does not bound the
+      work since 2026-12-12:** the log is walked once per completed job with a failed track
+      (`finished_tracks`, `app/yubal/live.py`), so the cost is jobs times log lines. Measured by the
+      security seat with every job on one link and bare `URL:` lines: 200 jobs by 500 lines (yubal's
+      own limits, `job_store.py:42`, `log_buffer.py:37`) about 155 ms against 1 ms before; 1,000 by
+      5,000 (0.55 MB) 7.7 s; 4,000 by 20,000 (2.2 MB) 123 s, and during such a request every other
+      route's round trip went from 0.3 ms to about 10 ms. Only whoever controls the replies at the
+      saved address can send that: a genuine yubal measured 6 to 9 ms at worst. Fix shape (seat,
+      30,000 random cases against the shipped function, 0 disagreements): walk each download once
+      per request and keep the latest per link and counts, then look each job up; 0.8 ms in place
+      of 155. Not taken: it reshapes code three seats had just read, for a server the operator
+      chose.
     - **Sending the link yubal downloaded last gets the previous run's `live` for one poll.** yubal's
       log has no job id and no date, so a download is found by the last `URL:` line, and "last" means
       yubal's most recent download of that link, however old. yubal sets `fetching_info` before it
@@ -921,7 +932,7 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     - **A yubal log that stays unreadable is silent.** The page polls every 2 s while a download
       runs, so the failure is logged at DEBUG only. If a newer yubal changes its log's shape, the
       marks simply stop and nothing at the shipped log level says why. A log-once would be a new
-      mechanism.
+      mechanism. Since 2026-12-12 a finished download's "Failed" marks stop the same silent way.
     - **The log read shares yubal's 10 s timeout.** A yubal that answers `/api/jobs` but hangs on
       `/api/logs` makes each poll wait up to 10 s longer (measured by the security seat: the list
       came back after 10.0 s with `live` null). One process serves both routes, so only a broken
@@ -929,6 +940,10 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
       phase, not a deadline, so a reply that trickles a byte at a time is not bounded at all
       (final security seat: a 6-byte reply at one byte per 0.4 s outlasted a 0.5 s timeout). The
       cure is the deadline in the size-cap item above. `/api/jobs` has always had the same hole.
+      **Wider since 2026-12-12:** the log is also read on every list request while a completed job
+      with a failed track sits in yubal's list (until yubal restarts), so a yubal that hangs on
+      `/api/logs` slows every load and refocus of Find music, not only a running download
+      (security seat: an idle list read with a 1 s log took 1.00 s, against 0.00 s before).
     - **Two WARNING lines can still quote yubal's reply.** `service.list_jobs` and `service.send` log
       a reply that did not validate with its traceback, and a `ValidationError`'s text carries
       fragments of what yubal sent. They fire once per failed read, not on every poll, and were there
@@ -961,6 +976,40 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
       on this one.
     - **An album shorter than a minute would close its list with "0m"**: the closing line uses the
       dashboard's duration formatter. Read in code, not seen.
+  - **From the owner's first real download and the seats on `fix/find-keep-failed-marks`,
+    2026-12-12, recorded not built.** A finished download now keeps "Failed" on the tracks that
+    failed (owner: *"Failed only"*), read from yubal's log; what that leaves:
+    - **The marks last only as long as yubal's log holds the download.** 500 entries, in memory.
+      Measured on the owner's yubal: 176 entries held 7 downloads (29 tracks) and a 15-track album
+      took 59, so a failed album keeps its marks for roughly the next 8 albums, and loses them when
+      yubal restarts. Then the list shows totals only and no line says the track is no longer
+      known (UI seat: with the list open and another download polling, "Failed" vanished on the
+      next poll). A line for it, or MusicDrop remembering the titles, would each be a new mechanism.
+    - **Two runs of one link with the same counts both show the later run's marks.** yubal's log
+      names no job, so a download in it is a finished job's when its outcomes equal the job's own
+      counts, latest first. Sending an album again after a failure gives different counts (files on
+      disk count as already there), so it takes two runs that downloaded, skipped and failed the
+      same numbers; then the older row may name the wrong track. It starts as soon as the later
+      run's tracks have all ended, before yubal completes it, and it also means an older job whose
+      own run has rolled out of the log can show a later same-count run's marks instead of none
+      (code seat, run through `service.list_jobs`). Telling them apart needs the log's clock against
+      the job's `started_at`, as in the same-link item above.
+    - **Closed, a row with a failed track looks like a clean one** (UI seat). "Done" and
+      "14 downloaded · 1 failed" are the grey of "8 downloaded" on the row below; the red mark is a
+      tap away, and the row's live region says only "Done". Smallest change: the "N failed" count in
+      the mark's red (`text-destructive`). `totalsLine` returns one joined string, so that needs an
+      element per count. Opening the list by itself was weighed and not wanted: a 15-track list is
+      549 px and would reopen on every visit.
+    - **Only an album has a track list, so a failed track in a playlist is never named.** The
+      backend reads the log for any completed job with a failed track; the page has a list to mark
+      only for an album with an `OLAK5uy_…` id. Naming the failed titles beside the totals would
+      cover every kind; a new line on the row.
+    - **The failure reason stays in yubal.** yubal's log says why (the owner's was YouTube answering
+      HTTP 403 four times); MusicDrop passes on titles, artists and outcomes only, on purpose: the
+      reason is yt-dlp's raw text, with video ids in it.
+    - **A broken yubal's untitled track line nulls one download, not the log.** If a job's own run
+      has such a line and an older run of the link has the same counts, the job shows the older
+      run's marks (code seat). A genuine yubal always names the track (`download_service.py:457-468`).
 
 - ~~**Medium: a share-restricted Plex account fails the whole playlist sync instead of getting the
   tracks it can see**~~ — **CLOSED 2026-12-07 on `fix/plex-restricted-account-sync`.** Each target

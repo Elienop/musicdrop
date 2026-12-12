@@ -1,7 +1,8 @@
 import type { YoutubeMusicAlbumTrack, YubalLive, YubalTotals } from "@/api/useYubal";
 import { SEGMENT_SEP } from "@/lib/format";
 
-/** What an album track shows while yubal works on the album. `null` is no mark. */
+/** What an album track shows while yubal works on the album, or, once it has
+ * completed it, for a track that failed. `null` is no mark. */
 export type TrackMark = "downloaded" | "already_there" | "failed" | "downloading" | "up_next";
 
 /**
@@ -26,14 +27,20 @@ export type TrackMark = "downloaded" | "already_there" | "failed" | "downloading
  * matched nothing, the track after the last match may be the very one being
  * downloaded under another title, so no row reads "Up next".
  * `live: null` (the log could not be read) marks nothing.
+ *
+ * A `finished` download (yubal completed it) keeps only "Failed", so the one
+ * problem stands out (owner, 2026-12-12); nothing is up next. Every live track
+ * is still matched, so a failed one lands on its own row. With no "Failed" to
+ * show (or no `live`), the result is `null`: the list has no marks and no
+ * empty mark column.
  */
 export function trackMarks(
   tracks: readonly Pick<YoutubeMusicAlbumTrack, "title" | "available">[],
   live: YubalLive | null,
-  { importing }: Readonly<{ importing: boolean }>,
-): (TrackMark | null)[] {
+  { importing, finished = false }: Readonly<{ importing: boolean; finished?: boolean }>,
+): (TrackMark | null)[] | null {
   const marks: (TrackMark | null)[] = tracks.map(() => null);
-  if (live === null) return marks;
+  if (live === null) return finished ? null : marks;
 
   let from = 0;
   let lastMatched = false;
@@ -45,6 +52,10 @@ export function trackMarks(
     if (at === -1) continue;
     marks[at] = started.outcome ?? "downloading";
     from = at + 1;
+  }
+
+  if (finished) {
+    return marks.includes("failed") ? marks.map((mark) => (mark === "failed" ? mark : null)) : null;
   }
 
   const allStarted = live.total !== null && live.tracks.length >= live.total;

@@ -1334,7 +1334,8 @@ describe("An album's tracks", () => {
       jobs: [
         job({
           totals: { downloaded: 8, already_there: 2, skipped: 0, failed: 1 },
-          // Even were `live` still there: a finished download has no marks.
+          // `live` still there, with nothing failed: a finished download keeps
+          // only "Failed" marks, so this one has none.
           live: {
             total: 3,
             tracks: [{ title: "Fried Rice", artist: "Royel Otis", outcome: "downloaded" }],
@@ -1356,6 +1357,107 @@ describe("An album's tracks", () => {
     await within(panel).findByText("Fried Rice");
     expect(markWords(panel)).toEqual([]);
     expect(panel).not.toHaveTextContent("Downloaded");
+  });
+
+  test("a finished download keeps Failed on the tracks that failed, and no other mark", async () => {
+    serve({
+      tracks: albumTracks(SIX_TRACKS),
+      jobs: [
+        job({
+          totals: { downloaded: 1, already_there: 1, skipped: 0, failed: 2 },
+          // Four of six started: an active download would have one up next.
+          live: {
+            total: 6,
+            tracks: [
+              { title: "Fried Rice", artist: "Royel Otis", outcome: "downloaded" },
+              { title: "Sonic Blue", artist: "Royel Otis", outcome: "failed" },
+              { title: "Heading for the Door", artist: "Royel Otis", outcome: "already_there" },
+              { title: "Foam", artist: "Royel Otis", outcome: "failed" },
+            ],
+          },
+        }),
+      ],
+    });
+    renderPage();
+    const row = await downloadRow();
+    // The row is a finished one's, as without `live`.
+    expect(within(row).getByRole("status")).toHaveTextContent(/^Pratts & Pain: Done$/);
+    expect(within(row).queryByRole("progressbar")).not.toBeInTheDocument();
+    expect(within(row).queryByText(/^Track \d+ of \d+$/)).not.toBeInTheDocument();
+    expect(within(row).getByText("1 downloaded · 1 already there · 2 failed")).toBeInTheDocument();
+
+    const user = userEvent.setup();
+    const button = within(row).getByRole("button", { name: "Tracks on Pratts & Pain" });
+    await user.click(button);
+    const panel = panelOf(button);
+    await within(panel).findByText("Oysters");
+    // A finished list gets no more marks, so only the failed rows have a slot
+    // and the other titles keep the full width.
+    expect(markWords(panel)).toEqual(["Failed", "Failed"]);
+    const slots = panel.querySelectorAll<HTMLElement>("[data-slot='track-mark']");
+    expect(slots[0].closest("li")).toHaveTextContent("Sonic Blue");
+    expect(slots[1].closest("li")).toHaveTextContent("Foam");
+    // The active list's Failed mark: its glyph, its word read, its colour.
+    const slot = slots[0];
+    expect(slot).toHaveClass("text-destructive");
+    expect(slot.querySelector("[aria-hidden='true']")).toHaveAttribute("title", "Failed");
+    expect(within(slot).getByText("Failed")).toHaveClass("sr-only", "@min-[21rem]/tracks:not-sr-only");
+  });
+
+  test("a finished download with nothing failed, or no live, has no marks", async () => {
+    serve({
+      jobs: [
+        job({
+          live: {
+            total: 3,
+            tracks: [
+              { title: "Fried Rice", artist: "Royel Otis", outcome: "downloaded" },
+              { title: "Sonic Blue", artist: "Royel Otis", outcome: "already_there" },
+              { title: "Kool Aid", artist: "Royel Otis", outcome: "downloaded" },
+            ],
+          },
+        }),
+        job({ id: "8f8a3c2e-1111-4a4a-9b9b-000000000043", live: null }),
+      ],
+    });
+    renderPage();
+    const downloads = await screen.findByRole("region", { name: "Downloads" });
+    await within(downloads).findAllByRole("listitem");
+    const user = userEvent.setup();
+    const buttons = within(downloads).getAllByRole("button", { name: "Tracks on Pratts & Pain" });
+    for (const button of buttons) await user.click(button);
+    for (const button of buttons) {
+      const panel = panelOf(button);
+      await within(panel).findByText("Fried Rice");
+      expect(markWords(panel)).toEqual([]);
+    }
+  });
+
+  test("a failed or cancelled download has no marks, not even Failed", async () => {
+    const live = {
+      total: 3,
+      tracks: [
+        { title: "Fried Rice", artist: "Royel Otis", outcome: "failed" as const },
+        { title: "Sonic Blue", artist: "Royel Otis", outcome: "downloaded" as const },
+      ],
+    };
+    serve({
+      jobs: [
+        job({ status: "failed", live }),
+        job({ id: "8f8a3c2e-1111-4a4a-9b9b-000000000044", status: "cancelled", live }),
+      ],
+    });
+    renderPage();
+    const downloads = await screen.findByRole("region", { name: "Downloads" });
+    await within(downloads).findAllByRole("listitem");
+    const user = userEvent.setup();
+    const buttons = within(downloads).getAllByRole("button", { name: "Tracks on Pratts & Pain" });
+    for (const button of buttons) await user.click(button);
+    for (const button of buttons) {
+      const panel = panelOf(button);
+      await within(panel).findByText("Fried Rice");
+      expect(markWords(panel)).toEqual([]);
+    }
   });
 
   test("a finished song says \"1 already there\", and never a lone \"1 downloaded\"", async () => {

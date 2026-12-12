@@ -54,11 +54,12 @@ const MARK_GLYPHS: Record<TrackMark, AppIcon> = {
   up_next: UpNext,
 };
 
-/** Marks for an album yubal is working on: `live` as the last poll left it
- * (null when its log could not be read), and whether yubal is finishing
- * (`importing`: nothing is "Up next" then). Absent, the list has no marks at
- * all: a search result, or a download yubal has finished (owner, 2026-12-10). */
-export type LiveMarks = Readonly<{ live: YubalLive | null; importing: boolean }>;
+/** Marks for an album download: `live` as the last poll left it (null when
+ * its log could not be read), whether yubal is finishing (`importing`: nothing
+ * is "Up next" then), and whether it has completed the download (`finished`:
+ * only "Failed" stays, see `trackMarks`). Absent, the list has no marks at
+ * all: a search result, or a download yubal failed or cancelled. */
+export type LiveMarks = Readonly<{ live: YubalLive | null; importing: boolean; finished: boolean }>;
 
 /**
  * The disclosure that opens an album's track list. A small text button under
@@ -175,7 +176,10 @@ function TrackList({ playlistId, marks }: Readonly<{ playlistId: string; marks?:
   const rowMarks =
     marks === undefined
       ? null
-      : trackMarks(tracks, marks.live, { importing: marks.importing });
+      : trackMarks(tracks, marks.live, { importing: marks.importing, finished: marks.finished });
+  // A finished list gets no more marks, so a row without one takes no slot and
+  // its title keeps the full width (see `TrackRow`).
+  const unmarked = marks?.finished ? undefined : null;
   const summary = [
     `${tracks.length} ${plural(tracks.length, "track")}`,
     total === null ? null : formatTotalDuration(total),
@@ -192,7 +196,7 @@ function TrackList({ playlistId, marks }: Readonly<{ playlistId: string; marks?:
             key={`${track.title}-${i}`}
             track={track}
             albumArtists={albumArtists}
-            mark={rowMarks === null ? undefined : rowMarks[i]}
+            mark={rowMarks === null ? undefined : (rowMarks[i] ?? unmarked)}
           />
         ))}
       </ol>
@@ -213,10 +217,11 @@ function TrackList({ playlistId, marks }: Readonly<{ playlistId: string; marks?:
  * mark or the Explicit badge; a second line ("Unavailable", the track's own
  * artists) adds its 16 px.
  *
- * `mark` is `undefined` when the list has no marks, and `null` for a track
- * with no mark in a list that has them: its slot is still there (see
+ * `mark` is `undefined` when the row has no mark slot, and `null` for a track
+ * with no mark in a list yubal is working on: its slot is still there (see
  * `MarkSlot`), so a mark arriving on a poll moves no title, no length and no
- * row under it.
+ * row under it. A finished list gets no more marks, so there only a marked
+ * row has a slot.
  */
 function TrackRow({
   track,
@@ -267,8 +272,9 @@ function TrackRow({
 }
 
 /**
- * A track's mark, in a slot every row of a marked list has, so a mark arriving
- * on a poll moves no title, no length and no row. Not a live region.
+ * A track's mark, in a slot every row has while yubal works on the list, so a
+ * mark arriving on a poll moves no title, no length and no row. On a finished
+ * list only a marked row has one. Not a live region.
  *
  * Below 21rem (336 px) of panel, the mark is a 16 px glyph (owner,
  * 2026-12-11: phones up to about 415 px wide; first ruled 2026-12-10 for below

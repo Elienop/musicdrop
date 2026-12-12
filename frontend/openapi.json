@@ -19060,7 +19060,7 @@
           "live"
         ],
         "title": "YubalJob",
-        "description": "One yubal download, trimmed to what the Downloads list shows.\n\n``url`` is the link that was sent: the only label a job has until yubal has\nread it (``title`` and the rest are null while ``status`` is ``pending``).\n``progress`` runs 0 to 100. ``kind`` is yubal's own word (``album``,\n``playlist``, ``track`` in v0.10.0), passed through as text. ``audio_codec``\nand ``audio_bitrate`` (kbps) are yubal's values as it reports them; the page\nshows them only on a ``completed`` job.\n\n``playlist_id`` is the id yubal records for what it downloads: the playlist\nid for an album or a playlist, the video id for a single track; null until\nyubal has read the link. An album's own id is ``OLAK5uy_\u2026``, but yubal also\ncalls a playlist whose tracks are exactly one whole album an ``album``, and\nthat one keeps the playlist's id, which the tracks route refuses.\n\n``totals`` are yubal's counts, which it reports when a download completes;\nnull until then. ``live`` is set only while exactly one job is\n``fetching_info``, ``downloading`` or ``importing``, on that job, and only\nwhen yubal's log can be read and names this job's link; otherwise null.\n``fetching_info`` is included because yubal leaves a job there until its\nfirst track has ended, so that track downloads under it."
+        "description": "One yubal download, trimmed to what the Downloads list shows.\n\n``url`` is the link that was sent: the only label a job has until yubal has\nread it (``title`` and the rest are null while ``status`` is ``pending``).\n``progress`` runs 0 to 100. ``kind`` is yubal's own word (``album``,\n``playlist``, ``track`` in v0.10.0), passed through as text. ``audio_codec``\nand ``audio_bitrate`` (kbps) are yubal's values as it reports them; the page\nshows them only on a ``completed`` job.\n\n``playlist_id`` is the id yubal records for what it downloads: the playlist\nid for an album or a playlist, the video id for a single track; null until\nyubal has read the link. An album's own id is ``OLAK5uy_\u2026``, but yubal also\ncalls a playlist whose tracks are exactly one whole album an ``album``, and\nthat one keeps the playlist's id, which the tracks route refuses.\n\n``totals`` are yubal's counts, which it reports when a download completes;\nnull until then.\n\n``live`` is read from yubal's log, and null whenever the log cannot say. It\nis set on two kinds of job. While exactly one job is ``fetching_info``,\n``downloading`` or ``importing``, on that job, when the latest download in\nthe log is this job's link (``fetching_info`` is included because yubal\nleaves a job there until its first track has ended). And on a ``completed``\njob whose ``totals`` count a failed track, while the log still holds a\ndownload of its link whose outcomes match those totals; every track in it\nthen has an outcome."
       },
       "YubalJobList": {
         "properties": {
@@ -19106,7 +19106,7 @@
           "tracks"
         ],
         "title": "YubalLive",
-        "description": "The tracks yubal has started in the download it is on, in the order it started them.\n\nRead from yubal's log. ``total`` is how many tracks yubal is downloading in\nthis job, null until it starts the first."
+        "description": "The tracks yubal started in a download, in the order it started them.\n\nRead from yubal's log. ``total`` is how many tracks yubal is downloading in\nthis job, null until it starts the first."
       },
       "YubalLiveTrack": {
         "properties": {
@@ -19149,7 +19149,7 @@
           "outcome"
         ],
         "title": "YubalLiveTrack",
-        "description": "One track yubal has started in the download it is on.\n\n``outcome`` is null while yubal is still on this track."
+        "description": "One track yubal started in a download.\n\n``outcome`` is null while yubal is still on this track."
       },
       "YubalSendRequest": {
         "properties": {
