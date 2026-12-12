@@ -1359,12 +1359,12 @@ describe("An album's tracks", () => {
     expect(panel).not.toHaveTextContent("Downloaded");
   });
 
-  test("a finished download keeps Failed on the track that failed, and no other mark", async () => {
+  test("a finished download keeps Failed on the tracks that failed, and no other mark", async () => {
     serve({
       tracks: albumTracks(SIX_TRACKS),
       jobs: [
         job({
-          totals: { downloaded: 2, already_there: 1, skipped: 0, failed: 1 },
+          totals: { downloaded: 1, already_there: 1, skipped: 0, failed: 2 },
           // Four of six started: an active download would have one up next.
           live: {
             total: 6,
@@ -1372,7 +1372,7 @@ describe("An album's tracks", () => {
               { title: "Fried Rice", artist: "Royel Otis", outcome: "downloaded" },
               { title: "Sonic Blue", artist: "Royel Otis", outcome: "failed" },
               { title: "Heading for the Door", artist: "Royel Otis", outcome: "already_there" },
-              { title: "Foam", artist: "Royel Otis", outcome: "downloaded" },
+              { title: "Foam", artist: "Royel Otis", outcome: "failed" },
             ],
           },
         }),
@@ -1384,17 +1384,21 @@ describe("An album's tracks", () => {
     expect(within(row).getByRole("status")).toHaveTextContent(/^Pratts & Pain: Done$/);
     expect(within(row).queryByRole("progressbar")).not.toBeInTheDocument();
     expect(within(row).queryByText(/^Track \d+ of \d+$/)).not.toBeInTheDocument();
-    expect(within(row).getByText("2 downloaded · 1 already there · 1 failed")).toBeInTheDocument();
+    expect(within(row).getByText("1 downloaded · 1 already there · 2 failed")).toBeInTheDocument();
 
     const user = userEvent.setup();
     const button = within(row).getByRole("button", { name: "Tracks on Pratts & Pain" });
     await user.click(button);
     const panel = panelOf(button);
     await within(panel).findByText("Oysters");
-    // Every row keeps the slot, so the lengths stay in one column.
-    expect(markWords(panel)).toEqual(["", "Failed", "", "", "", ""]);
+    // A finished list gets no more marks, so only the failed rows have a slot
+    // and the other titles keep the full width.
+    expect(markWords(panel)).toEqual(["Failed", "Failed"]);
+    const slots = panel.querySelectorAll<HTMLElement>("[data-slot='track-mark']");
+    expect(slots[0].closest("li")).toHaveTextContent("Sonic Blue");
+    expect(slots[1].closest("li")).toHaveTextContent("Foam");
     // The active list's Failed mark: its glyph, its word read, its colour.
-    const slot = panel.querySelectorAll<HTMLElement>("[data-slot='track-mark']")[1];
+    const slot = slots[0];
     expect(slot).toHaveClass("text-destructive");
     expect(slot.querySelector("[aria-hidden='true']")).toHaveAttribute("title", "Failed");
     expect(within(slot).getByText("Failed")).toHaveClass("sr-only", "@min-[21rem]/tracks:not-sr-only");

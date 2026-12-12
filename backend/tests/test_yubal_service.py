@@ -886,9 +886,10 @@ def test_two_runs_with_the_same_counts_give_the_latest_run(
         (_finished(2, 1), _closed_download(_URL, ("One", "failed"), ("Two", "success"))),
         # yubal counted two failed.
         (_finished(1, 2), _closed_download(_URL, ("One", "failed"), ("Two", "success"))),
-        # yubal counted the second track as already there; the run downloaded it.
+        # yubal counted a third track, already there; the run has no such track.
+        # Only that count differs.
         (
-            _finished(0, 1, file_exists=1),
+            _finished(1, 1, file_exists=1),
             _closed_download(_URL, ("One", "failed"), ("Two", "success")),
         ),
         # A run cut off while on its third track (the next download starts):
@@ -923,7 +924,8 @@ def test_a_finished_download_whose_counts_disagree_with_the_log_has_no_marks(
         # Its start rolled out: the tracks are there, its URL line is not.
         _closed_download(_URL, ("One", "failed"), ("Two", "success"))[2:],
         [],
-        # A started track with no title: the walk cannot be trusted.
+        # A track line without a title: that download is not read. (The guard
+        # itself is pinned on the active path; here the counts would disagree too.)
         [
             {**entry, "track_title": None} if entry.get("event_type") else entry
             for entry in _closed_download(_URL, ("One", "failed"), ("Two", "success"))

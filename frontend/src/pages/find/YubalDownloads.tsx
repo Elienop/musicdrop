@@ -30,7 +30,7 @@ const STATUS_WORDS: Record<YubalJob["status"], string> = {
 };
 
 /** The statuses whose track lists have no marks: a download yubal failed or
- * cancelled shows its totals only. */
+ * cancelled. yubal reports no totals for one either. */
 const UNMARKED: ReadonlySet<YubalJob["status"]> = new Set(["failed", "cancelled"]);
 
 /** A codec as people write it. yubal reports `OPUS`; the rest of its codecs

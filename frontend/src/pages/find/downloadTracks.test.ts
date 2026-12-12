@@ -124,10 +124,10 @@ describe("trackMarks", () => {
       expect(
         trackMarks(
           album("A", "B", "C", "D", "E"),
-          live(5, ["A", "downloaded"], ["B", "failed"], ["C", "already_there"]),
+          live(5, ["A", "downloaded"], ["B", "failed"], ["C", "already_there"], ["D", "failed"]),
           FINISHED,
         ),
-      ).toEqual([null, "failed", null, null, null]);
+      ).toEqual([null, "failed", null, "failed", null]);
     });
 
     // The match runs on every live track, so a failed track that shares its

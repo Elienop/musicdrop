@@ -78,7 +78,9 @@ def _walk(download: Sequence[LogEntry]) -> YubalLive | None:
     A track starts at its ``track_download`` line (``download_service.py:457-468``)
     and ends at its file line. One that reaches the next track's start, or a
     stats line, with no file line failed. The last one started with neither
-    after it is the one yubal is on.
+    after it is still open: the track yubal is on in the download it is working
+    on, or, in an older download, one a cut-off run never ended. None when a
+    track line carries no title.
 
     Any stats line will do: the only one that can follow a track's start is
     "Downloads complete" (``playlist_download_service.py:411-423``). The
