@@ -29,8 +29,9 @@ const STATUS_WORDS: Record<YubalJob["status"], string> = {
   cancelled: "Cancelled",
 };
 
-/** The statuses yubal is done with: no marks on their track lists. */
-const FINISHED: ReadonlySet<YubalJob["status"]> = new Set(["completed", "failed", "cancelled"]);
+/** The statuses whose track lists have no marks: a download yubal failed or
+ * cancelled shows its totals only. */
+const UNMARKED: ReadonlySet<YubalJob["status"]> = new Set(["failed", "cancelled"]);
 
 /** A codec as people write it. yubal reports `OPUS`; the rest of its codecs
  * are acronyms (MP3, AAC, FLAC), which stay as reported. */
@@ -143,12 +144,16 @@ function DownloadRow({ job }: Readonly<{ job: YubalJob }>) {
   // playlist that holds exactly one whole album is an `album` with a `PL…` id.
   const albumId =
     job.kind === "album" && job.playlist_id?.startsWith("OLAK5uy_") ? job.playlist_id : null;
-  // Marks key on `live` and on the job not being finished, never on the
-  // status word alone. A finished one keeps its list with the totals and no
-  // marks (owner, 2026-12-10), even if `live` lingered.
-  const marks = FINISHED.has(job.status)
+  // Marks key on `live` and on yubal's status, never on the status word
+  // alone. A completed download keeps only its "Failed" marks (owner,
+  // 2026-12-12), so with nothing failed, or no `live`, its list has none.
+  const marks = UNMARKED.has(job.status)
     ? undefined
-    : { live: job.live, importing: job.status === "importing" };
+    : {
+        live: job.live,
+        importing: job.status === "importing",
+        finished: job.status === "completed",
+      };
   // Shown only under `downloading`, beside the bar.
   const onTrack = currentTrackLine(job.live);
   const totals = totalsLine(job.totals);

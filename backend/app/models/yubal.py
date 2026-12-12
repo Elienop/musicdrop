@@ -62,13 +62,13 @@ class YubalSent(BaseModel):
     id: str
 
 
-#: How one track of the download yubal is on ended: it wrote the file, it found
-#: the file already there, or it moved on without writing one.
+#: How one track of a download ended: yubal wrote the file, found the file
+#: already there, or moved on without writing one.
 YubalTrackOutcome = Literal["downloaded", "already_there", "failed"]
 
 
 class YubalLiveTrack(BaseModel):
-    """One track yubal has started in the download it is on.
+    """One track yubal started in a download.
 
     ``outcome`` is null while yubal is still on this track.
     """
@@ -79,7 +79,7 @@ class YubalLiveTrack(BaseModel):
 
 
 class YubalLive(BaseModel):
-    """The tracks yubal has started in the download it is on, in the order it started them.
+    """The tracks yubal started in a download, in the order it started them.
 
     Read from yubal's log. ``total`` is how many tracks yubal is downloading in
     this job, null until it starts the first.
@@ -119,11 +119,16 @@ class YubalJob(BaseModel):
     that one keeps the playlist's id, which the tracks route refuses.
 
     ``totals`` are yubal's counts, which it reports when a download completes;
-    null until then. ``live`` is set only while exactly one job is
-    ``fetching_info``, ``downloading`` or ``importing``, on that job, and only
-    when yubal's log can be read and names this job's link; otherwise null.
-    ``fetching_info`` is included because yubal leaves a job there until its
-    first track has ended, so that track downloads under it.
+    null until then.
+
+    ``live`` is read from yubal's log, and null whenever the log cannot say. It
+    is set on two kinds of job. While exactly one job is ``fetching_info``,
+    ``downloading`` or ``importing``, on that job, when the latest download in
+    the log is this job's link (``fetching_info`` is included because yubal
+    leaves a job there until its first track has ended). And on a ``completed``
+    job whose ``totals`` count a failed track, while the log still holds a
+    download of its link whose outcomes match those totals; every track in it
+    then has an outcome.
     """
 
     id: str

@@ -54,11 +54,12 @@ const MARK_GLYPHS: Record<TrackMark, AppIcon> = {
   up_next: UpNext,
 };
 
-/** Marks for an album yubal is working on: `live` as the last poll left it
- * (null when its log could not be read), and whether yubal is finishing
- * (`importing`: nothing is "Up next" then). Absent, the list has no marks at
- * all: a search result, or a download yubal has finished (owner, 2026-12-10). */
-export type LiveMarks = Readonly<{ live: YubalLive | null; importing: boolean }>;
+/** Marks for an album download: `live` as the last poll left it (null when
+ * its log could not be read), whether yubal is finishing (`importing`: nothing
+ * is "Up next" then), and whether it has completed the download (`finished`:
+ * only "Failed" stays, see `trackMarks`). Absent, the list has no marks at
+ * all: a search result, or a download yubal failed or cancelled. */
+export type LiveMarks = Readonly<{ live: YubalLive | null; importing: boolean; finished: boolean }>;
 
 /**
  * The disclosure that opens an album's track list. A small text button under
@@ -175,7 +176,7 @@ function TrackList({ playlistId, marks }: Readonly<{ playlistId: string; marks?:
   const rowMarks =
     marks === undefined
       ? null
-      : trackMarks(tracks, marks.live, { importing: marks.importing });
+      : trackMarks(tracks, marks.live, { importing: marks.importing, finished: marks.finished });
   const summary = [
     `${tracks.length} ${plural(tracks.length, "track")}`,
     total === null ? null : formatTotalDuration(total),
