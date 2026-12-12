@@ -149,15 +149,18 @@ function renderPage(route = "/find") {
   return renderWithProviders(<FindMusicPage />, { route, path: "/find" });
 }
 
-/** The page plus a Back button: a URL change that does not come from the box. */
+/** The page plus a Back button: a URL change that does not come from the box.
+ * It also prints the address the router is at. */
 function PageWithBack() {
   const navigate = useNavigate();
+  const location = useLocation();
   return (
     <>
       <FindMusicPage />
       <button type="button" onClick={() => void navigate(-1)}>
         Back
       </button>
+      <output aria-label="Address">{location.pathname + location.search}</output>
     </>
   );
 }
@@ -329,11 +332,28 @@ describe("FindMusicPage", () => {
     expect(screen.getByText("YouTube Music", { selector: "p" })).toBeInTheDocument();
     expect(box).toHaveValue("");
     expect(box).toHaveFocus();
+    expect(screen.getByRole("status", { name: "Address" })).toHaveTextContent(/^\/find$/);
 
     await user.click(screen.getByRole("button", { name: "Back" }));
     await screen.findByRole("region", { name: "Songs" });
     expect(box).toHaveValue("linger");
     expect(calls.search).toEqual(["linger"]);
+  });
+
+  test("after clearing the box and searching again, one Back is the search before", async () => {
+    serve();
+    renderWithProviders(<PageWithBack />, { route: "/find?q=linger", path: "/find" });
+    await screen.findByRole("region", { name: "Songs" });
+    const box = screen.getByRole("searchbox", { name: "Search YouTube Music" });
+    const address = screen.getByRole("status", { name: "Address" });
+
+    const user = userEvent.setup();
+    await user.clear(box);
+    await user.type(box, "royel otis{Enter}");
+    await waitFor(() => expect(address).toHaveTextContent("/find?q=royel+otis"));
+    await user.click(screen.getByRole("button", { name: "Back" }));
+    await waitFor(() => expect(address).toHaveTextContent("/find?q=linger"));
+    expect(box).toHaveValue("linger");
   });
 
   test("a box left holding only spaces clears the search too", async () => {

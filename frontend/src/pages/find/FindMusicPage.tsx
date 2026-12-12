@@ -68,7 +68,10 @@ function libraryBadge(library: YoutubeMusicSong["library"]) {
  * returns to the previous one. It is set on submit only: each search is two
  * YouTube Music calls, about 2 s, so it never runs per keystroke. Emptying the
  * box takes the query out of the URL at once, which costs no call: the page is
- * back at its prompt, and Back returns to the search.
+ * back at its prompt, and Back returns to the search. A search made from the
+ * prompt takes the prompt's place in history, so Back from a search is always
+ * the search before it (or the page before Find music), never an empty prompt
+ * left behind by clearing the box.
  *
  * Search needs nothing set up. Add needs yubal: until its address is saved,
  * Add is disabled, one line says where to set it up, and the Downloads list is
@@ -94,7 +97,7 @@ export function FindMusicPage() {
     // The same query again is a request to run it again (after a failure, say):
     // the URL would not change, so nothing else would.
     if (next === q) void search.refetch();
-    else setSearchParams({ q: next });
+    else setSearchParams({ q: next }, { replace: q === "" });
   }
 
   function handleClear() {
@@ -173,8 +176,8 @@ export function FindMusicPage() {
 
 /** The search box. Submitting (Enter or the button) is the only thing that
  * searches. A box emptied while a search is on screen clears that search
- * (`onClear`), so the box and the results never disagree; an empty box with no
- * search on screen does nothing. When the URL's query changes (Back, a link)
+ * (`onClear`), so an empty box never sits above old results; an empty box with
+ * no search on screen does nothing. When the URL's query changes (Back, a link)
  * the box takes it, so it always shows the query whose results are on screen.
  * That reset happens during render rather than by remounting: a remount on
  * submit would throw keyboard focus off the box. `busy` swaps the button's
