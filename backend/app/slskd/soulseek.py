@@ -310,14 +310,19 @@ def folder(config: SlskdConfig, username: str, path: str) -> SoulseekFolder:
     """Every downloadable file in one of ``username``'s folders.
 
     Like slskd's own page, the first directory slskd returns is the folder, and
-    its files are named under the folder asked for.
+    its files are named under the folder asked for. A reply with no directory
+    at all is a failure there too ("some clients might send an empty response",
+    0.26.2 ``Response.jsx:96-99``): the files a search listed must not be
+    replaced by nothing.
     """
     base_url, token = _credentials(config)
     try:
         directories = client.directory_contents(base_url, token, username, path)
     except _FAILURES as exc:
         raise _failed(exc, "a folder", {404: OFFLINE, 500: NO_FOLDER}) from exc
-    files = directories[0].files if directories else []
+    if not directories:
+        raise SlskdError(NO_FOLDER)
+    files = directories[0].files
     return SoulseekFolder(
         path=path,
         files=[

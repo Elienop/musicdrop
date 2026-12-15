@@ -776,8 +776,17 @@ def test_folder_drops_a_file_download_could_not_send(monkeypatch: pytest.MonkeyP
     assert [(f.name, f.size) for f in listed.files] == [(at_cap, 0), ("ok.flac", 1)]
 
 
-def test_an_empty_listing_is_a_folder_with_no_files(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_reply_with_no_folder_is_the_no_folder_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Some clients answer a folder read with nothing; slskd's own page calls that
+    a failure and keeps the files, so the page must not show an empty folder."""
     _serve(monkeypatch, lambda request: httpx.Response(200, json=[]))
+    with pytest.raises(SlskdError) as caught:
+        soulseek.folder(_CONFIG, "p", "m")
+    assert str(caught.value) == soulseek.NO_FOLDER
+
+
+def test_a_folder_that_is_there_but_empty_has_no_files(monkeypatch: pytest.MonkeyPatch) -> None:
+    _serve(monkeypatch, lambda request: httpx.Response(200, json=[{"name": "m", "files": []}]))
     assert soulseek.folder(_CONFIG, "p", "m") == SoulseekFolder(path="m", files=[])
 
 
