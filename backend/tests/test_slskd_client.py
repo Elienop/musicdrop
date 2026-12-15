@@ -18,7 +18,9 @@ from pydantic import ValidationError
 
 from app.slskd import client
 from app.slskd.client import (
+    ApplicationState,
     BatchFailure,
+    ConnectionWatchdog,
     Directory,
     SearchFile,
     SearchResponse,
@@ -71,6 +73,12 @@ _APPLICATION: Final = {
         "isLoggedIn": True,
         "isTransitioning": False,
         "features": {"webIpInfo": True},
+    },
+    # Measured on 0.26.2 while connected.
+    "connectionWatchdog": {
+        "isEnabled": False,
+        "isAttemptingConnection": False,
+        "isAwaitingVpn": False,
     },
     "version": {"full": "0.26.2"},
 }
@@ -199,18 +207,36 @@ _VALUE_CALLS: Final[list[tuple[str, Call]]] = [
 
 
 def test_server_state_reads_the_server_object(monkeypatch: pytest.MonkeyPatch) -> None:
-    """GET /api/v0/application gives its ``server`` object, ignoring the rest."""
+    """GET /api/v0/application gives its ``server`` and watchdog, ignoring the rest."""
     seen = _serve(monkeypatch, lambda request: _json_reply(_APPLICATION))
     state = client.server_state(_BASE, _TOKEN)
     assert seen[0].method == "GET"
     assert seen[0].url.path == "/api/v0/application"
     assert seen[0].headers["X-API-Key"] == _TOKEN
-    assert state == SoulseekServer(
-        state="Connected, LoggedIn",
-        is_connected=True,
-        is_logged_in=True,
-        is_transitioning=False,
+    assert state == ApplicationState(
+        server=SoulseekServer(
+            state="Connected, LoggedIn",
+            is_connected=True,
+            is_logged_in=True,
+            is_transitioning=False,
+        ),
+        connection_watchdog=ConnectionWatchdog(is_enabled=False),
     )
+
+
+@pytest.mark.parametrize(
+    ("watchdog", "enabled"),
+    [({"isEnabled": True}, True), (None, False)],
+    ids=["retrying", "missing"],
+)
+def test_server_state_reads_whether_slskd_is_still_trying_to_connect(
+    watchdog: dict[str, object] | None, enabled: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body: dict[str, object] = {"server": {"state": "Disconnected"}}
+    if watchdog is not None:
+        body["connectionWatchdog"] = watchdog
+    _serve(monkeypatch, lambda request: _json_reply(body))
+    assert client.server_state(_BASE, _TOKEN).connection_watchdog.is_enabled is enabled
 
 
 @pytest.mark.parametrize("status", [200, 205])

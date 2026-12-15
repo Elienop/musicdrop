@@ -131,12 +131,15 @@ def connection(config: SlskdConfig) -> SoulseekConnection:
     """Whether slskd is logged in to Soulseek, from slskd's own flags."""
     base_url, token = _credentials(config)
     try:
-        server = client.server_state(base_url, token)
+        state = client.server_state(base_url, token)
     except _FAILURES as exc:
         raise _failed(exc, "the connection state") from exc
+    server = state.server
     if server.is_logged_in:
         return SoulseekConnection(status="connected")
-    if server.is_transitioning or server.is_connected:
+    # After Connect, slskd reads Disconnected between a failed attempt and the
+    # next; only its watchdog says it is still trying.
+    if server.is_transitioning or server.is_connected or state.connection_watchdog.is_enabled:
         return SoulseekConnection(status="connecting")
     return SoulseekConnection(status="disconnected")
 

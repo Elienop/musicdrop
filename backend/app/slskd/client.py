@@ -24,7 +24,7 @@ from typing import Final
 from urllib.parse import quote
 
 import httpx
-from pydantic import BaseModel, ConfigDict, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 from pydantic.alias_generators import to_camel
 
 _TIMEOUT: Final = 10.0
@@ -140,10 +140,23 @@ class BatchFailure(_SlskdModel):
     message: str = ""
 
 
-class _Application(_SlskdModel):
+class ConnectionWatchdog(_SlskdModel):
+    """The ``connectionWatchdog`` object of ``GET /api/v0/application``.
+
+    ``is_enabled`` is true from Connect until slskd is logged in or Disconnect is
+    pressed, through every failed attempt and the wait before the next, while
+    ``server`` reads Disconnected (0.26.2 ``ConnectionWatchdog.cs:138-139``,
+    ``:171-172``, ``:326``). Missing on a slskd without it: read as off.
+    """
+
+    is_enabled: bool = False
+
+
+class ApplicationState(_SlskdModel):
     """The part of ``GET /api/v0/application`` MusicDrop reads."""
 
     server: SoulseekServer
+    connection_watchdog: ConnectionWatchdog = Field(default_factory=ConnectionWatchdog)
 
 
 class _Batch(_SlskdModel):
@@ -192,12 +205,12 @@ def _client(base_url: str, token: str, timeout: float = _TIMEOUT) -> httpx.Clien
     )
 
 
-def server_state(base_url: str, token: str) -> SoulseekServer:
+def server_state(base_url: str, token: str) -> ApplicationState:
     """``GET /api/v0/application``; the Soulseek side of slskd's own state."""
     with _client(base_url, token) as http:
         response = http.get("/api/v0/application")
         response.raise_for_status()
-        return _Application.model_validate_json(response.content).server
+        return ApplicationState.model_validate_json(response.content)
 
 
 def connect(base_url: str, token: str) -> None:

@@ -300,6 +300,24 @@ def test_connection_reads_slskd_s_own_flags(
     assert seen[0].headers["X-API-Key"] == _TOKEN
 
 
+@pytest.mark.parametrize(
+    ("watchdog", "status"),
+    [(True, "connecting"), (False, "disconnected")],
+    ids=["still trying", "stopped"],
+)
+def test_a_connect_slskd_is_still_retrying_reads_connecting(
+    watchdog: bool, status: SoulseekConnectionStatus, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Between a failed attempt and the next, slskd's server reads Disconnected.
+
+    Seen 2026-12-15: after Connect the page read connecting, then disconnected,
+    and stopped asking while slskd went on to log in.
+    """
+    body = {"server": {"state": "Disconnected"}, "connectionWatchdog": {"isEnabled": watchdog}}
+    _serve(monkeypatch, lambda request: httpx.Response(200, json=body))
+    assert soulseek.connection(_CONFIG) == SoulseekConnection(status=status)
+
+
 def test_an_unreadable_application_reply_is_one_line(monkeypatch: pytest.MonkeyPatch) -> None:
     _serve(monkeypatch, lambda request: httpx.Response(200, json={"server": "up"}))
     with pytest.raises(SlskdError) as caught:
