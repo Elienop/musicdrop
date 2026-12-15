@@ -235,7 +235,9 @@ def _delete_search(base_url: str, token: str, search_id: str) -> None:
 def _people(responses: Iterable[client.SearchResponse]) -> list[SoulseekPerson]:
     people: list[SoulseekPerson] = []
     for response in responses:
-        if len(response.username) > MAX_USERNAME_LENGTH:
+        # A peer names itself; an empty or over-long name could not be sent back
+        # to read a folder or download (``Username`` bounds both ends).
+        if not response.username or len(response.username) > MAX_USERNAME_LENGTH:
             continue
         folders = _folders(response.files)
         if folders:

@@ -551,6 +551,7 @@ def test_search_drops_a_person_whose_name_download_could_not_send(
     fake = _FakeSearch(
         [
             _response("u" * (MAX_USERNAME_LENGTH + 1), [_file("m\\a.flac")]),
+            _response("", [_file("m\\a.flac")]),
             _response("good", [_file("m\\a.flac")]),
         ]
     )
