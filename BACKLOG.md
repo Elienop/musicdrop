@@ -1013,9 +1013,28 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     - **New places for three app-wide items already recorded here:** Retry unmounting with
       focus (the Soulseek search's and connection line's Retry; see the Find music entry
       above); the dimmed busy button fading its own focus ring (Search while blocked, Connect
-      while sending, additional files while reading, Download while sending or over the
-      limit, the end of Show more); and a 200-character unbroken query in the "No results"
+      while sending, additional files while reading, Download while sending, over the
+      limit, or after it was sent); and a 200-character unbroken query in the "No results"
       and "Press Search" lines at 320 px (shared with the YouTube side; not measured).
+    - **The connected state stays a full box** with Disconnect beside it (owner, 2026-12-15:
+      *"yes for now"*). A quieter one-line style would need a new StatusBanner tone; revisit
+      only if the owner asks.
+    - **Sizes read decimal here and binary in slskd** (`lib/format.ts:46` against slskd's
+      `util.js:22`): slskd's "7.89 MB" reads "8.3 MB" here. By design; the owner was told.
+    - **The Downloads list grows oldest first and is never cleared from the page.** slskd
+      lists people in first-seen order (0.26.2 has no `OrderBy`, `DownloadService.cs:896-910`)
+      and keeps finished downloads unless its retention is set, so the folder just queued sits
+      under everything finished. Options for the owner once they have tested the build:
+      unfinished folders first; newest first (needs a request time on the wire); a cap with
+      Show more. Clear and Remove stay slskd's.
+    - **Person and folder names in the Downloads list look the same** (both `text-sm
+      font-medium`); a muted person name would read as a label. Owner's call.
+    - **"Connecting" can last as long as slskd keeps retrying** (an unreachable Soulseek
+      server: up to 5 minutes between tries, 0.26.2 `ConnectionWatchdog.cs:54`), and the page
+      reads the state every second while visible. A slower read during long retries would be
+      a new mechanism in the `refetchInterval` function; record only.
+    - **A person the owner blacklisted in slskd reads "That person is offline."** 0.26.2
+      answers 404 for both (`UsersController.cs:197-200`).
   - **From the search-box fix and its code seat on `fix/find-search-clear`, 2026-12-12, recorded
     not built.** Emptying the box now clears the search at once (owner: *"As soon as box is
     empty"*); what that leaves:
