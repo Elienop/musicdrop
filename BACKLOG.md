@@ -1669,6 +1669,10 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   `KeyError: no … parked at index 0`; both files and both named test bodies are byte-identical to
   `origin/main`. `fakes.py` and `registry.py` did change on this branch, so its rate here versus
   `main` is unmeasured.
+  **Seen again 2026-12-15** on `feat/find-soulseek` (no change under `app/beets`,
+  `app/import_jobs` or these tests): `test_import_registry.py::test_a_resolved_skip_counts_skipped_and_never_applied`
+  (`KeyError: no album parked at index 0`, `push_choice`) in one `make coverage` run of the
+  Sonar scan while three review seats ran; 5 of 5 alone and 3 of 3 with its file passed.
 - ~~**No test runs on the Python that ships.**~~ — **CLOSED 2026-09-23** (PR #232). The image
   was `python:3.11-slim` while `backend/.python-version` has pinned 3.12 since the scaffold, so
   local and CI tested 3.12 only. Owner's call: ship 3.12 (`Dockerfile`). Measured before the
