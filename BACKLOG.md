@@ -783,8 +783,10 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   model for all of them.
   - **yubal's and slskd's replies are read whole, with no size cap.** `app/yubal/client.py`
     reads `response.content` and `app/slskd/client.py` calls `response.json()`; httpx's timeout
-    is per step, so a server that keeps sending is never cut off by it. Only the address the
-    operator saved can do this, and the Downloads list polls only while a job is active.
+    is per step, so a server that keeps sending is never cut off by it. For yubal only the
+    address the operator saved can do this; for slskd a stranger can too, through slskd, with one
+    oversized search answer or folder reply (see the Soulseek backend seats' entry). The Downloads
+    list polls only while a job is active.
     Pattern to copy: `_read_capped` at `app/artwork/download.py:104-118` (stream, keep a running
     total, stop past the cap). It is async (`aiter_bytes`) and both clients are sync, so this is
     a sync twin over `iter_bytes`, not a straight reuse. Engine check: beets has no HTTP client
@@ -993,21 +995,46 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     - **`GET /api/slskd/settings` returns the base URL as saved**, `user:pass@` included
       (`app/api/slskd.py:78`). Owner-to-owner; the new Soulseek routes never echo it.
     - **slskd's search limits are its defaults, not sent explicitly.** 250 responses and 25 000
-      files (Soulseek.NET 10.0.2 `SearchOptions.cs:53-59`) already bound a reply (measured 0.5 to
-      1.5 MB); sending `responseLimit`/`fileLimit` would only repeat them.
+      files (Soulseek.NET 10.0.2 `SearchOptions.cs:53-59`) bound a reply from normal peers
+      (measured 0.5 to 1.5 MB); sending `responseLimit`/`fileLimit` would only repeat them.
+      **Not against one hostile peer** (final security seat, 2026-12-15, L1): Soulseek.NET admits
+      a whole answer before checking the limits (`SearchInternal.cs:262-279`), the limit counts
+      files while the page pays per folder, and a folder read has no limit at all (0.26.2
+      `UsersController.cs:181-214`). Measured on a scratch copy: one person with 25 000 one-file
+      folders (inside the defaults) took 1.67 s and 164 MB of HTML to render server-side and left
+      25 000 query-cache entries; one 100 000-file answer peaked at 312 MB in the backend, one
+      400 000-file folder read at 699 MB. Availability only, and only for the search or read the
+      owner pressed. Engine answer, if it is ever built: pydantic's own per-element cap,
+      `Annotated[list[SearchFile], Field(max_length=N)]` on `SearchResponse.files` and
+      `Directory.files` with `TypeAdapter(list[OnErrorOmit[SearchResponse]])`
+      (`pydantic/types.py:3271`); measured dropping only the oversized peer, 0.18 s on 20.4 MB.
+      Rendering thousands of folders in one card stays a separate question (slskd's own page has
+      the same exposure, `Response.jsx:185`).
+    - **A link can choose what the owner searches** (`FindMusicPage.tsx:146,195`): the query comes
+      from the address, and the Soulseek switch or Search sends it under the owner's Soulseek name;
+      zero-width characters in it are invisible in the box. It needs the owner's press and the
+      attacker knowing MusicDrop's address. Engine: none (Soulseek.NET refuses only empty,
+      exclusion-only or one-letter queries, `SoulseekClient.cs:2194-2224`). Record only.
+    - **A stranger's folder can take the ledger's name.** slskd names a download's folder after
+      the peer's last folder (`${SOURCE_DIRECTORY}`); a peer folder called
+      `.musicdrop-ledger.json` downloaded before MusicDrop first writes its ledger becomes a
+      directory at the ledger's path (`main.py:342`), and later ledger writes fail
+      (`queue.py:235-239` handles that: the folder stays listed). Narrow; reasoned, not run.
   - **From the Soulseek page seats on `feat/find-soulseek`, 2026-12-15, recorded not built.**
     - **slskd features the page does not copy yet:** the per-person ✕ that hides a card
       (slskd keeps a hidden list in page state, `SearchDetail.jsx:47,93`), the free-slot dot,
       folding one folder, and slskd's filter-box syntax (`lib/searches.js`
       `parseFiltersFromString`). Each is a new mechanism; ask the owner before building.
-    - **Long folder paths break mid-word.** Names joined by `_` or `.` are one word to
-      `wrap-anywhere`; a `<wbr>` after each `\` would break them at folders.
+    - **Long folder paths break mid-word**, in the result cards and in the Downloads list
+      (whose folder names are full paths since the final seats). Names joined by `_` or `.`
+      are one word to `wrap-anywhere`; a `<wbr>` after each `\` would break them at folders.
       `breakablePath` (`frontend/src/pages/album/AlbumDetailPage.tsx:374`) is the precedent.
     - **`MAX_DOWNLOAD_FILES` is a hand copy of the backend's 1000.** `frontend/openapi.json`
       carries `maxItems: 1000`; a parity assertion like `gateExemptions.test.ts:9` would pin it.
     - **Search answers stay in the tab's memory for the session** (`gcTime: Infinity`, so Back
-      never re-sends). Bounded by slskd's defaults of 250 responses and 25 000 files (measured
-      0.5 to 1.5 MB per search).
+      never re-sends). Bounded by slskd's defaults of 250 responses and 25 000 files for normal
+      peers (measured 0.5 to 1.5 MB per search); not against one hostile peer (see the backend
+      seats' entry above).
     - **New places for three app-wide items already recorded here:** Retry unmounting with
       focus (the Soulseek search's and connection line's Retry; see the Find music entry
       above); the dimmed busy button fading its own focus ring (Search while blocked, Connect
@@ -1038,6 +1065,21 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
       a new mechanism in the `refetchInterval` function; record only.
     - **A person the owner blacklisted in slskd reads "That person is offline."** 0.26.2
       answers 404 for both (`UsersController.cs:197-200`).
+    - **From the final UI seat, recorded not built** (each a corrected line, each can wait):
+      - *The Downloads list drops on its own failed re-read.* The column stays (it is gated
+        on the connection), but the list's `isError` branch (`SoulseekDownloads.tsx`)
+        replaces the kept list, closes open folders and stops polling until Retry, while the
+        search results on the same page show a failure above the old answer. TanStack
+        already keeps `data` on a failed refetch. `YubalDownloads.tsx` does the same; fix
+        both together.
+      - *An open folder collapses when it finishes.* Each file's "Done" line is its own
+        16 px line and all of them go at once (about 430 px for 28 files); YouTube's marks
+        sit inline in a fixed slot. Putting the word at the right of the file name would hold
+        the height. Measure it in a real download first.
+      - *The full path is spoken at every change.* The folder's `<output>` is atomic, so each
+        change reads the whole path plus the word. The last two path parts for the hidden
+        name and the bar's label, with the full path still visible, would shorten it. Needs a
+        screen reader to judge.
   - **From the search-box fix and its code seat on `fix/find-search-clear`, 2026-12-12, recorded
     not built.** Emptying the box now clears the search at once (owner: *"As soon as box is
     empty"*); what that leaves:
@@ -5097,6 +5139,12 @@ the condition it names has changed.
     this is not.
   - The one real mitigation is that `httpx.get` defaults to `follow_redirects=False`
     (verified on httpx 0.28.1), so a redirect cannot re-aim the request afterwards.
+  - **That `#` trick is `check()`'s alone.** The Soulseek calls added on
+    `feat/find-soulseek` (state, Connect, Disconnect, search, folders, downloads) go through
+    httpx's own `base_url` join (`client.py:200`), where `?` retargets instead: measured
+    2026-12-15, `http://slskd:5030/internal/admin?x=` sends `PUT /internal/admin?x=/api/v0/server`
+    with the key. Those calls also use PUT, POST and DELETE, not only GET. The raw-string
+    check below covers both characters.
 
   **The credential exfiltration is accepted**, on the same reasoning as the import ruling:
   the runtime writer is `PUT /api/slskd/settings`, behind the session gate, and the same
@@ -5105,7 +5153,15 @@ the condition it names has changed.
   account. Note carefully what that does *not* say, because the first draft of this entry
   over-claimed it as "strictly smaller than what the cookie already buys" and the security
   seat refuted that: this capability **reaches off-box** (Plex account control, whatever the
-  slskd key reaches — lateral movement that survives wiping MusicDrop) and it **defeats a
+  slskd key reaches — lateral movement that survives wiping MusicDrop. **Since
+  `feat/find-soulseek` that key may be an `administrator` key**, which Connect and Disconnect
+  need (0.26.2 `ServerController.cs:51,77,113`; everything else takes any role). An
+  administrator key also reads slskd's options, and with slskd's `flags.dumpable` on it can
+  take a memory dump holding the Soulseek password (`ApplicationController.cs:171-189`); with
+  `remote_configuration` also on it can write slskd's config, whose `integration.scripts`
+  runs commands (`OptionsController.cs:188-196`, `Options.cs:2420`). Both flags are off by
+  default and off on the owner's slskd, checked 2026-12-15. README says a `readwrite` key
+  covers everything but the two buttons.) and it **defeats a
   confidentiality property the app deliberately implements**, since the settings API returns
   only `has_token`/`has_webhook_secret` and these fields are write-only by design. The SSRF
   turns write-only into readable-by-an-attacker-chosen-host; `config/save` does not.
