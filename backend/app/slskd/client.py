@@ -143,10 +143,13 @@ class BatchFailure(_SlskdModel):
 class ConnectionWatchdog(_SlskdModel):
     """The ``connectionWatchdog`` object of ``GET /api/v0/application``.
 
-    ``is_enabled`` is true from Connect until slskd is logged in or Disconnect is
-    pressed, through every failed attempt and the wait before the next, while
-    ``server`` reads Disconnected (0.26.2 ``ConnectionWatchdog.cs:138-139``,
-    ``:171-172``, ``:326``). Missing on a slskd without it: read as off.
+    ``is_enabled`` turns on at Connect, at startup and after a disconnect slskd
+    did not intend, and stays on through every failed attempt and the wait
+    before the next, while ``server`` reads Disconnected (0.26.2
+    ``ConnectionWatchdog.cs:138-139``, ``:326``). It turns off when the network
+    connection opens or at Disconnect (``:171-172``). A Connect sent while
+    already logged in turns it on and leaves it on, so being logged in decides
+    first. Missing on a slskd without it: read as off.
     """
 
     is_enabled: bool = False

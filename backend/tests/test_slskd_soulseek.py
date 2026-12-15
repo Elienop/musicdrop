@@ -318,6 +318,20 @@ def test_a_connect_slskd_is_still_retrying_reads_connecting(
     assert soulseek.connection(_CONFIG) == SoulseekConnection(status=status)
 
 
+def test_logged_in_reads_connected_even_while_the_watchdog_is_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A Connect sent while already logged in leaves slskd's watchdog on (0.26.2
+    ``ServerController.cs:97-100`` starts it without checking); the page must
+    not read that as connecting, which would block Search for good."""
+    body = {
+        "server": {"state": "Connected, LoggedIn", "isConnected": True, "isLoggedIn": True},
+        "connectionWatchdog": {"isEnabled": True},
+    }
+    _serve(monkeypatch, lambda request: httpx.Response(200, json=body))
+    assert soulseek.connection(_CONFIG) == SoulseekConnection(status="connected")
+
+
 def test_an_unreadable_application_reply_is_one_line(monkeypatch: pytest.MonkeyPatch) -> None:
     _serve(monkeypatch, lambda request: httpx.Response(200, json={"server": "up"}))
     with pytest.raises(SlskdError) as caught:
