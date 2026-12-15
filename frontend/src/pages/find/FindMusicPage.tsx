@@ -157,7 +157,11 @@ export function FindMusicPage() {
   const soulseek = useSoulseekSearch(onYoutube ? "" : q);
   const runSoulseek = useRunSoulseekSearch();
   const soulseekReady = connection.data === "connected" && !connection.isError;
-  const slskdSetUp = connection.isSuccess && connection.data !== "not_set_up";
+  // On the data, not `isSuccess`: a failed re-read (slskd down when the tab
+  // regains focus) keeps the last answer but is no longer a success, and the
+  // column would close with every open folder in it. The connection line says
+  // the read failed; the list says its own.
+  const slskdSetUp = connection.data !== undefined && connection.data !== "not_set_up";
   // Each source's Downloads, and the column it takes, once that source can
   // answer for it.
   const twoColumns = onYoutube ? configured : slskdSetUp;

@@ -1212,22 +1212,23 @@ describe("the Soulseek Downloads list", () => {
         .map((heading) => heading.textContent),
     ).toEqual(["zed", "amy"]);
 
-    // A folder is named as slskd saves it, by its last part, and closed.
-    const albumB = within(downloads).getByRole("button", { name: "Album B" });
+    // A folder is named by the peer's full path, as slskd's page and the
+    // result cards name it, and closed.
+    const albumB = within(downloads).getByRole("button", { name: ALBUM_B });
     expect(albumB).toHaveAttribute("aria-expanded", "false");
     expect(within(downloads).queryByText("01.flac")).not.toBeInTheDocument();
     const rowB = albumB.closest("li");
     if (rowB === null) throw new Error("no row");
     expect(rowB).toHaveTextContent(`Done · 2 files`);
-    expect(within(rowB).getByRole("status")).toHaveTextContent("Album B: Done");
+    expect(within(rowB).getByRole("status")).toHaveTextContent(`${ALBUM_B}: Done`);
     expect(within(rowB).queryByRole("progressbar")).not.toBeInTheDocument();
 
     // One file at a time from a peer: the rest queued is normal.
-    const albumA = within(downloads).getByRole("button", { name: "Album A" });
+    const albumA = within(downloads).getByRole("button", { name: ALBUM_A });
     const rowA = albumA.closest("li");
     if (rowA === null) throw new Error("no row");
     expect(rowA).toHaveTextContent(`Downloading · 0 of 3 done`);
-    expect(within(rowA).getByRole("progressbar", { name: "Album A progress" })).toHaveAttribute(
+    expect(within(rowA).getByRole("progressbar", { name: `${ALBUM_A} progress` })).toHaveAttribute(
       "aria-valuenow",
       "14",
     );
@@ -1235,13 +1236,14 @@ describe("the Soulseek Downloads list", () => {
 
     await userEvent.setup().click(albumA);
     expect(albumA).toHaveAttribute("aria-expanded", "true");
+    // The file's own speed would repeat the folder's beside the bar.
     expect(within(rowA).getByText("01.mp3").parentElement).toHaveTextContent(
-      `01.mp3Downloading · 42% · 1.2 MB/s`,
+      /^01\.mp3Downloading · 42%$/,
     );
     expect(within(rowA).getByText("02.mp3").parentElement).toHaveTextContent("02.mp3Queued");
   });
 
-  test("a folder that finished with failures says so, and how many", async () => {
+  test("a folder that finished with failures reads Done with how many arrived, and keeps only what did not", async () => {
     serve({
       lists: [
         {
@@ -1266,10 +1268,14 @@ describe("the Soulseek Downloads list", () => {
     });
     renderPage();
     const downloads = await downloadsRegion();
-    const row = (await within(downloads).findByRole("button", { name: "Album B" })).closest("li");
+    const row = (await within(downloads).findByRole("button", { name: ALBUM_B })).closest("li");
     if (row === null) throw new Error("no row");
-    expect(row).toHaveTextContent(`Failed · 1 of 3 done · 1 failed · 1 cancelled`);
-    await userEvent.setup().click(within(row).getByRole("button", { name: "Album B" }));
+    expect(row).toHaveTextContent(`Done · 1 of 3 · 1 failed · 1 cancelled`);
+    expect(within(row).getByRole("status")).toHaveTextContent(`${ALBUM_B}: Done`);
+    await userEvent.setup().click(within(row).getByRole("button", { name: ALBUM_B }));
+    // The file that arrived has no line: a finished download keeps only its
+    // failures (owner, 2026-12-12, on the YouTube Music list).
+    expect(within(row).getByText("01.flac").parentElement).toHaveTextContent(/^01\.flac$/);
     expect(within(row).getByText("02.flac").parentElement).toHaveTextContent("02.flacFailed");
     expect(within(row).getByText("03.flac").parentElement).toHaveTextContent("03.flacCancelled");
   });
@@ -1311,8 +1317,8 @@ describe("the Soulseek Downloads list", () => {
     const calls = serve({ lists: [queued, done] });
     renderPage();
     const downloads = await downloadsRegion();
-    await findStatus(downloads, "Album A: Queued");
-    await findStatus(downloads, "Album A: Done", DOWNLOADS_POLL_MS + 1000);
+    await findStatus(downloads, `${ALBUM_A}: Queued`);
+    await findStatus(downloads, `${ALBUM_A}: Done`, DOWNLOADS_POLL_MS + 1000);
     const reads = calls.list;
     await pause(DOWNLOADS_POLL_MS * 1.5);
     expect(calls.list).toBe(reads);
@@ -1342,7 +1348,7 @@ describe("the Soulseek Downloads list", () => {
     await pause(DOWNLOADS_POLL_MS * 1.5);
     expect(reads).toBe(after);
     await userEvent.setup().click(within(alert).getByRole("button", { name: "Retry" }));
-    await findStatus(downloads, "Album A: Queued");
+    await findStatus(downloads, `${ALBUM_A}: Queued`);
   }, 15_000);
 
   test("a Download that queues a file reads the list again, so the files appear", async () => {
@@ -1365,7 +1371,7 @@ describe("the Soulseek Downloads list", () => {
     await within(downloads).findByText("No downloads yet.");
     await user.click(await screen.findByRole("checkbox", { name: "Tino Rossi - Petit Papa Noël.mp3" }));
     await user.click(screen.getByRole("button", { name: "Download from hongkongfooey" }));
-    await findStatus(downloads, "Xmas: Queued");
+    await findStatus(downloads, `${XMAS}: Queued`);
     expect(calls.list).toBe(2);
   });
 
@@ -1380,6 +1386,120 @@ describe("the Soulseek Downloads list", () => {
     await screen.findByText("0 queued, 1 not queued.");
     await pause(100);
     expect(calls.list).toBe(1);
+  });
+
+  test("between two files the folder still reads Downloading, with its bar", async () => {
+    // A peer sends one file at a time: the first has arrived and the next
+    // still reads queued, the moment a 2 s read can land in.
+    serve({
+      lists: [
+        {
+          people: [
+            {
+              username: "amy",
+              folders: [{ path: ALBUM_A, files: [transfer("01.mp3", "done"), transfer("02.mp3", "queued")] }],
+            },
+          ],
+          active: false,
+        },
+      ],
+    });
+    renderPage();
+    const downloads = await downloadsRegion();
+    await findStatus(downloads, `${ALBUM_A}: Downloading`);
+    expect(within(downloads).getByRole("progressbar", { name: `${ALBUM_A} progress` })).toBeInTheDocument();
+  });
+
+  test("an opened folder lists its files by name, as the result table does", async () => {
+    serve({
+      lists: [
+        {
+          people: [
+            {
+              username: "amy",
+              folders: [
+                {
+                  path: ALBUM_A,
+                  files: [
+                    transfer("10 - c.mp3", "queued"),
+                    transfer("2 - b.mp3", "queued"),
+                    transfer("1 - a.mp3", "downloading"),
+                  ],
+                },
+              ],
+            },
+          ],
+          active: false,
+        },
+      ],
+    });
+    renderPage();
+    const downloads = await downloadsRegion();
+    const folder = await within(downloads).findByRole("button", { name: ALBUM_A });
+    await userEvent.setup().click(folder);
+    const files = document.getElementById(folder.getAttribute("aria-controls") ?? "");
+    if (files === null) throw new Error("no file list");
+    const names = within(files)
+      .getAllByRole("listitem")
+      .map((item) => item.querySelector("bdi")?.textContent);
+    expect(names).toEqual(["1 - a.mp3", "2 - b.mp3", "10 - c.mp3"]);
+  });
+
+  test.each(["disconnected", "connecting"] as const)(
+    "shown while slskd is set up but %s: slskd keeps its list",
+    async (status) => {
+      const calls = serve({
+        statuses: [status],
+        lists: [
+          {
+            people: [{ username: "amy", folders: [{ path: ALBUM_A, files: [transfer("01.mp3", "done")] }] }],
+            active: false,
+          },
+        ],
+      });
+      renderPage();
+      const downloads = await downloadsRegion();
+      await findStatus(downloads, `${ALBUM_A}: Done`);
+      expect(calls.list).toBeGreaterThan(0);
+    },
+  );
+
+  test("a failed re-read of the connection keeps the list, and the folders open in it", async () => {
+    const calls = serve({
+      lists: [
+        {
+          people: [{ username: "amy", folders: [{ path: ALBUM_A, files: [transfer("01.mp3", "failed")] }] }],
+          active: false,
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    const { unmount } = renderPage();
+    await screen.findByText("Connected to Soulseek.");
+    const folder = await within(await downloadsRegion()).findByRole("button", { name: ALBUM_A });
+    await user.click(folder);
+    expect(folder).toHaveAttribute("aria-expanded", "true");
+    server.use(
+      http.get(CONNECTION, () =>
+        HttpResponse.json({ detail: "Couldn’t reach slskd." }, { status: 502 }),
+      ),
+    );
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    await screen.findByText("Couldn’t reach slskd.");
+    // The refocus reads the list again too: let that read land here, not in
+    // the next test's handlers.
+    await waitFor(() => expect(calls.list).toBe(2));
+    // The same element, still open: the column was not taken down and rebuilt.
+    expect(folder).toBeInTheDocument();
+    expect(folder).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("region", { name: "Downloads" })).toContainElement(folder);
+    // Unmounted here, before `afterEach` hands focus back: that is one more
+    // focus change, and with the list still mounted its read would land in
+    // the next test's handlers.
+    unmount();
   });
 
   test("not set up: no Downloads list, and nothing asks slskd for it", async () => {

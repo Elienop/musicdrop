@@ -105,6 +105,21 @@ test("only listed files count as ticked", () => {
   ]);
 });
 
+test("ticked files are sent in the table's order, by name, not the peer's", () => {
+  const folders = [
+    {
+      path: "A",
+      files: [file({ name: "10 c.flac" }), file({ name: "2 b.flac" }), file({ name: "1 a.flac" })],
+    },
+  ];
+  const ticked = new Set(folders[0]?.files.map((listed) => fileKey("A", listed.name)));
+  expect(tickedFiles(folders, ticked).map((listed) => listed.name)).toEqual([
+    "1 a.flac",
+    "2 b.flac",
+    "10 c.flac",
+  ]);
+});
+
 test("a folder's box: all, some or none", () => {
   const keys = ["a", "b"];
   expect(folderTick(keys, new Set())).toBe(false);

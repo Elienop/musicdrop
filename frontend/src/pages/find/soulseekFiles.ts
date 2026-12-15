@@ -35,8 +35,9 @@ export function arrangePeople(
 const collator = new Intl.Collator(undefined, { numeric: true });
 
 /** A folder's files by name, as slskd's page lists them, with numbers read as
- * numbers so "2 …" comes before "10 …". */
-export function sortFiles(files: readonly SoulseekFile[]): SoulseekFile[] {
+ * numbers so "2 …" comes before "10 …". The result table, Download's request
+ * and the Downloads list all use this one order. */
+export function sortFiles<T extends Readonly<{ name: string }>>(files: readonly T[]): T[] {
   return [...files].sort((a, b) => collator.compare(a.name, b.name));
 }
 
@@ -80,15 +81,16 @@ export function personFacts(person: SoulseekPerson): string {
     .join(SEGMENT_SEP);
 }
 
-/** The ticked files among the folders on screen, as a download sends them. A
- * key whose file is no longer listed (a folder read again without it) is not
- * ticked, so it is neither counted nor sent. */
+/** The ticked files among the folders on screen, as a download sends them:
+ * each folder's in the table's order (by name), so slskd queues an album in
+ * track order. A key whose file is no longer listed (a folder read again
+ * without it) is not ticked, so it is neither counted nor sent. */
 export function tickedFiles(
   folders: readonly SoulseekFolder[],
   ticked: ReadonlySet<string>,
 ): { folder: string; name: string; size: number }[] {
   return folders.flatMap((folder) =>
-    folder.files
+    sortFiles(folder.files)
       .filter((file) => ticked.has(fileKey(folder.path, file.name)))
       .map((file) => ({ folder: folder.path, name: file.name, size: file.size })),
   );

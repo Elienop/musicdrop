@@ -14,6 +14,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { SEGMENT_SEP } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { LIST_CLASS } from "@/pages/find/ResultsSkeleton";
+import { sortFiles } from "@/pages/find/soulseekFiles";
 import {
   fileLine,
   folderName,
@@ -37,19 +38,27 @@ export function SoulseekDownloads() {
 
   let body;
   if (downloads.isPending) {
+    // One person's group, shaped like the loaded one: the name's 20 px line,
+    // `gap-2`, then rows of the folder's 20 px line, `gap-1` and its 16 px
+    // summary line (64 px with `py-3`).
     body = (
       <PageSkeleton announce="Loading downloads…">
-        <div className={LIST_CLASS}>
-          {[0, 1].map((bone) => (
-            <div key={bone} className="flex flex-col px-4 py-3">
-              <div className="flex h-5 items-center">
-                <Skeleton className="h-3.5 w-1/2" />
+        <div className="flex flex-col gap-2">
+          <div className="flex h-5 items-center">
+            <Skeleton className="h-3.5 w-24" />
+          </div>
+          <div className={LIST_CLASS}>
+            {[0, 1].map((bone) => (
+              <div key={bone} className="flex flex-col gap-1 px-4 py-3">
+                <div className="flex h-5 items-center">
+                  <Skeleton className="h-3.5 w-1/2" />
+                </div>
+                <div className="flex h-4 items-center pl-6">
+                  <Skeleton className="h-3 w-1/3" />
+                </div>
               </div>
-              <div className="flex h-4 items-center pl-6">
-                <Skeleton className="h-3 w-1/3" />
-              </div>
-            </div>
-          ))}
+            ))}
+          </div>
         </div>
       </PageSkeleton>
     );
@@ -85,7 +94,16 @@ export function SoulseekDownloads() {
 
   return (
     <section aria-labelledby="find-soulseek-downloads" className="flex min-w-0 flex-col gap-3">
-      <SectionLabel id="find-soulseek-downloads">Downloads</SectionLabel>
+      {/* At xl this column sits beside the results, whose first row (once
+          there are results) is the Sort row: as tall as its segmented control
+          (34 px), with its words centred in it. The label's line takes the
+          same height and is centred the same way, so DOWNLOADS and "Sort by"
+          share one top edge (owner, 2026-12-08: the two columns' first rows
+          line up, see FindMusicPage). Below xl the list sits under the
+          results, and the label keeps its own 20 px line. */}
+      <div className="flex items-center xl:min-h-8.5">
+        <SectionLabel id="find-soulseek-downloads">Downloads</SectionLabel>
+      </div>
       {body}
     </section>
   );
@@ -99,15 +117,19 @@ function FolderRow({ folder }: Readonly<{ folder: SoulseekTransferFolder }>) {
   const name = folderName(folder.path);
   const summary = folderSummary(folder.files);
   const downloading = summary.state === "downloading";
+  const finished = summary.state !== "queued" && !downloading;
 
   return (
     <li className="flex min-w-0 flex-col gap-1 px-4 py-3">
+      {/* 24 px tall (`py-0.5` round the 20 px line), the Tracks disclosure's
+          height, and `-my-0.5` gives the 4 px back to the row, so the target
+          grows and nothing under it moves. */}
       <button
         type="button"
         aria-expanded={open}
         aria-controls={filesId}
         onClick={() => setOpen((was) => !was)}
-        className="focus-ring flex min-w-0 items-start gap-2 rounded-sm text-left text-sm font-medium"
+        className="focus-ring -my-0.5 flex min-w-0 items-start gap-2 rounded-sm py-0.5 text-left text-sm font-medium"
       >
         {/* One line box tall, so the caret centres on the name's first line. */}
         <span className="flex h-lh shrink-0 items-center">
@@ -143,26 +165,34 @@ function FolderRow({ folder }: Readonly<{ folder: SoulseekTransferFolder }>) {
         </div>
       )}
       {/* Always in the DOM, so the button's `aria-controls` points at
-          something; its files mount only while open. */}
+          something; its files mount only while open, by name, in the order
+          the result table listed them. */}
       <ul id={filesId} hidden={!open} className="flex flex-col gap-2 pt-1 pl-6">
-        {open && folder.files.map((file) => <FileRow key={file.id} file={file} />)}
+        {open &&
+          sortFiles(folder.files).map((file) => (
+            <FileRow key={file.id} file={file} line={fileLine(file, finished)} />
+          ))}
       </ul>
     </li>
   );
 }
 
-function FileRow({ file }: Readonly<{ file: SoulseekTransfer }>) {
+/** A file's name, and its line unless it has none (a file that arrived, once
+ * its folder is finished). */
+function FileRow({ file, line }: Readonly<{ file: SoulseekTransfer; line: string | null }>) {
   return (
     <li className="flex min-w-0 flex-col">
       <bdi className="min-w-0 text-sm wrap-anywhere">{file.name}</bdi>
-      <span
-        className={cn(
-          "text-muted-foreground text-xs tabular-nums",
-          file.state === "failed" && "text-destructive",
-        )}
-      >
-        {fileLine(file)}
-      </span>
+      {line !== null && (
+        <span
+          className={cn(
+            "text-muted-foreground text-xs tabular-nums",
+            file.state === "failed" && "text-destructive",
+          )}
+        >
+          {line}
+        </span>
+      )}
     </li>
   );
 }

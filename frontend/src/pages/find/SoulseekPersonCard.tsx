@@ -165,7 +165,8 @@ function FolderTable({
   const files = sortFiles(folder.files);
   const keys = files.map((file) => fileKey(folder.path, file.name));
   // Files outside any folder have no path to show, and no folder slskd can
-  // list: it answers 400 to an empty one (`UsersController.cs:167-170`).
+  // list: it answers 400 to an empty one (slskd 0.26.2,
+  // `UsersController.cs:192-194`).
   const label = folder.path === "" ? "No folder" : folder.path;
   const readable = folder.path !== "";
   const reading = read?.isFetching === true;
