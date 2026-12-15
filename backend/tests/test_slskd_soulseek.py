@@ -273,8 +273,9 @@ def test_an_unreachable_slskd_is_one_line(
 def test_an_address_httpx_cannot_use_is_the_unreachable_line(
     base_url: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    config = SlskdConfig(base_url=base_url, token=_TOKEN)
     with pytest.raises(SlskdError) as caught:
-        soulseek.connection(SlskdConfig(base_url=base_url, token=_TOKEN))
+        soulseek.connection(config)
     assert str(caught.value) == soulseek.UNREACHABLE
 
 
