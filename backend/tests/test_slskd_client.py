@@ -265,6 +265,19 @@ def test_search_status_reads_the_counts(monkeypatch: pytest.MonkeyPatch) -> None
     )
 
 
+def test_search_status_reads_when_slskd_saved_the_responses(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``endedAt`` is read as given; it stays null until slskd has saved the responses."""
+    ended = {**_STATUS, "endedAt": "2026-12-15T10:00:13.123Z"}
+    _serve(monkeypatch, lambda request: _json_reply(ended))
+    assert client.search_status(_BASE, _TOKEN, _SEARCH_ID).ended_at == "2026-12-15T10:00:13.123Z"
+
+    running = {**_STATUS, "endedAt": None}
+    _serve(monkeypatch, lambda request: _json_reply(running))
+    assert client.search_status(_BASE, _TOKEN, _SEARCH_ID).ended_at is None
+
+
 def test_search_responses_reads_each_peer_and_its_files(monkeypatch: pytest.MonkeyPatch) -> None:
     """The response list is read, backslashes and all, ignoring unknown fields."""
     seen = _serve(monkeypatch, lambda request: _json_reply(_RESPONSE_LIST))

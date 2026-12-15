@@ -58,10 +58,17 @@ class SoulseekServer(_SlskdModel):
 
 
 class SearchStatus(_SlskdModel):
-    """One search's own progress."""
+    """One search's own progress.
+
+    ``ended_at`` stays null until slskd has saved the responses: 0.26.2 sets it in
+    the same write that saves them (``SearchService.cs:358-361``), a moment
+    after ``is_complete`` turns true (``:284-285``). Kept as text, since only
+    whether it is set is read.
+    """
 
     state: str = ""
     is_complete: bool = False
+    ended_at: str | None = None
     response_count: int = 0
     file_count: int = 0
 

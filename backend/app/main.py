@@ -33,6 +33,7 @@ from app.api.plex import router as plex_router
 from app.api.reorganize import router as reorganize_router
 from app.api.search import router as search_router
 from app.api.slskd import router as slskd_router
+from app.api.soulseek import router as soulseek_router
 from app.api.sources import router as sources_router
 from app.api.stats import router as stats_router
 from app.api.trash import router as trash_router
@@ -702,6 +703,7 @@ app.include_router(bank_router, prefix="/api")
 app.include_router(trash_router, prefix="/api")
 app.include_router(yubal_router, prefix="/api")
 app.include_router(find_router, prefix="/api")
+app.include_router(soulseek_router, prefix="/api")
 
 # Production single-image mode: serve the built SPA. Registered after every
 # API router so the catch-all cannot shadow /api/*. Dev (static_dir unset)
