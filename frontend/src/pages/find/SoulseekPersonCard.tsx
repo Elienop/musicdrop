@@ -8,7 +8,7 @@ import {
   soulseekFolderQuery,
   useSoulseekDownload,
 } from "@/api/useSoulseek";
-import { Downloads, Expand, Folder, Search, Spinner } from "@/components/icons";
+import { Downloads, Expand, Folder, Search, Spinner, Success } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -41,8 +41,11 @@ import {
   tickedFiles,
 } from "@/pages/find/soulseekFiles";
 
-/** Hidden below `sm`, where the file cell carries them on a line of its own. */
-const WIDE_ONLY = "hidden sm:table-cell";
+/** Hidden below `sm`, where the file cell carries them on a line of its own.
+ * `align-top` (over the primitive's `align-middle`): a row is two lines or
+ * more on a phone, and every cell keeps to the name's first line rather than
+ * centring on the whole row. */
+const WIDE_ONLY = "hidden align-top sm:table-cell";
 
 /**
  * One person who answered a Soulseek search, as slskd's page shows them: the
@@ -110,10 +113,14 @@ export function SoulseekPersonCard({
               onClick={() => setOpen((was) => !was)}
               className="focus-ring flex min-w-0 items-start gap-2 rounded-sm text-left"
             >
-              <Expand
-                aria-hidden="true"
-                className={cn("size-4 shrink-0 transition-transform", !open && "-rotate-90")}
-              />
+              {/* One line box tall (`h-lh`), so the caret centres on the
+                  name's first line, however many lines the name takes. */}
+              <span className="flex h-lh shrink-0 items-center">
+                <Expand
+                  aria-hidden="true"
+                  className={cn("size-4 transition-transform", !open && "-rotate-90")}
+                />
+              </span>
               <bdi className="min-w-0 wrap-anywhere">{person.username}</bdi>
             </button>
           </h2>
@@ -154,10 +161,13 @@ function FolderTable({
   onTick: (keys: readonly string[], on: boolean) => void;
 }>) {
   const headingId = useId();
+  const boxId = useId();
   const files = sortFiles(folder.files);
   const keys = files.map((file) => fileKey(folder.path, file.name));
-  // Files outside any folder have no path to show.
+  // Files outside any folder have no path to show, and no folder slskd can
+  // list: it answers 400 to an empty one (`UsersController.cs:167-170`).
   const label = folder.path === "" ? "No folder" : folder.path;
+  const readable = folder.path !== "";
   const reading = read?.isFetching === true;
 
   function handleRead() {
@@ -166,13 +176,17 @@ function FolderTable({
     void read?.refetch();
   }
 
+  // Not a `<section>` named by its heading: every folder of every card would
+  // be a landmark. The heading and the table it names are enough.
   return (
-    <section aria-labelledby={headingId} className="flex flex-col gap-2">
+    <div className="flex flex-col gap-2">
       <h3 id={headingId} className="flex min-w-0 items-start gap-2 text-sm font-medium">
         <Folder aria-hidden="true" className="text-muted-foreground mt-0.5 size-4 shrink-0" />
         <bdi className="min-w-0 wrap-anywhere">{label}</bdi>
       </h3>
-      <div className="rounded-lg border">
+      {/* `overflow-hidden`: the rows' hover fill would otherwise square off
+          the rounded corners. Focus rings sit inside the cells' padding. */}
+      <div className="overflow-hidden rounded-lg border">
         <Table aria-labelledby={headingId}>
           <TableHeader>
             <TableRow>
@@ -196,17 +210,20 @@ function FolderTable({
               const on = ticked.has(key);
               return (
                 <TableRow key={key} data-state={on ? "selected" : undefined}>
-                  <TableCell>
+                  <TableCell className="align-top">
                     <Checkbox
+                      id={`${boxId}-${i}`}
                       checked={on}
                       onCheckedChange={(checked) => onTick([key], checked === true)}
-                      aria-label={file.name}
                     />
                   </TableCell>
                   {/* Wraps anywhere: a table cell is `nowrap` by default, and
-                      a long name would widen the table past the screen. */}
+                      a long name would widen the table past the screen. The
+                      name is the box's label, so tapping it ticks the file. */}
                   <TableCell className="whitespace-normal wrap-anywhere">
-                    <bdi>{file.name}</bdi>
+                    <label htmlFor={`${boxId}-${i}`}>
+                      <bdi>{file.name}</bdi>
+                    </label>
                     <span className="text-muted-foreground block text-xs tabular-nums sm:hidden">
                       {fileFacts(file)}
                     </span>
@@ -231,33 +248,38 @@ function FolderTable({
           </TableBody>
         </Table>
         {/* The label wraps (`h-auto whitespace-normal`): on a phone it is
-            wider than the card. */}
-        <div className="border-t p-1">
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={handleRead}
-            aria-disabled={reading || undefined}
-            className={cn(
-              "h-auto min-h-8 w-full whitespace-normal",
-              "aria-disabled:pointer-events-none aria-disabled:opacity-50",
-            )}
-          >
-            {reading ? (
-              <Spinner className="animate-spin" aria-hidden="true" />
-            ) : (
-              <Search aria-hidden="true" />
-            )}
-            Search for additional files in this folder
-          </Button>
-        </div>
+            wider than the card. Muted, a quiet footer as on slskd's page: the
+            ghost button sets no colour of its own, and its hover brings the
+            foreground back. Not for "No folder", which slskd cannot list. */}
+        {readable && (
+          <div className="text-muted-foreground border-t p-1">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={handleRead}
+              aria-disabled={reading || undefined}
+              aria-describedby={headingId}
+              className={cn(
+                "h-auto min-h-8 w-full whitespace-normal",
+                "aria-disabled:pointer-events-none aria-disabled:opacity-50",
+              )}
+            >
+              {reading ? (
+                <Spinner className="animate-spin" aria-hidden="true" />
+              ) : (
+                <Search aria-hidden="true" />
+              )}
+              Search for additional files in this folder
+            </Button>
+          </div>
+        )}
       </div>
       {read?.isError === true && (
         <p role="alert" className="text-destructive text-sm">
           {read.error.message}
         </p>
       )}
-    </section>
+    </div>
   );
 }
 
@@ -281,7 +303,9 @@ function DownloadFooter({
   if (files.length === 0 && !download.isPending) return null;
 
   const tooMany = files.length > MAX_DOWNLOAD_FILES;
-  const inert = tooMany || download.isPending;
+  // Sent stays inert until the ticks change (`handleTick` resets it): a
+  // second press would only answer "0 queued".
+  const inert = tooMany || download.isPending || download.isSuccess;
   const size = files.reduce((total, file) => total + file.size, 0);
 
   function handleDownload() {
@@ -296,6 +320,8 @@ function DownloadFooter({
         onClick={handleDownload}
         aria-disabled={inert || undefined}
         aria-describedby={tooMany ? `${countId} ${limitId}` : countId}
+        // Every card's button would otherwise be just "Download" on Tab.
+        aria-label={`Download from ${username}`}
         className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
       >
         {download.isPending ? (
@@ -306,14 +332,24 @@ function DownloadFooter({
         Download
       </Button>
       <span id={countId} className="text-muted-foreground text-sm tabular-nums">
-        {`${files.length} ${plural(files.length, "file")}${SEGMENT_SEP}${formatBytes(size)}`}
+        {`${files.length.toLocaleString("en-US")} ${plural(files.length, "file")}${SEGMENT_SEP}${formatBytes(size)}`}
       </span>
       {tooMany && (
         <p id={limitId} className="text-muted-foreground text-sm">
           {`${MAX_DOWNLOAD_FILES.toLocaleString("en-US")} files at most per download.`}
         </p>
       )}
-      <output className="text-sm">{download.isSuccess ? queuedLine(download.data) : ""}</output>
+      {/* Empty, it is out of the flow (`empty:sr-only`), so it cannot wrap
+          onto a line of its own; mounted all along, so the answer is read.
+          The icon sets the answer apart from the count beside Download. */}
+      <output className="flex items-center gap-1.5 text-sm empty:sr-only">
+        {download.isSuccess && (
+          <>
+            <Success className="text-success size-4 shrink-0" aria-hidden="true" />
+            {queuedLine(download.data)}
+          </>
+        )}
+      </output>
       {download.isError && (
         <p role="alert" className="text-destructive text-sm">
           {download.error.message}

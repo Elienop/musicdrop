@@ -6,7 +6,6 @@ import {
   type useSoulseekConnection,
 } from "@/api/useSoulseek";
 import { Error as ErrorIcon, Info, Online, Spinner, UpNext } from "@/components/icons";
-import { PageSkeleton } from "@/components/system/PageSkeleton";
 import { StatusBanner } from "@/components/system/StatusBanner";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -53,10 +52,17 @@ export function SoulseekConnectionLine({
     );
   }
   if (connection.isPending) {
+    // PageSkeleton's shape, with the id on the spoken line: a blocked Search
+    // points at it meanwhile. 58 px, the banner's own height (its 32 px
+    // button, `p-3` and a 1 px border), so the search box does not move when
+    // the line lands.
     return (
-      <PageSkeleton announce="Checking slskd…">
-        <Skeleton className="h-14 rounded-xl" />
-      </PageSkeleton>
+      <>
+        <output id={SOULSEEK_STATUS_ID} className="sr-only block">
+          Checking slskd…
+        </output>
+        <Skeleton className="h-14.5 rounded-xl" aria-hidden="true" />
+      </>
     );
   }
 
@@ -102,7 +108,11 @@ export function SoulseekConnectionLine({
       >
         <p id={SOULSEEK_STATUS_ID}>{LINE[status]}</p>
       </StatusBanner>
-      {change.isError && (
+      {/* Only while the press it answers still makes sense: a Connect refused
+          while disconnected, a Disconnect refused while connected. If slskd
+          got there some other way, the old refusal would contradict the line
+          above. */}
+      {change.isError && change.variables === connect && (
         <p role="alert" className="text-destructive text-sm">
           {change.error.message}
         </p>

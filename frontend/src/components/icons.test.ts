@@ -61,6 +61,7 @@ const CONCEPTS = [
   "SkipForward",
   "Spinner",
   "Confirm",
+  "Indeterminate",
   "Merge",
   "Expand",
   "External",

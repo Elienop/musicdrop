@@ -9,6 +9,9 @@ export type SoulseekFolder = components["schemas"]["SoulseekFolder"];
 export type SoulseekFile = components["schemas"]["SoulseekFile"];
 export type SoulseekQueued = components["schemas"]["SoulseekQueued"];
 export type SoulseekDownloadRequest = components["schemas"]["SoulseekDownloadRequest"];
+export type SoulseekDownloads = components["schemas"]["SoulseekDownloads"];
+export type SoulseekTransferFolder = components["schemas"]["SoulseekTransferFolder"];
+export type SoulseekTransfer = components["schemas"]["SoulseekTransfer"];
 
 /** Whether slskd is logged in to Soulseek, or `not_set_up` when the
  * connection route answers 409 (slskd's address or API key is empty). */
@@ -22,7 +25,14 @@ export const MAX_DOWNLOAD_FILES = 1000;
 /** How often the connection is read again while slskd is connecting. */
 export const CONNECTION_POLL_MS = 1_000;
 
+/** How often the Downloads list is read again while a file is queued or
+ * downloading: the YouTube Music list's pace (`JOBS_POLL_MS`). */
+export const DOWNLOADS_POLL_MS = 2_000;
+
+// Both under "slskd": saving slskd's settings re-reads everything that came
+// from the old address or key (`useSaveSlskdSettings`).
 const CONNECTION_KEY = ["slskd", "connection"] as const;
+const DOWNLOADS_KEY = ["slskd", "downloads"] as const;
 
 async function readConnection(): Promise<SoulseekStatus> {
   const request = client.GET("/api/slskd/connection");
@@ -84,9 +94,13 @@ function searchQuery(q: string) {
         "Couldn’t search Soulseek. Try again.",
       ),
     retry: false,
-    // A search's answer is kept for the session and never read again on its
-    // own: each one makes slskd ask the whole network under the owner's name.
-    staleTime: Infinity,
+    // A search's answer is kept for the session: each one makes slskd ask the
+    // whole network under the owner's name. "static", not Infinity: a bare
+    // `invalidateQueries()` (deleting an album does one) beats Infinity and
+    // would make the next switch or submit send it again; "static" is checked
+    // before invalidation. Never read on its own: `useSoulseekSearch` is
+    // disabled, so only `useRunSoulseekSearch` sends one.
+    staleTime: "static",
     gcTime: Infinity,
   });
 }
@@ -117,12 +131,16 @@ export function useRunSoulseekSearch() {
   const qc = useQueryClient();
   return (q: string, again: boolean): Promise<void> => {
     const search = () =>
-      qc.query({ ...searchQuery(q), staleTime: again ? 0 : Infinity }).then(
+      qc.query({ ...searchQuery(q), staleTime: again ? 0 : "static" }).then(
         () => undefined,
         () => undefined,
       );
-    const known = qc.getQueryData(connectionQuery.queryKey);
-    if (known === "connected") return search();
+    const connection = qc.getQueryState(connectionQuery.queryKey);
+    const known = connection?.data;
+    // A read that failed after one that said "connected" still holds that
+    // answer: the page then shows the failure and blocks Search, so this
+    // sends nothing either.
+    if (known === "connected" && connection?.status !== "error") return search();
     if (known !== undefined) return Promise.resolve();
     return qc.query(connectionQuery).then(
       (status) => (status === "connected" ? search() : undefined),
@@ -149,13 +167,40 @@ export function soulseekFolderQuery(username: string, path: string) {
   });
 }
 
-/** Queue one person's files in slskd, as one request. */
+/** Queue one person's files in slskd, as one request. When slskd queued at
+ * least one, the Downloads list is read again, so the new files appear and,
+ * being queued, start its poll. */
 export function useSoulseekDownload() {
+  const qc = useQueryClient();
   return useMutation<SoulseekQueued, Error, SoulseekDownloadRequest>({
     mutationFn: (body) =>
       unwrapLine(
         client.POST("/api/find/soulseek/downloads", { body }),
         "Couldn’t send these to slskd.",
       ),
+    onSuccess: ({ queued }) => {
+      if (queued > 0) void qc.invalidateQueries({ queryKey: DOWNLOADS_KEY });
+    },
+  });
+}
+
+/** slskd's downloads, grouped per person and folder, in slskd's order. Call it
+ * only once slskd is set up (the page mounts the list only then): before that
+ * the route would only answer 409.
+ *
+ * Read again every few seconds while a file is queued or downloading
+ * (`active`), and not once none is: slskd keeps finished downloads in its list
+ * until they are cleared there, and they do not move. It also stops after a
+ * failed read, leaving the error line and its Retry on screen; a successful
+ * Retry starts it again. */
+export function useSoulseekDownloads() {
+  return useQuery({
+    queryKey: DOWNLOADS_KEY,
+    queryFn: () =>
+      unwrapLine(client.GET("/api/find/soulseek/downloads"), "Couldn’t load downloads."),
+    refetchInterval: (query) => {
+      if (query.state.status === "error") return false;
+      return query.state.data?.active === true ? DOWNLOADS_POLL_MS : false;
+    },
   });
 }

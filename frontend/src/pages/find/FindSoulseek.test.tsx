@@ -1,12 +1,15 @@
-import { focusManager } from "@tanstack/react-query";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { focusManager, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { useState } from "react";
-import { useLocation, useNavigate } from "react-router";
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router";
 import { afterEach, describe, expect, test } from "vitest";
 
+import { createAppQueryClient } from "@/api/queryClient";
 import type { components } from "@/api/schema";
+import { useSaveSlskdSettings } from "@/api/useSlskd";
+import { CONNECTION_POLL_MS, DOWNLOADS_POLL_MS } from "@/api/useSoulseek";
 import { SEGMENT_SEP as SEP } from "@/lib/format";
 import { FindMusicPage } from "@/pages/find/FindMusicPage";
 import { server } from "@/test/msw-server";
@@ -16,6 +19,8 @@ type Person = components["schemas"]["SoulseekPerson"];
 type File = components["schemas"]["SoulseekFile"];
 type Folder = components["schemas"]["SoulseekFolder"];
 type Status = components["schemas"]["SoulseekConnection"]["status"];
+type Downloads = components["schemas"]["SoulseekDownloads"];
+type Transfer = components["schemas"]["SoulseekTransfer"];
 
 const ORIGIN = window.location.origin;
 const CONNECTION = `${ORIGIN}/api/slskd/connection`;
@@ -49,6 +54,15 @@ function person(username: string, overrides: Partial<Person> = {}): Person {
   };
 }
 
+function transfer(name: string, state: Transfer["state"], overrides: Partial<Transfer> = {}): Transfer {
+  return { id: `${name}-id`, name, size: 1_000_000, state, percent: 0, speed: 0, ...overrides };
+}
+
+/** Wait, in real time, inside `act`: for "nothing more happens" checks. */
+async function pause(ms: number) {
+  await act(() => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+}
+
 /** A handler that holds its answer until `release()` is called. */
 function gate() {
   let release = () => {};
@@ -58,18 +72,21 @@ function gate() {
   return { held, release };
 }
 
-/** slskd set up and connected (or `statuses` in turn, the last one kept), and
- * a search answering `people`. Each handler counts what it was sent. */
+/** slskd set up and connected (or `statuses` in turn, the last one kept), a
+ * search answering `people`, and slskd's downloads list (`lists` in turn, the
+ * last one kept; empty by default). Each handler counts what it was sent. */
 function serve({
   statuses = ["connected"] as (Status | 409)[],
   people = [person("hongkongfooey")],
   folder,
   held,
+  lists = [{ people: [], active: false }],
 }: {
   statuses?: (Status | 409)[];
   people?: Person[];
   folder?: Folder;
   held?: Promise<void>;
+  lists?: Downloads[];
 } = {}) {
   const calls = {
     connection: 0,
@@ -78,6 +95,7 @@ function serve({
     search: [] as unknown[],
     folder: [] as unknown[],
     downloads: [] as unknown[],
+    list: 0,
     jobs: 0,
     youtube: 0,
   };
@@ -124,6 +142,11 @@ function serve({
       calls.downloads.push(await request.json());
       return HttpResponse.json({ queued: 1, failed: 0 });
     }),
+    http.get(DOWNLOADS, () => {
+      const list = lists[Math.min(calls.list, lists.length - 1)];
+      calls.list += 1;
+      return HttpResponse.json(list);
+    }),
   );
   return calls;
 }
@@ -157,6 +180,26 @@ function Remountable() {
   );
 }
 
+/** A bare `invalidateQueries()`, as deleting an album or an artist does. */
+function InvalidateEverything() {
+  const qc = useQueryClient();
+  return (
+    <button type="button" onClick={() => void qc.invalidateQueries()}>
+      Invalidate everything
+    </button>
+  );
+}
+
+/** Saving slskd's settings, as Settings → Sources does. */
+function SaveSlskd() {
+  const save = useSaveSlskdSettings();
+  return (
+    <button type="button" onClick={() => save.mutate({ base_url: "http://slskd:5030" })}>
+      Save slskd
+    </button>
+  );
+}
+
 function renderPage(route = "/find?source=soulseek") {
   return renderWithProviders(<Remountable />, { route, path: "/find" });
 }
@@ -175,6 +218,15 @@ async function searchFor(term: string) {
 
 function findPerson(username: string): Promise<HTMLElement> {
   return screen.findByRole("heading", { level: 2, name: username });
+}
+
+/** The names on the result cards, in order (the Downloads list has a level-2
+ * heading of its own). */
+function cardNames(): (string | null)[] {
+  return screen
+    .getAllByRole("heading", { level: 2 })
+    .filter((heading) => heading.closest("[data-slot=card]") !== null)
+    .map((heading) => heading.textContent);
 }
 
 function card(username: string): HTMLElement {
@@ -207,8 +259,11 @@ describe("the source switch", () => {
     expect(screen.getByRole("status", { name: "Address" })).toHaveTextContent(
       "/find?source=soulseek&q=tino",
     );
-    // yubal's Downloads list is YouTube Music's.
-    expect(screen.queryByRole("heading", { name: "Downloads" })).not.toBeInTheDocument();
+    // Each side has its own Downloads list: this one is slskd's.
+    const downloads = await screen.findByRole("region", { name: "Downloads" });
+    expect(await within(downloads).findByText("No downloads yet.")).toBeInTheDocument();
+    expect(calls.list).toBe(1);
+    expect(calls.jobs).toBe(1);
 
     await user.click(within(source).getByRole("button", { name: "YouTube Music" }));
     await screen.findByText("0 results · YouTube Music");
@@ -307,23 +362,121 @@ describe("a Soulseek search is sent only by the owner", () => {
     const { held, release } = gate();
     serve({ held });
     await searchFor("tino");
-    expect(
-      await screen.findByText("Searching Soulseek. This can take up to 20 seconds."),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Searching Soulseek, up to 20 seconds…")).toBeInTheDocument();
     release();
     expect(await findPerson("hongkongfooey")).toBeInTheDocument();
-    expect(
-      screen.queryByText("Searching Soulseek. This can take up to 20 seconds."),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByText("Searching Soulseek, up to 20 seconds…")).not.toBeInTheDocument();
   });
 
   test("the same query again is searched again, and its old answer stays meanwhile", async () => {
     const calls = serve();
     const user = await searchFor("tino");
     await findPerson("hongkongfooey");
+    const second = gate();
+    server.use(
+      http.post(SEARCH, async ({ request }) => {
+        calls.search.push(await request.json());
+        await second.held;
+        return HttpResponse.json({ people: [person("hongkongfooey")] });
+      }),
+    );
     await user.click(screen.getByRole("button", { name: "Search" }));
     await waitFor(() => expect(calls.search).toHaveLength(2));
+    // Held: the old answer is on screen, and nothing visible was put above it
+    // (the line is only said).
     expect(screen.getByRole("heading", { level: 2, name: "hongkongfooey" })).toBeInTheDocument();
+    expect(screen.getByText("Searching Soulseek, up to 20 seconds…")).toHaveClass("sr-only");
+    second.release();
+    await waitFor(() =>
+      expect(screen.queryByText("Searching Soulseek, up to 20 seconds…")).not.toBeInTheDocument(),
+    );
+    expect(screen.getByRole("heading", { level: 2, name: "hongkongfooey" })).toBeInTheDocument();
+  });
+
+  test("the searching line's live region is there before the search starts", async () => {
+    const { held, release } = gate();
+    serve({ held });
+    renderPage();
+    const user = userEvent.setup();
+    await screen.findByText("Connected to Soulseek.");
+    // A region mounted together with its text is often not read.
+    const before = new Set<Element>(document.querySelectorAll("output"));
+    await user.type(screen.getByRole("searchbox", { name: "Search Soulseek" }), "tino{Enter}");
+    const line = await screen.findByText("Searching Soulseek, up to 20 seconds…");
+    expect(line.tagName).toBe("OUTPUT");
+    expect(line).not.toHaveClass("sr-only");
+    expect(before.has(line)).toBe(true);
+    release();
+    await findPerson("hongkongfooey");
+  });
+
+  test("Retry after a re-run failed sends the search again", async () => {
+    const calls = serve();
+    const user = await searchFor("tino");
+    await findPerson("hongkongfooey");
+    server.use(
+      http.post(SEARCH, async ({ request }) => {
+        calls.search.push(await request.json());
+        return HttpResponse.json(
+          { detail: "slskd is busy with another search. Try again in a moment." },
+          { status: 502 },
+        );
+      }, { once: true }),
+    );
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    const alert = await screen.findByRole("alert");
+    // The old answer is still on screen, so only a forced send can retry.
+    expect(screen.getByRole("heading", { level: 2, name: "hongkongfooey" })).toBeInTheDocument();
+    await user.click(within(alert).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(calls.search).toHaveLength(3));
+  });
+
+  test("a bare invalidation (deleting an album does one) does not make a cached search send again", async () => {
+    const calls = serve();
+    const user = userEvent.setup();
+    renderWithProviders(
+      <>
+        <Remountable />
+        <InvalidateEverything />
+      </>,
+      { route: "/find?q=tino", path: "/find" },
+    );
+    await screen.findByText("0 results · YouTube Music");
+    const source = screen.getByRole("group", { name: "Source" });
+    await user.click(within(source).getByRole("button", { name: "Soulseek" }));
+    await findPerson("hongkongfooey");
+    await user.click(within(source).getByRole("button", { name: "YouTube Music" }));
+    await screen.findByText("0 results · YouTube Music");
+    await user.click(screen.getByRole("button", { name: "Invalidate everything" }));
+    await user.click(within(source).getByRole("button", { name: "Soulseek" }));
+    expect(await findPerson("hongkongfooey")).toBeInTheDocument();
+    await pause(100);
+    expect(calls.search).toHaveLength(1);
+  });
+
+  test("with the app's own client, whose default retries once, a failed search is sent once", async () => {
+    const calls = serve();
+    server.use(
+      http.post(SEARCH, async ({ request }) => {
+        calls.search.push(await request.json());
+        return HttpResponse.json({ detail: "slskd is busy." }, { status: 502 });
+      }),
+    );
+    render(
+      <QueryClientProvider client={createAppQueryClient()}>
+        <MemoryRouter initialEntries={["/find?source=soulseek"]}>
+          <Routes>
+            <Route path="/find" element={<FindMusicPage />} />
+          </Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const user = userEvent.setup();
+    await screen.findByText("Connected to Soulseek.");
+    await user.type(screen.getByRole("searchbox", { name: "Search Soulseek" }), "tino{Enter}");
+    // Long enough for the app's retry (one second) to have happened.
+    expect(await screen.findByText("slskd is busy.", undefined, { timeout: 3000 })).toBeInTheDocument();
+    expect(calls.search).toHaveLength(1);
   });
 });
 
@@ -381,7 +534,9 @@ describe("the connection", () => {
     expect(
       await screen.findByText("Not connected to Soulseek. Connect to search."),
     ).toBeInTheDocument();
-    expect(screen.getByText("Press Search to look for “tino”.")).toBeInTheDocument();
+    // Search is blocked, so nothing invites a press of it.
+    expect(screen.queryByText("Press Search to look for “tino”.")).not.toBeInTheDocument();
+    expect(screen.getByText("Find music people share.")).toBeInTheDocument();
     expect(calls.search).toHaveLength(0);
   });
 
@@ -449,6 +604,144 @@ describe("the connection", () => {
     );
     expect(within(alert).getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
+
+  test("once connected, the connection is not read again on its own", async () => {
+    const calls = serve({ statuses: ["disconnected", "connecting", "connected"] });
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Connect" }));
+    await screen.findByText("Connected to Soulseek.", undefined, { timeout: 3000 });
+    const reads = calls.connection;
+    await pause(CONNECTION_POLL_MS * 1.5);
+    expect(calls.connection).toBe(reads);
+  }, 10_000);
+
+  test("a failed read while connecting stops the poll; the line's Retry is the way on", async () => {
+    serve();
+    let reads = 0;
+    server.use(
+      http.get(CONNECTION, () => {
+        reads += 1;
+        return reads === 1
+          ? HttpResponse.json({ status: "connecting" })
+          : HttpResponse.json({ detail: "Couldn’t reach slskd." }, { status: 502 });
+      }),
+    );
+    renderPage();
+    await screen.findByText("Couldn’t reach slskd.", undefined, { timeout: 3000 });
+    const after = reads;
+    await pause(CONNECTION_POLL_MS * 1.5);
+    expect(reads).toBe(after);
+  }, 10_000);
+
+  test("a connection read that failed after \"connected\" blocks the switch's search too", async () => {
+    const calls = serve();
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText("Connected to Soulseek.");
+    server.use(
+      http.get(CONNECTION, () =>
+        HttpResponse.json({ detail: "Couldn’t reach slskd." }, { status: 502 }),
+      ),
+    );
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    await screen.findByText("Couldn’t reach slskd.");
+    const source = screen.getByRole("group", { name: "Source" });
+    await user.click(within(source).getByRole("button", { name: "YouTube Music" }));
+    await user.type(screen.getByRole("searchbox", { name: "Search YouTube Music" }), "tino{Enter}");
+    await screen.findByText("0 results · YouTube Music");
+    await user.click(within(source).getByRole("button", { name: "Soulseek" }));
+    expect(await screen.findByText("Couldn’t reach slskd.")).toBeInTheDocument();
+    await pause(100);
+    expect(calls.search).toHaveLength(0);
+  });
+
+  test("while the connection is read, Search and the box name a line that is there, and nothing invites a press", async () => {
+    serve();
+    const { held, release } = gate();
+    server.use(
+      http.get(CONNECTION, async () => {
+        await held;
+        return HttpResponse.json({ status: "connected" });
+      }),
+    );
+    renderPage("/find?source=soulseek&q=tino");
+    const search = await screen.findByRole("button", { name: "Search" });
+    expect(search).toHaveAttribute("aria-disabled", "true");
+    expect(search).toHaveAccessibleDescription("Checking slskd…");
+    expect(screen.getByRole("searchbox", { name: "Search Soulseek" })).toHaveAccessibleDescription(
+      "Checking slskd…",
+    );
+    expect(screen.queryByText("Press Search to look for “tino”.")).not.toBeInTheDocument();
+    release();
+    expect(await screen.findByText("Press Search to look for “tino”.")).toBeInTheDocument();
+  });
+
+  test("while disconnected, the search box says why Enter does nothing", async () => {
+    serve({ statuses: ["disconnected"] });
+    renderPage();
+    await screen.findByText("Not connected to Soulseek. Connect to search.");
+    expect(screen.getByRole("searchbox", { name: "Search Soulseek" })).toHaveAccessibleDescription(
+      "Not connected to Soulseek. Connect to search.",
+    );
+  });
+
+  test("saving slskd's settings reads the connection again: the setup line does not outlive the setup", async () => {
+    serve({ statuses: [409, "connected"] });
+    server.use(http.put(`${ORIGIN}/api/slskd/settings`, () => HttpResponse.json({})));
+    renderWithProviders(
+      <>
+        <Remountable />
+        <SaveSlskd />
+      </>,
+      { route: "/find?source=soulseek", path: "/find" },
+    );
+    await screen.findByRole("link", { name: "Settings → Sources" });
+    await userEvent.setup().click(screen.getByRole("button", { name: "Save slskd" }));
+    expect(await screen.findByText("Connected to Soulseek.")).toBeInTheDocument();
+  });
+
+  test("a second Connect while the first runs sends nothing", async () => {
+    const calls = serve({ statuses: ["disconnected"] });
+    const { held, release } = gate();
+    server.use(
+      http.post(CONNECTION, async () => {
+        calls.connect += 1;
+        await held;
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const user = userEvent.setup();
+    renderPage();
+    const connect = await screen.findByRole("button", { name: "Connect" });
+    connect.focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(connect).toHaveAttribute("aria-disabled", "true"));
+    await user.keyboard("{Enter}");
+    await pause(50);
+    expect(calls.connect).toBe(1);
+    release();
+  });
+
+  test("a refusal is not left under a state it no longer speaks for", async () => {
+    serve({ statuses: ["disconnected", "disconnected", "connected"] });
+    const line = "This API key can’t connect or disconnect. It needs slskd’s administrator role.";
+    server.use(http.post(CONNECTION, () => HttpResponse.json({ detail: line }, { status: 403 })));
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Connect" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(line);
+    // slskd connects some other way; the page reads it on a refocus.
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    expect(await screen.findByText("Connected to Soulseek.")).toBeInTheDocument();
+    expect(screen.queryByText(line)).not.toBeInTheDocument();
+  });
 });
 
 describe("the results", () => {
@@ -500,7 +793,7 @@ describe("the results", () => {
     expect(within(flac).getByText("8.6 MB")).toBeInTheDocument();
     expect(within(flac).getByText("3:07")).toBeInTheDocument();
     const mp3 = within(rossi).getByRole("row", { name: /02 Marinella\.mp3/ });
-    expect(within(mp3).getByText("245 Kbps, VBR")).toBeInTheDocument();
+    expect(within(mp3).getByText("245 kbps, VBR")).toBeInTheDocument();
   });
 
   test("peer text sits in <bdi>, so it cannot reorder the page around it", async () => {
@@ -549,11 +842,11 @@ describe("the results", () => {
       }),
     );
     const user = await searchFor("tino");
-    expect(screen.queryByRole("button", { name: "Download" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Download from barkbork" })).not.toBeInTheDocument();
     await user.click(await screen.findByRole("checkbox", { name: "b.mp3" }));
     await user.click(screen.getByRole("checkbox", { name: "Every file in No folder" }));
     await user.click(screen.getByRole("checkbox", { name: "a.mp3" }));
-    const download = screen.getByRole("button", { name: "Download" });
+    const download = screen.getByRole("button", { name: "Download from barkbork" });
     expect(download).toHaveAccessibleDescription(`3 files${SEP}3.5 MB`);
     await user.click(download);
     expect(await screen.findByText("2 queued, 1 not queued.")).toBeInTheDocument();
@@ -582,7 +875,7 @@ describe("the results", () => {
     );
     const user = await searchFor("tino");
     await user.click(await screen.findByRole("checkbox", { name: "Tino Rossi - Petit Papa Noël.mp3" }));
-    await user.click(screen.getByRole("button", { name: "Download" }));
+    await user.click(screen.getByRole("button", { name: "Download from hongkongfooey" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "That person is offline. Try again later.",
     );
@@ -593,16 +886,16 @@ describe("the results", () => {
     const calls = serve({ people: [person("hoarder", { folders: [{ path: XMAS, files: many }] })] });
     const user = await searchFor("tino");
     await user.click(await screen.findByRole("checkbox", { name: `Every file in ${XMAS}` }));
-    const download = screen.getByRole("button", { name: "Download" });
+    const download = screen.getByRole("button", { name: "Download from hoarder" });
     expect(download).toHaveAttribute("aria-disabled", "true");
     expect(download).toHaveAccessibleDescription(
-      `1001 files${SEP}1.0 KB 1,000 files at most per download.`,
+      `1,001 files${SEP}1.0 KB 1,000 files at most per download.`,
     );
     await user.click(download);
     expect(calls.downloads).toHaveLength(0);
     // One fewer is sent.
     await user.click(screen.getByRole("checkbox", { name: "0.mp3" }));
-    expect(download).toHaveAccessibleDescription(`1000 files${SEP}1.0 KB`);
+    expect(download).toHaveAccessibleDescription(`1,000 files${SEP}1.0 KB`);
     expect(download).not.toHaveAttribute("aria-disabled");
     await user.click(download);
     await waitFor(() => expect(calls.downloads).toHaveLength(1));
@@ -623,7 +916,7 @@ describe("the results", () => {
     const user = await searchFor("tino");
     await user.click(await screen.findByRole("checkbox", { name: "kept.mp3" }));
     await user.click(screen.getByRole("checkbox", { name: "gone.mp3" }));
-    const download = screen.getByRole("button", { name: "Download" });
+    const download = screen.getByRole("button", { name: "Download from hongkongfooey" });
     expect(download).toHaveAccessibleDescription(`2 files${SEP}3.0 MB`);
 
     await user.click(screen.getByRole("button", { name: "Search for additional files in this folder" }));
@@ -643,7 +936,8 @@ describe("the results", () => {
     const user = await searchFor("tino");
     await findPerson("open");
     expect(screen.getByText("2 people · Soulseek")).toBeInTheDocument();
-    const hide = screen.getByRole("switch", { name: "Hide people with no free slot" });
+    // The switch counts the people it can hide.
+    const hide = screen.getByRole("switch", { name: "Hide people with no free slot (1)" });
     expect(hide).toBeChecked();
     expect(screen.queryByRole("heading", { level: 2, name: "full" })).not.toBeInTheDocument();
     await user.click(hide);
@@ -665,11 +959,9 @@ describe("the results", () => {
     });
     const user = await searchFor("tino");
     await findPerson("fast-long");
-    const names = () =>
-      screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent);
-    expect(names()).toEqual(["fast-long", "slow-short"]);
+    expect(cardNames()).toEqual(["fast-long", "slow-short"]);
     await user.click(screen.getByRole("button", { name: "Queue" }));
-    expect(names()).toEqual(["slow-short", "fast-long"]);
+    expect(cardNames()).toEqual(["slow-short", "fast-long"]);
   });
 
   test("fold shows only each card's header; a card's name opens it alone", async () => {
@@ -687,17 +979,25 @@ describe("the results", () => {
     expect(within(card("two")).queryByRole("table")).not.toBeInTheDocument();
   });
 
-  test("five cards, then Show more; the button stays when everyone is shown", async () => {
-    serve({ people: Array.from({ length: 7 }, (_, i) => person(`p${i}`)) });
+  test("five cards, then Show more; focus moves to the first new card, and Tab goes on through them", async () => {
+    serve({ people: Array.from({ length: 12 }, (_, i) => person(`p${i}`)) });
     const user = await searchFor("tino");
     await findPerson("p0");
-    expect(screen.getAllByRole("heading", { level: 2 })).toHaveLength(5);
-    const more = screen.getByRole("button", { name: "Show more (2 left)" });
-    await user.click(more);
-    expect(screen.getAllByRole("heading", { level: 2 })).toHaveLength(7);
-    expect(more).toHaveTextContent("Everyone is shown");
-    expect(more).toHaveAttribute("aria-disabled", "true");
-    expect(more).toHaveFocus();
+    expect(cardNames()).toHaveLength(5);
+    screen.getByRole("button", { name: "Show more (7 left)" }).focus();
+    await user.keyboard("{Enter}");
+    expect(cardNames()).toHaveLength(10);
+    // On the first card the press added, not left on a button below them.
+    expect(screen.getByRole("button", { name: "p5" })).toHaveFocus();
+    await user.tab();
+    expect(within(card("p5")).getByRole("checkbox", { name: `Every file in ${XMAS}` })).toHaveFocus();
+
+    // The last press: focus on its first card, and the button is gone rather
+    // than left dimmed.
+    await user.click(screen.getByRole("button", { name: "Show more (2 left)" }));
+    expect(cardNames()).toHaveLength(12);
+    expect(screen.getByRole("button", { name: "p10" })).toHaveFocus();
+    expect(screen.queryByRole("button", { name: /Show more/ })).not.toBeInTheDocument();
   });
 
   test("ticks survive the card leaving the screen", async () => {
@@ -746,5 +1046,355 @@ describe("the results", () => {
     await searchFor("zzzz");
     expect(await screen.findByText("No results for “zzzz”")).toBeInTheDocument();
     expect(screen.getByText("0 people · Soulseek")).toBeInTheDocument();
+  });
+
+  test("a file's name ticks its box", async () => {
+    serve({ people: [person("barkbork", { folders: [{ path: XMAS, files: [file("a.mp3")] }] })] });
+    const user = await searchFor("tino");
+    await user.click(await screen.findByText("a.mp3"));
+    expect(screen.getByRole("checkbox", { name: "a.mp3" })).toHaveAttribute("aria-checked", "true");
+  });
+
+  test("each folder's read button says which folder, and no folder is a landmark", async () => {
+    serve({
+      people: [
+        person("barkbork", {
+          folders: [
+            { path: XMAS, files: [file("a.mp3")] },
+            { path: String.raw`music\Other`, files: [file("b.mp3")] },
+          ],
+        }),
+      ],
+    });
+    await searchFor("tino");
+    await findPerson("barkbork");
+    const reads = screen.getAllByRole("button", { name: "Search for additional files in this folder" });
+    expect(reads).toHaveLength(2);
+    expect(reads[0]).toHaveAccessibleDescription(XMAS);
+    expect(reads[1]).toHaveAccessibleDescription(String.raw`music\Other`);
+    expect(screen.queryByRole("region", { name: XMAS })).not.toBeInTheDocument();
+  });
+
+  test("the files outside any folder offer no folder read: slskd cannot list an empty folder", async () => {
+    serve({
+      people: [person("barkbork", { folders: [{ path: "", files: [file("loose.mp3")] }] })],
+    });
+    await searchFor("tino");
+    await screen.findByRole("checkbox", { name: "loose.mp3" });
+    expect(
+      screen.queryByRole("button", { name: "Search for additional files in this folder" }),
+    ).not.toBeInTheDocument();
+  });
+
+  test("a second press while a folder is read again sends nothing", async () => {
+    // The first read joins itself (TanStack dedupes a fetch with no data yet);
+    // a read AGAIN would be cancelled and re-sent by a second refetch, which
+    // is what the guard stops.
+    const calls = serve();
+    const user = await searchFor("tino");
+    const read = await screen.findByRole("button", {
+      name: "Search for additional files in this folder",
+    });
+    await user.click(read);
+    await waitFor(() => expect(calls.folder).toHaveLength(1));
+    await waitFor(() => expect(read).not.toHaveAttribute("aria-disabled"));
+    const { held, release } = gate();
+    server.use(
+      http.post(FOLDER, async ({ request }) => {
+        calls.folder.push(await request.json());
+        await held;
+        return HttpResponse.json({ path: XMAS, files: [] });
+      }),
+    );
+    read.focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(read).toHaveAttribute("aria-disabled", "true"));
+    await user.keyboard("{Enter}");
+    await pause(50);
+    expect(calls.folder).toHaveLength(2);
+    release();
+  });
+
+  test("a second press while a download is sent sends nothing", async () => {
+    const calls = serve();
+    const { held, release } = gate();
+    server.use(
+      http.post(DOWNLOADS, async ({ request }) => {
+        calls.downloads.push(await request.json());
+        await held;
+        return HttpResponse.json({ queued: 1, failed: 0 });
+      }),
+    );
+    const user = await searchFor("tino");
+    await user.click(await screen.findByRole("checkbox", { name: "Tino Rossi - Petit Papa Noël.mp3" }));
+    const download = screen.getByRole("button", { name: "Download from hongkongfooey" });
+    download.focus();
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(download).toHaveAttribute("aria-disabled", "true"));
+    await user.keyboard("{Enter}");
+    await pause(50);
+    expect(calls.downloads).toHaveLength(1);
+    release();
+    await screen.findByText("1 queued.");
+  });
+
+  test("a sent Download stays inert until the ticks change", async () => {
+    const calls = serve({
+      people: [person("barkbork", { folders: [{ path: XMAS, files: [file("a.mp3"), file("b.mp3")] }] })],
+    });
+    const user = await searchFor("tino");
+    await user.click(await screen.findByRole("checkbox", { name: "a.mp3" }));
+    const download = screen.getByRole("button", { name: "Download from barkbork" });
+    await user.click(download);
+    expect(await screen.findByText("1 queued.")).toBeInTheDocument();
+    expect(download).toHaveAttribute("aria-disabled", "true");
+    download.focus();
+    await user.keyboard("{Enter}");
+    expect(calls.downloads).toHaveLength(1);
+    // A new choice re-arms it.
+    await user.click(screen.getByRole("checkbox", { name: "b.mp3" }));
+    expect(download).not.toHaveAttribute("aria-disabled");
+  });
+});
+
+describe("the Soulseek Downloads list", () => {
+  const ALBUM_A = String.raw`share\Artist\Album A`;
+  const ALBUM_B = String.raw`music\Album B`;
+
+  async function downloadsRegion(): Promise<HTMLElement> {
+    return screen.findByRole("region", { name: "Downloads" });
+  }
+
+  /** Wait for a folder's status region to read `text` ("Album A: Queued"). */
+  async function findStatus(region: HTMLElement, text: string, timeout = 1000) {
+    await waitFor(
+      () =>
+        expect(within(region).getAllByRole("status").map((status) => status.textContent)).toContain(
+          text,
+        ),
+      { timeout },
+    );
+  }
+
+  test("slskd's downloads per person, in slskd's order; each folder one line until opened", async () => {
+    serve({
+      lists: [
+        {
+          people: [
+            {
+              username: "zed",
+              folders: [{ path: ALBUM_B, files: [transfer("01.flac", "done"), transfer("02.flac", "done")] }],
+            },
+            {
+              username: "amy",
+              folders: [
+                {
+                  path: ALBUM_A,
+                  files: [
+                    transfer("01.mp3", "downloading", { percent: 42.4, speed: 1_234_000 }),
+                    transfer("02.mp3", "queued"),
+                    transfer("03.mp3", "queued"),
+                  ],
+                },
+              ],
+            },
+          ],
+          active: false,
+        },
+      ],
+    });
+    renderPage();
+    const downloads = await downloadsRegion();
+    await within(downloads).findByRole("heading", { level: 3, name: "zed" });
+    expect(
+      within(downloads)
+        .getAllByRole("heading", { level: 3 })
+        .map((heading) => heading.textContent),
+    ).toEqual(["zed", "amy"]);
+
+    // A folder is named as slskd saves it, by its last part, and closed.
+    const albumB = within(downloads).getByRole("button", { name: "Album B" });
+    expect(albumB).toHaveAttribute("aria-expanded", "false");
+    expect(within(downloads).queryByText("01.flac")).not.toBeInTheDocument();
+    const rowB = albumB.closest("li");
+    if (rowB === null) throw new Error("no row");
+    expect(rowB).toHaveTextContent(`Done · 2 files`);
+    expect(within(rowB).getByRole("status")).toHaveTextContent("Album B: Done");
+    expect(within(rowB).queryByRole("progressbar")).not.toBeInTheDocument();
+
+    // One file at a time from a peer: the rest queued is normal.
+    const albumA = within(downloads).getByRole("button", { name: "Album A" });
+    const rowA = albumA.closest("li");
+    if (rowA === null) throw new Error("no row");
+    expect(rowA).toHaveTextContent(`Downloading · 0 of 3 done`);
+    expect(within(rowA).getByRole("progressbar", { name: "Album A progress" })).toHaveAttribute(
+      "aria-valuenow",
+      "14",
+    );
+    expect(rowA).toHaveTextContent("1.2 MB/s");
+
+    await userEvent.setup().click(albumA);
+    expect(albumA).toHaveAttribute("aria-expanded", "true");
+    expect(within(rowA).getByText("01.mp3").parentElement).toHaveTextContent(
+      `01.mp3Downloading · 42% · 1.2 MB/s`,
+    );
+    expect(within(rowA).getByText("02.mp3").parentElement).toHaveTextContent("02.mp3Queued");
+  });
+
+  test("a folder that finished with failures says so, and how many", async () => {
+    serve({
+      lists: [
+        {
+          people: [
+            {
+              username: "zed",
+              folders: [
+                {
+                  path: ALBUM_B,
+                  files: [
+                    transfer("01.flac", "done"),
+                    transfer("02.flac", "failed"),
+                    transfer("03.flac", "cancelled"),
+                  ],
+                },
+              ],
+            },
+          ],
+          active: false,
+        },
+      ],
+    });
+    renderPage();
+    const downloads = await downloadsRegion();
+    const row = (await within(downloads).findByRole("button", { name: "Album B" })).closest("li");
+    if (row === null) throw new Error("no row");
+    expect(row).toHaveTextContent(`Failed · 1 of 3 done · 1 failed · 1 cancelled`);
+    await userEvent.setup().click(within(row).getByRole("button", { name: "Album B" }));
+    expect(within(row).getByText("02.flac").parentElement).toHaveTextContent("02.flacFailed");
+    expect(within(row).getByText("03.flac").parentElement).toHaveTextContent("03.flacCancelled");
+  });
+
+  test("peer text sits in <bdi>", async () => {
+    const hostile = "‮evil‬";
+    serve({
+      lists: [
+        {
+          people: [
+            {
+              username: hostile,
+              folders: [{ path: hostile, files: [transfer(`${hostile}.mp3`, "done")] }],
+            },
+          ],
+          active: false,
+        },
+      ],
+    });
+    renderPage();
+    const downloads = await downloadsRegion();
+    const heading = await within(downloads).findByRole("heading", { level: 3, name: hostile });
+    expect(within(heading).getByText(hostile).tagName).toBe("BDI");
+    const folder = within(downloads).getByRole("button", { name: hostile });
+    expect(within(folder).getByText(hostile).tagName).toBe("BDI");
+    await userEvent.setup().click(folder);
+    expect(within(downloads).getByText(`${hostile}.mp3`).tagName).toBe("BDI");
+  });
+
+  test("read again while a file is queued or downloading, and not once none is", async () => {
+    const queued = {
+      people: [{ username: "amy", folders: [{ path: ALBUM_A, files: [transfer("01.mp3", "queued")] }] }],
+      active: true,
+    };
+    const done = {
+      people: [{ username: "amy", folders: [{ path: ALBUM_A, files: [transfer("01.mp3", "done")] }] }],
+      active: false,
+    };
+    const calls = serve({ lists: [queued, done] });
+    renderPage();
+    const downloads = await downloadsRegion();
+    await findStatus(downloads, "Album A: Queued");
+    await findStatus(downloads, "Album A: Done", DOWNLOADS_POLL_MS + 1000);
+    const reads = calls.list;
+    await pause(DOWNLOADS_POLL_MS * 1.5);
+    expect(calls.list).toBe(reads);
+  }, 15_000);
+
+  test("a failed read is one line with Retry, and the list is not read again on its own", async () => {
+    const active = {
+      people: [{ username: "amy", folders: [{ path: ALBUM_A, files: [transfer("01.mp3", "queued")] }] }],
+      active: true,
+    };
+    serve();
+    let reads = 0;
+    server.use(
+      http.get(DOWNLOADS, () => {
+        reads += 1;
+        // A proxy's 502 with no body: the page's own line.
+        return reads === 2 ? new HttpResponse(null, { status: 502 }) : HttpResponse.json(active);
+      }),
+    );
+    renderPage();
+    const downloads = await downloadsRegion();
+    const alert = await within(downloads).findByRole("alert", undefined, {
+      timeout: DOWNLOADS_POLL_MS + 1000,
+    });
+    expect(alert).toHaveTextContent("Couldn’t load downloads.");
+    const after = reads;
+    await pause(DOWNLOADS_POLL_MS * 1.5);
+    expect(reads).toBe(after);
+    await userEvent.setup().click(within(alert).getByRole("button", { name: "Retry" }));
+    await findStatus(downloads, "Album A: Queued");
+  }, 15_000);
+
+  test("a Download that queues a file reads the list again, so the files appear", async () => {
+    const calls = serve({
+      lists: [
+        { people: [], active: false },
+        {
+          people: [
+            {
+              username: "hongkongfooey",
+              folders: [{ path: XMAS, files: [transfer("Tino Rossi - Petit Papa Noël.mp3", "queued")] }],
+            },
+          ],
+          active: false,
+        },
+      ],
+    });
+    const user = await searchFor("tino");
+    const downloads = await downloadsRegion();
+    await within(downloads).findByText("No downloads yet.");
+    await user.click(await screen.findByRole("checkbox", { name: "Tino Rossi - Petit Papa Noël.mp3" }));
+    await user.click(screen.getByRole("button", { name: "Download from hongkongfooey" }));
+    await findStatus(downloads, "Xmas: Queued");
+    expect(calls.list).toBe(2);
+  });
+
+  test("a Download slskd queued nothing of does not read the list again", async () => {
+    const calls = serve();
+    server.use(http.post(DOWNLOADS, () => HttpResponse.json({ queued: 0, failed: 1 })));
+    const user = await searchFor("tino");
+    const downloads = await downloadsRegion();
+    await within(downloads).findByText("No downloads yet.");
+    await user.click(await screen.findByRole("checkbox", { name: "Tino Rossi - Petit Papa Noël.mp3" }));
+    await user.click(screen.getByRole("button", { name: "Download from hongkongfooey" }));
+    await screen.findByText("0 queued, 1 not queued.");
+    await pause(100);
+    expect(calls.list).toBe(1);
+  });
+
+  test("not set up: no Downloads list, and nothing asks slskd for it", async () => {
+    const calls = serve({ statuses: [409] });
+    renderPage();
+    await screen.findByRole("link", { name: "Settings → Sources" });
+    expect(screen.queryByRole("region", { name: "Downloads" })).not.toBeInTheDocument();
+    expect(calls.list).toBe(0);
+  });
+
+  test("the YouTube Music side never asks slskd for its list", async () => {
+    const calls = serve();
+    renderPage("/find");
+    await screen.findByRole("region", { name: "Downloads" });
+    await waitFor(() => expect(calls.jobs).toBe(1));
+    expect(calls.list).toBe(0);
   });
 });

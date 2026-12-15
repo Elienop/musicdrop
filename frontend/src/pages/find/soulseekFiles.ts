@@ -41,14 +41,16 @@ export function sortFiles(files: readonly SoulseekFile[]): SoulseekFile[] {
 }
 
 /** A file's quality as slskd's page shows it: `16/44.1kHz` for lossless,
- * `320 Kbps` for lossy, `245 Kbps, VBR` for a variable rate, and nothing when
- * the person's client sent neither (slskd `lib/util.js` `formatAttributes`). */
+ * `320 kbps` for lossy, `245 kbps, VBR` for a variable rate, and nothing when
+ * the person's client sent neither (slskd `lib/util.js` `formatAttributes`).
+ * `kbps` where slskd writes `Kbps`: the page's one spelling, as the YouTube
+ * Music Downloads list writes it. */
 export function formatAttributes(file: SoulseekFile): string {
   if (file.bit_depth && file.sample_rate) {
     return `${file.bit_depth}/${file.sample_rate / 1000}kHz`;
   }
   if (!file.bit_rate) return "";
-  return file.is_variable_bit_rate ? `${file.bit_rate} Kbps, VBR` : `${file.bit_rate} Kbps`;
+  return file.is_variable_bit_rate ? `${file.bit_rate} kbps, VBR` : `${file.bit_rate} kbps`;
 }
 
 /** Size, attributes and length on one line: the narrow screen's stand-in for
@@ -65,13 +67,17 @@ export function formatLength(seconds: number | null): string {
 }
 
 /** "Upload speed 17.4 MB/s · Free slot: yes · Queue 0": slskd's line under a
- * person's name. */
+ * person's name. Each segment's spaces are non-breaking, so a narrow card
+ * breaks the line only between segments, never inside "Free slot: yes" or
+ * "17.4 MB/s". */
 export function personFacts(person: SoulseekPerson): string {
   return [
     `Upload speed ${formatBytes(person.upload_speed)}/s`,
     `Free slot: ${person.free_slot ? "yes" : "no"}`,
     `Queue ${person.queue_length}`,
-  ].join(SEGMENT_SEP);
+  ]
+    .map((segment) => segment.replaceAll(" ", "\u00a0"))
+    .join(SEGMENT_SEP);
 }
 
 /** The ticked files among the folders on screen, as a download sends them. A

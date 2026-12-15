@@ -45,6 +45,7 @@ import {
 import { ExplicitBadge } from "@/pages/find/ExplicitBadge";
 import { LIST_CLASS, ResultsSkeleton } from "@/pages/find/ResultsSkeleton";
 import { SOULSEEK_STATUS_ID, SoulseekConnectionLine } from "@/pages/find/SoulseekConnection";
+import { SoulseekDownloads } from "@/pages/find/SoulseekDownloads";
 import { SoulseekResults } from "@/pages/find/SoulseekResults";
 import { YubalDownloads } from "@/pages/find/YubalDownloads";
 
@@ -114,7 +115,8 @@ function libraryBadge(library: YoutubeMusicSong["library"]) {
  * Music). YouTube Music sends a chosen song or album to yubal with Add, with
  * yubal's downloads list beside the results on a wide screen, below them
  * otherwise. Soulseek searches through slskd and lists what people share, as
- * slskd's own page does (`SoulseekResults`).
+ * slskd's own page does (`SoulseekResults`), with slskd's downloads list in
+ * the same place. Each source shows only its own list.
  *
  * The query lives in the URL (`?q=`), so a search survives a reload and Back
  * returns to the previous one. It is set on submit only: each search is two
@@ -135,7 +137,9 @@ function libraryBadge(library: YoutubeMusicSong["library"]) {
  * address is saved, Add is disabled, one line says where to set it up, and the
  * Downloads list is neither shown nor fetched. Soulseek needs slskd set up and
  * connected: until it is, the line under the header says why and Search does
- * nothing.
+ * nothing. Its Downloads list needs slskd set up only (slskd keeps it while
+ * disconnected), so it shows once the connection has been read and slskd is
+ * set up.
  */
 export function FindMusicPage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -153,8 +157,10 @@ export function FindMusicPage() {
   const soulseek = useSoulseekSearch(onYoutube ? "" : q);
   const runSoulseek = useRunSoulseekSearch();
   const soulseekReady = connection.data === "connected" && !connection.isError;
-  // Downloads, and the column it takes, are YouTube Music's.
-  const twoColumns = onYoutube && configured;
+  const slskdSetUp = connection.isSuccess && connection.data !== "not_set_up";
+  // Each source's Downloads, and the column it takes, once that source can
+  // answer for it.
+  const twoColumns = onYoutube ? configured : slskdSetUp;
 
   const meta = headerLine(
     source,
@@ -261,13 +267,18 @@ export function FindMusicPage() {
                 hintId={needsSetup ? SETUP_HINT_ID : undefined}
               />
             ) : (
-              <SoulseekResults q={q} search={soulseek} onRetry={() => void runSoulseek(q, true)} />
+              <SoulseekResults
+                q={q}
+                search={soulseek}
+                ready={soulseekReady}
+                onRetry={() => void runSoulseek(q, true)}
+              />
             )}
           </div>
         </div>
         {twoColumns && (
           <div className="min-w-0 xl:col-start-2 xl:row-start-2">
-            <YubalDownloads />
+            {onYoutube ? <YubalDownloads /> : <SoulseekDownloads />}
           </div>
         )}
       </div>
@@ -288,7 +299,8 @@ export function FindMusicPage() {
  * `blockedBy` is the id of the line saying why this source cannot search now
  * (Soulseek not connected or not set up): Search is then `aria-disabled`, read
  * with that line, and submitting does nothing. Not `disabled`, which would
- * drop the focus of an owner who just pressed it. */
+ * drop the focus of an owner who just pressed it. The box points at the same
+ * line, so Enter in it doing nothing is explained there too. */
 function SearchForm({
   source,
   query,
@@ -325,6 +337,7 @@ function SearchForm({
         aria-label={`Search ${name}`}
         placeholder={placeholder}
         maxLength={MAX_QUERY_LENGTH}
+        aria-describedby={blockedBy}
         value={draft}
         onChange={(e) => {
           const next = e.target.value;
@@ -336,7 +349,7 @@ function SearchForm({
         type="submit"
         aria-disabled={blockedBy === undefined ? undefined : true}
         aria-describedby={blockedBy}
-        className="aria-disabled:opacity-50"
+        className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
       >
         {busy ? (
           <Spinner className="animate-spin" aria-hidden="true" />

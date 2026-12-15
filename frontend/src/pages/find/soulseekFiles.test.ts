@@ -43,11 +43,11 @@ describe("formatAttributes reads as slskd's page", () => {
     ["lossless at a round rate", file({ bit_depth: 24, sample_rate: 48_000 }), "24/48kHz"],
     // A lossless file's bit rate is ignored, as slskd ignores it.
     ["lossless with a bit rate", file({ bit_depth: 16, sample_rate: 44_100, bit_rate: 1411 }), "16/44.1kHz"],
-    ["lossy", file({ bit_rate: 320 }), "320 Kbps"],
-    ["lossy, constant", file({ bit_rate: 320, is_variable_bit_rate: false }), "320 Kbps"],
-    ["lossy, variable", file({ bit_rate: 245, is_variable_bit_rate: true }), "245 Kbps, VBR"],
+    ["lossy", file({ bit_rate: 320 }), "320 kbps"],
+    ["lossy, constant", file({ bit_rate: 320, is_variable_bit_rate: false }), "320 kbps"],
+    ["lossy, variable", file({ bit_rate: 245, is_variable_bit_rate: true }), "245 kbps, VBR"],
     // Half of a lossless pair is not lossless: slskd needs both.
-    ["a depth with no rate", file({ bit_depth: 16, bit_rate: 900 }), "900 Kbps"],
+    ["a depth with no rate", file({ bit_depth: 16, bit_rate: 900 }), "900 kbps"],
     ["nothing sent", file(), ""],
     ["VBR with no rate", file({ is_variable_bit_rate: true }), ""],
   ])("%s", (_case, given, expected) => {
@@ -119,10 +119,10 @@ test("the queued line never says failed", () => {
 
 test("a person's line and a file's narrow-screen line", () => {
   expect(personFacts(person("x", { upload_speed: 17_370_000, free_slot: false, queue_length: 4 }))).toBe(
-    "Upload speed 17.4 MB/s · Free slot: no · Queue 4",
+    "Upload\u00a0speed\u00a017.4\u00a0MB/s \u00b7\u00a0Free\u00a0slot:\u00a0no \u00b7\u00a0Queue\u00a04",
   );
   expect(fileFacts(file({ size: 7_890_000, bit_rate: 320, length: 205 }))).toBe(
-    "7.9 MB · 320 Kbps · 3:25",
+    "7.9 MB · 320 kbps · 3:25",
   );
   // Missing parts leave no empty segment.
   expect(fileFacts(file({ size: 999, length: null }))).toBe("999 B");

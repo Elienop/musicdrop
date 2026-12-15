@@ -1,4 +1,5 @@
-import { type ReactNode, useId, useState } from "react";
+import { useId, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 
 import type { SoulseekPerson, useSoulseekSearch } from "@/api/useSoulseek";
 import { FindMusic, Search, Spinner } from "@/components/icons";
@@ -8,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
+import { cn } from "@/lib/utils";
 import { SoulseekPersonCard } from "@/pages/find/SoulseekPersonCard";
 import { arrangePeople, PAGE_SIZE, type SoulseekSort } from "@/pages/find/soulseekFiles";
 
@@ -22,61 +24,95 @@ const SORTS = [
  *
  * A search runs only on the owner's act (`useRunSoulseekSearch`), so a query
  * in the address that this session never searched (a reload, a pasted link)
- * waits for Search rather than asking the network on its own.
+ * waits for Search rather than asking the network on its own. While Search
+ * cannot send (`ready` false: slskd not set up, not connected, or its
+ * connection still being read) the prompt does not invite a press; the
+ * connection line above says why.
  *
- * A search run again keeps its old answer on screen under the "Searching"
- * line, and a failure of that run keeps it under the failure line. */
+ * A search run again keeps its old answer on screen, unmoved: the "Searching"
+ * line shows only while there is no answer yet, and a re-run is said by the
+ * Search button's spinner and, unseen, by the same line. A failure of that run
+ * keeps the answer under the failure line. */
 export function SoulseekResults({
   q,
   search,
+  ready,
   onRetry,
 }: Readonly<{
   q: string;
   search: ReturnType<typeof useSoulseekSearch>;
+  ready: boolean;
   onRetry: () => void;
 }>) {
-  if (q.length === 0) {
-    return (
-      <EmptyState icon={FindMusic} title="Search Soulseek" body="Find music people share." />
-    );
-  }
-  let status: ReactNode = null;
-  if (search.isFetching) status = <SearchingLine />;
-  else if (search.isError) {
-    status = <ErrorState variant="inline" message={search.error.message} onRetry={onRetry} />;
-  }
+  return (
+    <div className="flex flex-col gap-4">
+      {/* Always mounted, here, in every state: a live region mounted together
+          with its text is often not read, and the spinner and the bones are
+          hidden from screen readers. Out of the flow (`sr-only`) whenever it
+          is not the visible line, so it adds no gap. */}
+      <SearchingLine
+        searching={search.isFetching}
+        visible={search.isFetching && search.data === undefined}
+      />
+      <ResultsBody q={q} search={search} ready={ready} onRetry={onRetry} />
+    </div>
+  );
+}
+
+function ResultsBody({
+  q,
+  search,
+  ready,
+  onRetry,
+}: Readonly<{
+  q: string;
+  search: ReturnType<typeof useSoulseekSearch>;
+  ready: boolean;
+  onRetry: () => void;
+}>) {
+  const prompt = <EmptyState icon={FindMusic} title="Search Soulseek" body="Find music people share." />;
+  if (q.length === 0) return prompt;
+  const failure =
+    !search.isFetching && search.isError ? (
+      <ErrorState variant="inline" message={search.error.message} onRetry={onRetry} />
+    ) : null;
   if (search.data === undefined) {
-    if (status !== null) {
-      return (
-        <div className="flex flex-col gap-4">
-          {status}
-          {search.isFetching && <CardBones />}
-        </div>
-      );
-    }
+    if (search.isFetching) return <CardBones />;
+    if (failure !== null) return failure;
+    if (!ready) return prompt;
     return (
       <EmptyState icon={Search} title="Search Soulseek" body={`Press Search to look for “${q}”.`} />
     );
   }
   return (
-    <div className="flex flex-col gap-4">
-      {status}
+    <>
+      {failure}
       {search.data.people.length === 0 ? (
         <EmptyState icon={Search} title={`No results for “${q}”`} body="Try a different term." />
       ) : (
         // A new query starts with no ticks, five cards and the default view.
         <PeopleList key={q} people={search.data.people} />
       )}
-    </div>
+    </>
   );
 }
 
-/** One short line while slskd searches: it takes up to about 20 seconds. */
-function SearchingLine() {
+/** One short line while slskd searches (up to about 20 seconds): seen while
+ * there is no answer yet, and only heard while a re-run keeps one on screen. */
+function SearchingLine({ searching, visible }: Readonly<{ searching: boolean; visible: boolean }>) {
   return (
-    <output className="text-muted-foreground flex items-center gap-2 text-sm">
-      <Spinner className="size-4 shrink-0 animate-spin" aria-hidden="true" />
-      Searching Soulseek. This can take up to 20 seconds.
+    <output
+      className={cn(
+        "text-muted-foreground flex items-center gap-2 text-sm",
+        !visible && "sr-only",
+      )}
+    >
+      {searching && (
+        <>
+          <Spinner className="size-4 shrink-0 animate-spin" aria-hidden="true" />
+          Searching Soulseek, up to 20 seconds…
+        </>
+      )}
     </output>
   );
 }
@@ -103,6 +139,10 @@ function CardBones() {
  *
  * The ticks are kept here, per person, so a card that sorting, hiding or the
  * five-card window takes off screen has them when it comes back.
+ *
+ * "Show more" moves keyboard focus to the first card it adds (its name), so
+ * focus stays on screen and Tab goes on through the new cards in order; the
+ * button itself goes once everyone is shown, with focus already past it.
  */
 function PeopleList({ people }: Readonly<{ people: readonly SoulseekPerson[] }>) {
   const [sort, setSort] = useState<SoulseekSort>("speed");
@@ -112,9 +152,21 @@ function PeopleList({ people }: Readonly<{ people: readonly SoulseekPerson[] }>)
   const [ticks, setTicks] = useState<ReadonlyMap<string, ReadonlySet<string>>>(new Map());
   const hideId = useId();
   const foldId = useId();
+  const listRef = useRef<HTMLUListElement>(null);
 
   const arranged = arrangePeople(people, sort, hideNoFreeSlot);
   const remaining = arranged.length - shown;
+  // Everyone the switch can hide, hidden or not: the cards alone never say
+  // how many people answered without a free slot.
+  const noFreeSlot = people.filter((person) => !person.free_slot).length;
+
+  function showMore() {
+    const first = shown;
+    // Rendered now, so the first new card's name exists to take focus;
+    // focusing it also scrolls it into view.
+    flushSync(() => setShown(first + PAGE_SIZE));
+    listRef.current?.children[first]?.querySelector<HTMLElement>("h2 button")?.focus();
+  }
 
   function tick(username: string, keys: readonly string[], on: boolean) {
     setTicks((was) => {
@@ -130,16 +182,26 @@ function PeopleList({ people }: Readonly<{ people: readonly SoulseekPerson[] }>)
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
-        <SegmentedControl
-          aria-label="Sort by"
-          options={SORTS}
-          value={sort}
-          onChange={(value) => setSort(value === "queue" ? "queue" : "speed")}
-        />
+        {/* The words beside the control say what it does: two options next
+            to two switches read like a filter. The group keeps its own name
+            (`aria-label`), so the visible words are not read twice. */}
+        <div className="flex items-center gap-2">
+          <span className="text-muted-foreground text-sm" aria-hidden="true">
+            Sort by
+          </span>
+          <SegmentedControl
+            aria-label="Sort by"
+            options={SORTS}
+            value={sort}
+            onChange={(value) => setSort(value === "queue" ? "queue" : "speed")}
+          />
+        </div>
         <div className="flex items-center gap-2">
           <Switch id={hideId} checked={hideNoFreeSlot} onCheckedChange={setHideNoFreeSlot} />
           <label htmlFor={hideId} className="text-sm">
-            Hide people with no free slot
+            {noFreeSlot > 0
+              ? `Hide people with no free slot (${noFreeSlot})`
+              : "Hide people with no free slot"}
           </label>
         </div>
         <div className="flex items-center gap-2">
@@ -152,7 +214,7 @@ function PeopleList({ people }: Readonly<{ people: readonly SoulseekPerson[] }>)
       {arranged.length === 0 ? (
         <p className="text-muted-foreground text-sm">No one who answered has a free slot.</p>
       ) : (
-        <ul className="flex flex-col gap-4">
+        <ul ref={listRef} className="flex flex-col gap-4">
           {arranged.slice(0, shown).map((person) => (
             <li key={person.username}>
               <SoulseekPersonCard
@@ -165,18 +227,9 @@ function PeopleList({ people }: Readonly<{ people: readonly SoulseekPerson[] }>)
           ))}
         </ul>
       )}
-      {/* Stays once everyone is shown (slskd's page does the same), so the
-          press that shows the last cards does not drop keyboard focus. */}
-      {arranged.length > PAGE_SIZE && (
-        <Button
-          variant="outline"
-          onClick={() => {
-            if (remaining > 0) setShown((was) => was + PAGE_SIZE);
-          }}
-          aria-disabled={remaining <= 0 || undefined}
-          className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
-        >
-          {remaining > 0 ? `Show more (${remaining} left)` : "Everyone is shown"}
+      {remaining > 0 && (
+        <Button variant="outline" onClick={showMore}>
+          {`Show more (${remaining} left)`}
         </Button>
       )}
     </div>
