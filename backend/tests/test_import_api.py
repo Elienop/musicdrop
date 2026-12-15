@@ -499,6 +499,7 @@ def test_choice_apply_drives_job_to_done_with_truthful_counts() -> None:
     )
     job_id = client.post("/api/import", json={"path": "/music/incoming"}).json()["job_id"]
     _poll(client, job_id, lambda s: len(s["albums"]) == 2)
+    _poll_candidate(client, job_id, 1)
 
     resp = client.post(
         f"/api/import/{job_id}/albums/1/choice", json={"action": "apply", "candidate_index": None}
@@ -535,6 +536,7 @@ def test_second_choice_after_advance_is_404() -> None:
     )
     job_id = client.post("/api/import", json={"path": "/music/incoming"}).json()["job_id"]
     _poll(client, job_id, lambda s: any(a["index"] == 0 for a in s["albums"]))
+    _poll_candidate(client, job_id, 0)
     first = client.post(f"/api/import/{job_id}/albums/0/choice", json={"action": "skip"})
     assert first.status_code == 204
     _poll(client, job_id, lambda s: any(a["index"] == 1 for a in s["albums"]))

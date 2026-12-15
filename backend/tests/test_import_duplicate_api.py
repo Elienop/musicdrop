@@ -84,6 +84,7 @@ def test_drain_flips_row_to_needs_dup_resolution() -> None:
         lambda rows: bool(rows) and rows[0].status is ImportAlbumStatus.needs_dup_resolution,
     )
     assert registry.state(job_id).phase is ImportPhase.reviewing
+    _poll_parked(registry, job_id, 0)
     prompt = registry.duplicate_prompt(job_id, 0)
     assert prompt.existing[0].album_id == 1
 
