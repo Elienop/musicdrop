@@ -976,6 +976,25 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
       on this one.
     - **An album shorter than a minute would close its list with "0m"**: the closing line uses the
       dashboard's duration formatter. Read in code, not seen.
+  - **From the Soulseek backend seats on `feat/find-soulseek`, 2026-12-15, recorded not built.**
+    Soulseek joins Find music through slskd ([[decisions]] #130); what the code and security seats
+    left:
+    - **A retrying download can stop the page's polling.** slskd stores `Completed, Errored` on a
+      transfer for the moment between a failed attempt and its retry (0.26.2
+      `DownloadService.cs:1233-1236`, `Retry.cs:118`), and nothing on the wire tells a retry from a
+      final failure (`attempts` counts tries; the limit is slskd config; `NextAttemptAt` is never
+      set). If the last unfinished file's poll lands in that window, `active` goes false and the
+      list shows "failed" until the next refetch. One extra poll after `active` flips would be a
+      new mechanism; the window is milliseconds.
+    - **The YouTube Music search is a GET with an outbound effect** (`GET /api/find/youtube-music`,
+      `app/api/find.py:52`), outside the origin guard like the Soulseek search was before it moved
+      to POST. Weaker: an anonymous Google request from the NAS, no name attached, and a short hold
+      on a worker slot. Moving it to POST changes the page's request; decide on its own.
+    - **`GET /api/slskd/settings` returns the base URL as saved**, `user:pass@` included
+      (`app/api/slskd.py:78`). Owner-to-owner; the new Soulseek routes never echo it.
+    - **slskd's search limits are its defaults, not sent explicitly.** 250 responses and 25 000
+      files (Soulseek.NET 10.0.2 `SearchOptions.cs:53-59`) already bound a reply (measured 0.5 to
+      1.5 MB); sending `responseLimit`/`fileLimit` would only repeat them.
   - **From the search-box fix and its code seat on `fix/find-search-clear`, 2026-12-12, recorded
     not built.** Emptying the box now clears the search at once (owner: *"As soon as box is
     empty"*); what that leaves:
