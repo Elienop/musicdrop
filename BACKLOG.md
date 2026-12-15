@@ -995,6 +995,27 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     - **slskd's search limits are its defaults, not sent explicitly.** 250 responses and 25 000
       files (Soulseek.NET 10.0.2 `SearchOptions.cs:53-59`) already bound a reply (measured 0.5 to
       1.5 MB); sending `responseLimit`/`fileLimit` would only repeat them.
+  - **From the Soulseek page seats on `feat/find-soulseek`, 2026-12-15, recorded not built.**
+    - **slskd features the page does not copy yet:** the per-person ✕ that hides a card
+      (slskd keeps a hidden list in page state, `SearchDetail.jsx:47,93`), the free-slot dot,
+      folding one folder, and slskd's filter-box syntax (`lib/searches.js`
+      `parseFiltersFromString`). Each is a new mechanism; ask the owner before building.
+    - **A folder read that finds nothing new says nothing**: the spinner stops. TanStack's
+      `isSuccess` and the read's data already hold what a result line would need.
+    - **Long folder paths break mid-word.** Names joined by `_` or `.` are one word to
+      `wrap-anywhere`; a `<wbr>` after each `\` would break them at folders.
+      `breakablePath` (`frontend/src/pages/album/AlbumDetailPage.tsx:374`) is the precedent.
+    - **`MAX_DOWNLOAD_FILES` is a hand copy of the backend's 1000.** `frontend/openapi.json`
+      carries `maxItems: 1000`; a parity assertion like `gateExemptions.test.ts:9` would pin it.
+    - **Search answers stay in the tab's memory for the session** (`gcTime: Infinity`, so Back
+      never re-sends). Bounded by slskd's defaults of 250 responses and 25 000 files (measured
+      0.5 to 1.5 MB per search).
+    - **New places for three app-wide items already recorded here:** Retry unmounting with
+      focus (the Soulseek search's and connection line's Retry; see the Find music entry
+      above); the dimmed busy button fading its own focus ring (Search while blocked, Connect
+      while sending, additional files while reading, Download while sending or over the
+      limit, the end of Show more); and a 200-character unbroken query in the "No results"
+      and "Press Search" lines at 320 px (shared with the YouTube side; not measured).
   - **From the search-box fix and its code seat on `fix/find-search-clear`, 2026-12-12, recorded
     not built.** Emptying the box now clears the search at once (owner: *"As soon as box is
     empty"*); what that leaves:
