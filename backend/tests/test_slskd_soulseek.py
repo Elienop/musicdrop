@@ -232,9 +232,10 @@ def test_every_call_needs_both_the_address_and_the_key(
     ("reply", "line"),
     [
         (httpx.Response(401), soulseek.KEY_REJECTED),
-        (httpx.Response(500), "slskd returned an error (HTTP 500)."),
+        # 503: a status no call names (the folder read names 500).
+        (httpx.Response(503), "slskd returned an error (HTTP 503)."),
     ],
-    ids=["401", "500"],
+    ids=["401", "503"],
 )
 def test_a_refusal_every_call_shares_is_one_line(
     name: str,
@@ -752,9 +753,10 @@ def test_an_empty_listing_is_a_folder_with_no_files(monkeypatch: pytest.MonkeyPa
     ("reply", "line"),
     [
         (httpx.Response(404), soulseek.OFFLINE),
+        (httpx.Response(500), soulseek.NO_FOLDER),
         (httpx.Response(200, json={"name": "m"}), soulseek.UNREADABLE),
     ],
-    ids=["offline", "unreadable"],
+    ids=["offline", "no answer", "unreadable"],
 )
 def test_a_failed_folder_is_one_line(
     reply: httpx.Response, line: str, monkeypatch: pytest.MonkeyPatch

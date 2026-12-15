@@ -58,6 +58,10 @@ SEARCH_BUSY: Final = "slskd is busy with another search. Try again in a moment."
 TOO_SLOW: Final = "The search took too long. Try again."
 #: slskd 404 on a folder or a download: the person is offline.
 OFFLINE: Final = "That person is offline. Try again later."
+#: slskd 500 on a folder: anything but offline, a peer that did not answer
+#: within 5 s among them (slskd's ``UsersController.Directory`` catches only
+#: ``UserOfflineException``; measured on 0.26.2 as a ``TimeoutException``).
+NO_FOLDER: Final = "Couldn’t get the folder from that person. Try again later."
 #: slskd 429 on a download.
 BUSY: Final = "slskd is busy. Try again in a moment."
 #: A 2xx to a download whose body could not be read: slskd may have queued some
@@ -307,7 +311,7 @@ def folder(config: SlskdConfig, username: str, path: str) -> SoulseekFolder:
     try:
         directories = client.directory_contents(base_url, token, username, path)
     except _FAILURES as exc:
-        raise _failed(exc, "a folder", {404: OFFLINE}) from exc
+        raise _failed(exc, "a folder", {404: OFFLINE, 500: NO_FOLDER}) from exc
     files = directories[0].files if directories else []
     return SoulseekFolder(
         path=path,

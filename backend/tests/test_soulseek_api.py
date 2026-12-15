@@ -106,10 +106,11 @@ def test_slskd_s_own_error_text_never_reaches_the_page(
     method: str, path: str, body: Any, client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _configure(client)
-    _serve(monkeypatch, lambda request: httpx.Response(500, text=f"boom {_TOKEN}"))
+    # 503: a status no route names (the folder read names 500).
+    _serve(monkeypatch, lambda request: httpx.Response(503, text=f"boom {_TOKEN}"))
     r = client.request(method, path, json=body)
     assert r.status_code == 502
-    assert r.json() == {"detail": "slskd returned an error (HTTP 500)."}
+    assert r.json() == {"detail": "slskd returned an error (HTTP 503)."}
     _no_secret(r.text)
 
 
