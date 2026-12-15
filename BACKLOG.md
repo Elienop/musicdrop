@@ -1697,8 +1697,14 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   arm is a third way to reach it. Fix shape: resolve once at enqueue and carry the key with the
   item, rather than re-deriving it from a path whose resolution can change. Search words: dedupe,
   resolve, symlink, queued count, phase never idle.
-- **Timing flake family — a registry test polls for the album ROW, then pushes a reply before the
-  worker has PARKED its slot.** Seen in three full `make coverage` runs on 2026-09-19 while two review
+- ~~**Timing flake family — a registry test polls for the album ROW, then pushes a reply before the
+  worker has PARKED its slot.**~~ — **CLOSED 2026-12-15** on `feat/find-soulseek`, after it failed both
+  full runs of that day's Sonar scan (the second with nothing else running). Every test that answers a
+  parked album or duplicate now waits for the slot (`_poll_parked`, `_poll_candidate`), not the row.
+  Found by widening the fake's gap (a 50 ms sleep before `bridge.park` and `park_duplicate`): 12
+  registry tests, 2 API tests and 1 duplicate test failed with no slot; after the fix all 5090 tests
+  pass with both gaps widened. The duplicate tests had been fixed this way in PR #232; the registry and
+  API tests had not. History below. Seen in three full `make coverage` runs on 2026-09-19 while two review
   seats ran suites on the same box: `test_import_duplicate_api.py::test_record_duplicate_decision_unblocks_and_marks`
   (`KeyError: no duplicate parked at index 0`, `ImportBridge.push_duplicate_decision`) and
   `test_import_registry.py::test_record_choice_duplicate_raises_runtimeerror` (`KeyError: no album
