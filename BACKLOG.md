@@ -1000,8 +1000,6 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
       (slskd keeps a hidden list in page state, `SearchDetail.jsx:47,93`), the free-slot dot,
       folding one folder, and slskd's filter-box syntax (`lib/searches.js`
       `parseFiltersFromString`). Each is a new mechanism; ask the owner before building.
-    - **A folder read that finds nothing new says nothing**: the spinner stops. TanStack's
-      `isSuccess` and the read's data already hold what a result line would need.
     - **Long folder paths break mid-word.** Names joined by `_` or `.` are one word to
       `wrap-anywhere`; a `<wbr>` after each `\` would break them at folders.
       `breakablePath` (`frontend/src/pages/album/AlbumDetailPage.tsx:374`) is the precedent.

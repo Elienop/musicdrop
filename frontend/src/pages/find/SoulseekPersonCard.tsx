@@ -37,8 +37,10 @@ import {
   formatLength,
   personFacts,
   queuedLine,
+  readAddsNothing,
   sortFiles,
   tickedFiles,
+  withRead,
 } from "@/pages/find/soulseekFiles";
 
 /** Hidden below `sm`, where the file cell carries them on a line of its own.
@@ -57,7 +59,8 @@ const WIDE_ONLY = "hidden align-top sm:table-cell";
  * or "Show more" takes off screen keeps them. A folder read again with
  * "Search for additional files in this folder" comes from the query cache, so
  * it survives the same way; a tick whose file is no longer listed is not
- * counted ({@link tickedFiles}).
+ * counted ({@link tickedFiles}). A file the search listed keeps the search's
+ * details when the read gives none ({@link withRead}).
  *
  * Folding hides the folders but keeps them mounted (`hidden`), for the same
  * reason. `folded` is the page's "Fold results"; the name's button folds or
@@ -89,7 +92,10 @@ export function SoulseekPersonCard({
   const reads = useQueries({
     queries: person.folders.map((folder) => soulseekFolderQuery(person.username, folder.path)),
   });
-  const folders = person.folders.map((folder, i) => reads[i]?.data ?? folder);
+  const folders = person.folders.map((listed, i) => {
+    const read = reads[i]?.data;
+    return read === undefined ? listed : withRead(listed, read);
+  });
   const download = useSoulseekDownload();
 
   function handleTick(keys: readonly string[], on: boolean) {
@@ -133,6 +139,7 @@ export function SoulseekPersonCard({
             <FolderTable
               key={listed.path}
               folder={folders[i] ?? listed}
+              listed={listed}
               read={reads[i]}
               ticked={ticked}
               onTick={handleTick}
@@ -149,13 +156,28 @@ export function SoulseekPersonCard({
   );
 }
 
+/** The line under a folder's table, for its last read: the failure (the
+ * backend's line; the files already listed stay), or that it found nothing
+ * the search had not listed. Empty before any read, and while one runs, so
+ * the next answer is announced even when it is the same line. */
+function readLine(read: UseQueryResult<SoulseekFolder> | undefined, listed: SoulseekFolder): string {
+  if (read === undefined || read.isFetching) return "";
+  if (read.isError) return read.error.message;
+  if (read.isSuccess && readAddsNothing(listed, read.data)) return "No other files in this folder.";
+  return "";
+}
+
 function FolderTable({
   folder,
+  listed,
   read,
   ticked,
   onTick,
 }: Readonly<{
+  /** The folder as shown: the search's listing, or its last read over it. */
   folder: SoulseekFolder;
+  /** The folder as the search listed it. */
+  listed: SoulseekFolder;
   read: UseQueryResult<SoulseekFolder> | undefined;
   ticked: ReadonlySet<string>;
   onTick: (keys: readonly string[], on: boolean) => void;
@@ -275,10 +297,14 @@ function FolderTable({
           </div>
         )}
       </div>
-      {read?.isError === true && (
-        <p role="alert" className="text-destructive text-sm">
-          {read.error.message}
-        </p>
+      {/* Muted and polite (`output` is a status): a failed optional read is
+          no alarm, and nothing moves focus. Mounted all along so the line is
+          announced; empty, it is out of the flow (`empty:sr-only`) and adds
+          no gap. */}
+      {readable && (
+        <output className="text-muted-foreground text-sm empty:sr-only">
+          {readLine(read, listed)}
+        </output>
       )}
     </div>
   );

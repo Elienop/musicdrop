@@ -931,6 +931,156 @@ describe("the results", () => {
     expect(download).toHaveAccessibleDescription(`1 file${SEP}1.0 MB`);
   });
 
+  test("a failed folder read is a quiet line under its table; the files and ticks stay, and the button is the retry", async () => {
+    const NO_FOLDER = "Couldn’t get more files from this folder. Try again later.";
+    const calls = serve({
+      people: [person("barkbork", { folders: [{ path: XMAS, files: [file("a.mp3"), file("b.mp3")] }] })],
+    });
+    server.use(
+      http.post(FOLDER, async ({ request }) => {
+        calls.folder.push(await request.json());
+        return HttpResponse.json({ detail: NO_FOLDER }, { status: 502 });
+      }),
+    );
+    const user = await searchFor("tino");
+    await user.click(await screen.findByRole("checkbox", { name: "a.mp3" }));
+    const read = screen.getByRole("button", { name: "Search for additional files in this folder" });
+    await user.click(read);
+
+    const line = await within(card("barkbork")).findByText(NO_FOLDER);
+    // Muted and polite: a failed optional read is no alarm, and takes no focus.
+    expect(line).toHaveRole("status");
+    expect(line).toHaveClass("text-muted-foreground");
+    expect(line).not.toHaveClass("text-destructive");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(read).toHaveFocus();
+    // Under that folder's table.
+    const table = screen.getByRole("table", { name: XMAS });
+    expect(table.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole("checkbox", { name: "a.mp3" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("checkbox", { name: "b.mp3" })).toHaveAttribute("aria-checked", "false");
+
+    // Pressing again is the retry, and its answer replaces the line.
+    const { held, release } = gate();
+    server.use(
+      http.post(FOLDER, async ({ request }) => {
+        calls.folder.push(await request.json());
+        await held;
+        return HttpResponse.json({ detail: NO_FOLDER }, { status: 502 });
+      }),
+    );
+    await user.click(read);
+    await waitFor(() => expect(read).toHaveAttribute("aria-disabled", "true"));
+    expect(screen.queryByText(NO_FOLDER)).not.toBeInTheDocument();
+    release();
+    expect(await screen.findByText(NO_FOLDER)).toBeInTheDocument();
+    expect(calls.folder).toHaveLength(2);
+    expect(screen.getByRole("checkbox", { name: "a.mp3" })).toHaveAttribute("aria-checked", "true");
+  });
+
+  test("a folder read a proxy answers with a bare 502 reads as the same quiet line", async () => {
+    serve();
+    server.use(http.post(FOLDER, () => new HttpResponse(null, { status: 502 })));
+    const user = await searchFor("tino");
+    await user.click(
+      await screen.findByRole("button", { name: "Search for additional files in this folder" }),
+    );
+    expect(await screen.findByText("Couldn’t get more files from this folder.")).toHaveRole("status");
+  });
+
+  test("a read that found nothing the search had not listed says so; the line speaks for the last read only", async () => {
+    const NOTHING = "No other files in this folder.";
+    serve({
+      people: [person("barkbork", { folders: [{ path: XMAS, files: [file("a.mp3")] }] })],
+      folder: { path: XMAS, files: [file("a.mp3")] },
+    });
+    const user = await searchFor("tino");
+    const read = await screen.findByRole("button", { name: "Search for additional files in this folder" });
+    expect(screen.queryByText(NOTHING)).not.toBeInTheDocument();
+    await user.click(read);
+    const line = await within(card("barkbork")).findByText(NOTHING);
+    expect(line).toHaveRole("status");
+    expect(line).toHaveClass("text-muted-foreground");
+    expect(read).toHaveFocus();
+
+    // Pressed again, the line is gone while the read runs (the folder's data
+    // stays, so only the page clears it), and the same answer is said again.
+    const { held, release } = gate();
+    server.use(
+      http.post(FOLDER, async () => {
+        await held;
+        return HttpResponse.json({ path: XMAS, files: [file("a.mp3")] });
+      }),
+    );
+    await user.click(read);
+    await waitFor(() => expect(read).toHaveAttribute("aria-disabled", "true"));
+    expect(screen.queryByText(NOTHING)).not.toBeInTheDocument();
+    release();
+    expect(await screen.findByText(NOTHING)).toBeInTheDocument();
+
+    // A failed read after it: only the failure.
+    server.use(
+      http.post(FOLDER, () =>
+        HttpResponse.json({ detail: "Couldn’t get more files from this folder. Try again later." }, { status: 502 }),
+      ),
+    );
+    await user.click(read);
+    await screen.findByText("Couldn’t get more files from this folder. Try again later.");
+    expect(screen.queryByText(NOTHING)).not.toBeInTheDocument();
+
+    // A read that found more: no line at all.
+    server.use(
+      http.post(FOLDER, () => HttpResponse.json({ path: XMAS, files: [file("a.mp3"), file("b.mp3")] })),
+    );
+    await user.click(read);
+    await screen.findByRole("checkbox", { name: "b.mp3" });
+    expect(screen.queryByText(NOTHING)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Couldn’t get more files/)).not.toBeInTheDocument();
+  });
+
+  test("a file the search listed keeps the search's details when the folder's reply gives none", async () => {
+    serve({
+      people: [
+        person("barkbork", {
+          folders: [
+            {
+              path: XMAS,
+              files: [
+                file("a.mp3", { bit_rate: 320, length: 205 }),
+                file("b.flac", { bit_rate: null, bit_depth: 16, sample_rate: 44_100, length: 187 }),
+              ],
+            },
+          ],
+        }),
+      ],
+      // Many peers answer a folder read with no attributes and no length.
+      folder: {
+        path: XMAS,
+        files: [
+          file("a.mp3", { bit_rate: null, is_variable_bit_rate: null, length: null }),
+          file("b.flac", { bit_rate: null, bit_depth: 24, sample_rate: 96_000, length: 190 }),
+          file("c.mp3", { bit_rate: null, is_variable_bit_rate: null, length: null }),
+        ],
+      },
+    });
+    const user = await searchFor("tino");
+    await user.click(await screen.findByRole("checkbox", { name: "a.mp3" }));
+    await user.click(screen.getByRole("button", { name: "Search for additional files in this folder" }));
+    const table = screen.getByRole("table", { name: XMAS });
+    const c = await within(table).findByRole("row", { name: /c\.mp3/ });
+
+    const a = within(table).getByRole("row", { name: /a\.mp3/ });
+    expect(within(a).getByText("320 kbps")).toBeInTheDocument();
+    expect(within(a).getByText("3:25")).toBeInTheDocument();
+    expect(within(a).getByRole("checkbox", { name: "a.mp3" })).toHaveAttribute("aria-checked", "true");
+    // What the reply gives wins.
+    const b = within(table).getByRole("row", { name: /b\.flac/ });
+    expect(within(b).getByText("24/96kHz")).toBeInTheDocument();
+    expect(within(b).getByText("3:10")).toBeInTheDocument();
+    // A file only the read found shows what the reply gave: no attributes, no length.
+    expect(within(c).queryByText(/kbps|kHz|\d:\d\d/)).not.toBeInTheDocument();
+  });
+
   test("people with no free slot are hidden until the switch is turned off", async () => {
     serve({ people: [person("open"), person("full", { free_slot: false })] });
     const user = await searchFor("tino");

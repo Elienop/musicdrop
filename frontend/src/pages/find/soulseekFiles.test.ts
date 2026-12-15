@@ -9,8 +9,10 @@ import {
   formatAttributes,
   personFacts,
   queuedLine,
+  readAddsNothing,
   sortFiles,
   tickedFiles,
+  withRead,
 } from "@/pages/find/soulseekFiles";
 
 function file(overrides: Partial<SoulseekFile> = {}): SoulseekFile {
@@ -141,4 +143,52 @@ test("a person's line and a file's narrow-screen line", () => {
   );
   // Missing parts leave no empty segment.
   expect(fileFacts(file({ size: 999, length: null }))).toBe("999 B");
+});
+
+describe("a folder read over the search's listing", () => {
+  const listed = {
+    path: "A",
+    files: [
+      file({ name: "1.mp3", size: 10, bit_rate: 245, is_variable_bit_rate: true, length: 205 }),
+      file({ name: "2.flac", size: 20, bit_depth: 16, sample_rate: 44_100, length: 187 }),
+    ],
+  };
+
+  test("a listed file the reply gives no details for keeps the search's; the reply's size stands", () => {
+    const read = { path: "A", files: [file({ name: "1.mp3", size: 11, length: null })] };
+    expect(withRead(listed, read)).toEqual({
+      path: "A",
+      files: [file({ name: "1.mp3", size: 11, bit_rate: 245, is_variable_bit_rate: true, length: 205 })],
+    });
+  });
+
+  test("details the reply gives win, attributes and length each on their own", () => {
+    const read = {
+      path: "A",
+      files: [
+        // No VBR flag: the search's VBR belongs to its own bit rate, not this one.
+        file({ name: "1.mp3", bit_rate: 320, length: null }),
+        file({ name: "2.flac", length: 190 }),
+      ],
+    };
+    expect(withRead(listed, read).files).toEqual([
+      file({ name: "1.mp3", bit_rate: 320, length: 205 }),
+      file({ name: "2.flac", bit_depth: 16, sample_rate: 44_100, length: 190 }),
+    ]);
+  });
+
+  test("a file only the read found is as the reply gave it", () => {
+    const found = file({ name: "3.mp3", length: null });
+    expect(withRead(listed, { path: "A", files: [found] }).files).toEqual([found]);
+  });
+
+  test("whether the read found anything the search had not listed", () => {
+    const same = { path: "A", files: [file({ name: "2.flac" }), file({ name: "1.mp3" })] };
+    expect(readAddsNothing(listed, same)).toBe(true);
+    // Fewer files is still nothing new.
+    expect(readAddsNothing(listed, { path: "A", files: [file({ name: "1.mp3" })] })).toBe(true);
+    expect(readAddsNothing(listed, { path: "A", files: [...same.files, file({ name: "3.mp3" })] })).toBe(
+      false,
+    );
+  });
 });

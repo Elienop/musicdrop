@@ -158,7 +158,7 @@ export function soulseekFolderQuery(username: string, path: string) {
     queryFn: () =>
       unwrapLine(
         client.POST("/api/find/soulseek/folder", { body: { username, folder: path } }),
-        "Couldn’t read this folder.",
+        "Couldn’t get more files from this folder.",
       ),
     enabled: false,
     retry: false,

@@ -96,6 +96,39 @@ export function tickedFiles(
   );
 }
 
+/** A folder as a read of it lists it, over what the search listed. Many peers
+ * answer a folder read with no attributes and no length, so a file the search
+ * already listed keeps the search's attributes when the reply shows none, and
+ * its length when the reply has none. Everything else is the reply's; a file
+ * only the read found is as the reply gave it. */
+export function withRead(listed: SoulseekFolder, read: SoulseekFolder): SoulseekFolder {
+  const known = new Map(listed.files.map((file) => [file.name, file]));
+  return {
+    ...read,
+    files: read.files.map((file) => {
+      const was = known.get(file.name);
+      if (was === undefined) return file;
+      // As a group: a reply's `is_variable_bit_rate` means nothing without
+      // its bit rate.
+      const attributes = formatAttributes(file) === "" ? was : file;
+      return {
+        ...file,
+        bit_rate: attributes.bit_rate,
+        bit_depth: attributes.bit_depth,
+        sample_rate: attributes.sample_rate,
+        is_variable_bit_rate: attributes.is_variable_bit_rate,
+        length: file.length ?? was.length,
+      };
+    }),
+  };
+}
+
+/** Whether a folder read found no file the search had not already listed. */
+export function readAddsNothing(listed: SoulseekFolder, read: SoulseekFolder): boolean {
+  const known = new Set(listed.files.map((file) => file.name));
+  return read.files.every((file) => known.has(file.name));
+}
+
 /** The header box of a folder's table: every file ticked, some, or none. */
 export function folderTick(
   keys: readonly string[],
