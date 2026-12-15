@@ -1,0 +1,324 @@
+import { useQueries, type UseQueryResult } from "@tanstack/react-query";
+import { useId, useState } from "react";
+
+import {
+  MAX_DOWNLOAD_FILES,
+  type SoulseekFolder,
+  type SoulseekPerson,
+  soulseekFolderQuery,
+  useSoulseekDownload,
+} from "@/api/useSoulseek";
+import { Downloads, Expand, Folder, Search, Spinner } from "@/components/icons";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { formatBytes, plural, SEGMENT_SEP } from "@/lib/format";
+import { cn } from "@/lib/utils";
+import {
+  fileFacts,
+  fileKey,
+  folderTick,
+  formatAttributes,
+  formatLength,
+  personFacts,
+  queuedLine,
+  sortFiles,
+  tickedFiles,
+} from "@/pages/find/soulseekFiles";
+
+/** Hidden below `sm`, where the file cell carries them on a line of its own. */
+const WIDE_ONLY = "hidden sm:table-cell";
+
+/**
+ * One person who answered a Soulseek search, as slskd's page shows them: the
+ * name, then upload speed, free slot and queue; each folder its own table
+ * with a box that ticks the whole folder and one per file; and, once files
+ * are ticked, Download with their count and size.
+ *
+ * The ticks live with the results (`ticked`, `onTick`), so a card that sorting
+ * or "Show more" takes off screen keeps them. A folder read again with
+ * "Search for additional files in this folder" comes from the query cache, so
+ * it survives the same way; a tick whose file is no longer listed is not
+ * counted ({@link tickedFiles}).
+ *
+ * Folding hides the folders but keeps them mounted (`hidden`), for the same
+ * reason. `folded` is the page's "Fold results"; the name's button folds or
+ * opens this card alone until that switch moves again.
+ *
+ * Peer text (the name, folder paths, file names) is a stranger's: each sits
+ * in a `<bdi>`, so right-to-left or override characters cannot reorder the
+ * line around it, and it wraps anywhere rather than widening the page.
+ */
+export function SoulseekPersonCard({
+  person,
+  folded,
+  ticked,
+  onTick,
+}: Readonly<{
+  person: SoulseekPerson;
+  folded: boolean;
+  ticked: ReadonlySet<string>;
+  onTick: (keys: readonly string[], on: boolean) => void;
+}>) {
+  const [open, setOpen] = useState(!folded);
+  const [shownFolded, setShownFolded] = useState(folded);
+  if (folded !== shownFolded) {
+    setShownFolded(folded);
+    setOpen(!folded);
+  }
+  const contentId = useId();
+
+  const reads = useQueries({
+    queries: person.folders.map((folder) => soulseekFolderQuery(person.username, folder.path)),
+  });
+  const folders = person.folders.map((folder, i) => reads[i]?.data ?? folder);
+  const download = useSoulseekDownload();
+
+  function handleTick(keys: readonly string[], on: boolean) {
+    // The line under Download speaks for the last send; a new choice clears
+    // it. Not while a send is running: a reset would drop its answer.
+    if (!download.isPending) download.reset();
+    onTick(keys, on);
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>
+          {/* `leading-snug`: CardTitle's `leading-none` would set a long name's
+              wrapped lines touching. */}
+          <h2 className="leading-snug">
+            <button
+              type="button"
+              aria-expanded={open}
+              aria-controls={contentId}
+              onClick={() => setOpen((was) => !was)}
+              className="focus-ring flex min-w-0 items-start gap-2 rounded-sm text-left"
+            >
+              <Expand
+                aria-hidden="true"
+                className={cn("size-4 shrink-0 transition-transform", !open && "-rotate-90")}
+              />
+              <bdi className="min-w-0 wrap-anywhere">{person.username}</bdi>
+            </button>
+          </h2>
+        </CardTitle>
+        <CardDescription>{personFacts(person)}</CardDescription>
+      </CardHeader>
+      <CardContent id={contentId} hidden={!open}>
+        <div className="flex flex-col gap-6">
+          {person.folders.map((listed, i) => (
+            <FolderTable
+              key={listed.path}
+              folder={folders[i] ?? listed}
+              read={reads[i]}
+              ticked={ticked}
+              onTick={handleTick}
+            />
+          ))}
+        </div>
+      </CardContent>
+      <DownloadFooter
+        username={person.username}
+        files={tickedFiles(folders, ticked)}
+        download={download}
+      />
+    </Card>
+  );
+}
+
+function FolderTable({
+  folder,
+  read,
+  ticked,
+  onTick,
+}: Readonly<{
+  folder: SoulseekFolder;
+  read: UseQueryResult<SoulseekFolder> | undefined;
+  ticked: ReadonlySet<string>;
+  onTick: (keys: readonly string[], on: boolean) => void;
+}>) {
+  const headingId = useId();
+  const files = sortFiles(folder.files);
+  const keys = files.map((file) => fileKey(folder.path, file.name));
+  // Files outside any folder have no path to show.
+  const label = folder.path === "" ? "No folder" : folder.path;
+  const reading = read?.isFetching === true;
+
+  function handleRead() {
+    // aria-disabled while reading: Enter and Space still arrive.
+    if (reading) return;
+    void read?.refetch();
+  }
+
+  return (
+    <section aria-labelledby={headingId} className="flex flex-col gap-2">
+      <h3 id={headingId} className="flex min-w-0 items-start gap-2 text-sm font-medium">
+        <Folder aria-hidden="true" className="text-muted-foreground mt-0.5 size-4 shrink-0" />
+        <bdi className="min-w-0 wrap-anywhere">{label}</bdi>
+      </h3>
+      <div className="rounded-lg border">
+        <Table aria-labelledby={headingId}>
+          <TableHeader>
+            <TableRow>
+              <TableHead className="w-8">
+                <Checkbox
+                  checked={folderTick(keys, ticked)}
+                  onCheckedChange={(checked) => onTick(keys, checked === true)}
+                  disabled={keys.length === 0}
+                  aria-label={`Every file in ${label}`}
+                />
+              </TableHead>
+              <TableHead className="w-full">File</TableHead>
+              <TableHead className={WIDE_ONLY}>Size</TableHead>
+              <TableHead className={WIDE_ONLY}>Attributes</TableHead>
+              <TableHead className={WIDE_ONLY}>Length</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {files.map((file, i) => {
+              const key = keys[i] ?? file.name;
+              const on = ticked.has(key);
+              return (
+                <TableRow key={key} data-state={on ? "selected" : undefined}>
+                  <TableCell>
+                    <Checkbox
+                      checked={on}
+                      onCheckedChange={(checked) => onTick([key], checked === true)}
+                      aria-label={file.name}
+                    />
+                  </TableCell>
+                  {/* Wraps anywhere: a table cell is `nowrap` by default, and
+                      a long name would widen the table past the screen. */}
+                  <TableCell className="whitespace-normal wrap-anywhere">
+                    <bdi>{file.name}</bdi>
+                    <span className="text-muted-foreground block text-xs tabular-nums sm:hidden">
+                      {fileFacts(file)}
+                    </span>
+                  </TableCell>
+                  <TableCell className={cn(WIDE_ONLY, "tabular-nums")}>
+                    {formatBytes(file.size)}
+                  </TableCell>
+                  <TableCell className={WIDE_ONLY}>{formatAttributes(file)}</TableCell>
+                  <TableCell className={cn(WIDE_ONLY, "tabular-nums")}>
+                    {formatLength(file.length)}
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+            {files.length === 0 && (
+              <TableRow>
+                <TableCell colSpan={5} className="text-muted-foreground">
+                  No files to download.
+                </TableCell>
+              </TableRow>
+            )}
+          </TableBody>
+        </Table>
+        {/* The label wraps (`h-auto whitespace-normal`): on a phone it is
+            wider than the card. */}
+        <div className="border-t p-1">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={handleRead}
+            aria-disabled={reading || undefined}
+            className={cn(
+              "h-auto min-h-8 w-full whitespace-normal",
+              "aria-disabled:pointer-events-none aria-disabled:opacity-50",
+            )}
+          >
+            {reading ? (
+              <Spinner className="animate-spin" aria-hidden="true" />
+            ) : (
+              <Search aria-hidden="true" />
+            )}
+            Search for additional files in this folder
+          </Button>
+        </div>
+      </div>
+      {read?.isError === true && (
+        <p role="alert" className="text-destructive text-sm">
+          {read.error.message}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** Download, once files are ticked: their count and size beside it (read with
+ * the button), the one request for this person, and one line for what slskd
+ * did with it. More than one request takes is said instead of sent. The
+ * button stays one element through sending, `aria-disabled` rather than
+ * `disabled`, so keyboard focus stays. The count is not in the button's label:
+ * a label that long is wider than a phone's card, and a button does not wrap. */
+function DownloadFooter({
+  username,
+  files,
+  download,
+}: Readonly<{
+  username: string;
+  files: { folder: string; name: string; size: number }[];
+  download: ReturnType<typeof useSoulseekDownload>;
+}>) {
+  const countId = useId();
+  const limitId = useId();
+  if (files.length === 0 && !download.isPending) return null;
+
+  const tooMany = files.length > MAX_DOWNLOAD_FILES;
+  const inert = tooMany || download.isPending;
+  const size = files.reduce((total, file) => total + file.size, 0);
+
+  function handleDownload() {
+    if (inert) return;
+    download.mutate({ username, files });
+  }
+
+  return (
+    <CardFooter className="flex-wrap gap-x-3 gap-y-2">
+      <Button
+        size="sm"
+        onClick={handleDownload}
+        aria-disabled={inert || undefined}
+        aria-describedby={tooMany ? `${countId} ${limitId}` : countId}
+        className="aria-disabled:pointer-events-none aria-disabled:opacity-50"
+      >
+        {download.isPending ? (
+          <Spinner className="animate-spin" aria-hidden="true" />
+        ) : (
+          <Downloads aria-hidden="true" />
+        )}
+        Download
+      </Button>
+      <span id={countId} className="text-muted-foreground text-sm tabular-nums">
+        {`${files.length} ${plural(files.length, "file")}${SEGMENT_SEP}${formatBytes(size)}`}
+      </span>
+      {tooMany && (
+        <p id={limitId} className="text-muted-foreground text-sm">
+          {`${MAX_DOWNLOAD_FILES.toLocaleString("en-US")} files at most per download.`}
+        </p>
+      )}
+      <output className="text-sm">{download.isSuccess ? queuedLine(download.data) : ""}</output>
+      {download.isError && (
+        <p role="alert" className="text-destructive text-sm">
+          {download.error.message}
+        </p>
+      )}
+    </CardFooter>
+  );
+}

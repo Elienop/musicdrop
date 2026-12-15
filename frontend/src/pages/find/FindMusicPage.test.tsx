@@ -197,8 +197,13 @@ describe("FindMusicPage", () => {
     serve();
     renderPage();
     expect(screen.getByRole("heading", { level: 1, name: "Find music" })).toBeInTheDocument();
-    expect(screen.getByText("YouTube Music")).toBeInTheDocument();
-    // One source: no tab bar with one tab.
+    // The header's line names it; the source switch names it too, pressed.
+    expect(screen.getByText("YouTube Music", { selector: "p" })).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("group", { name: "Source" })).getByRole("button", {
+        name: "YouTube Music",
+      }),
+    ).toHaveAttribute("aria-pressed", "true");
     expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
     // The header has a search box too: this one says what it searches.
     // The placeholder is only what to type — "Search YouTube Music" was

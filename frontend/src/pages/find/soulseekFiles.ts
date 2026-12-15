@@ -1,0 +1,106 @@
+import type { SoulseekFile, SoulseekFolder, SoulseekPerson } from "@/api/useSoulseek";
+import { formatBytes, formatDuration, SEGMENT_SEP } from "@/lib/format";
+
+/** How the result cards are ordered, as slskd's page offers: upload speed,
+ * fastest first (its default), or queue, shortest first. */
+export type SoulseekSort = "speed" | "queue";
+
+/** The cards shown before "Show more", and how many more each press adds
+ * (slskd's page: 5, then 5 at a time). */
+export const PAGE_SIZE = 5;
+
+/** A file's key within one person's results: slskd's own filename, the folder
+ * and the name joined at a backslash (`backend/app/models/soulseek.py`), so it
+ * is unique per person. */
+export function fileKey(path: string, name: string): string {
+  return path === "" ? name : `${path}\\${name}`;
+}
+
+/** The people to show, in order. Speed sorts fastest first, queue shortest
+ * first; ties keep slskd's order. With `hideNoFreeSlot`, people who cannot
+ * start an upload now are left out. */
+export function arrangePeople(
+  people: readonly SoulseekPerson[],
+  sort: SoulseekSort,
+  hideNoFreeSlot: boolean,
+): SoulseekPerson[] {
+  const shown = hideNoFreeSlot ? people.filter((person) => person.free_slot) : [...people];
+  return shown.sort(
+    sort === "speed"
+      ? (a, b) => b.upload_speed - a.upload_speed
+      : (a, b) => a.queue_length - b.queue_length,
+  );
+}
+
+const collator = new Intl.Collator(undefined, { numeric: true });
+
+/** A folder's files by name, as slskd's page lists them, with numbers read as
+ * numbers so "2 …" comes before "10 …". */
+export function sortFiles(files: readonly SoulseekFile[]): SoulseekFile[] {
+  return [...files].sort((a, b) => collator.compare(a.name, b.name));
+}
+
+/** A file's quality as slskd's page shows it: `16/44.1kHz` for lossless,
+ * `320 Kbps` for lossy, `245 Kbps, VBR` for a variable rate, and nothing when
+ * the person's client sent neither (slskd `lib/util.js` `formatAttributes`). */
+export function formatAttributes(file: SoulseekFile): string {
+  if (file.bit_depth && file.sample_rate) {
+    return `${file.bit_depth}/${file.sample_rate / 1000}kHz`;
+  }
+  if (!file.bit_rate) return "";
+  return file.is_variable_bit_rate ? `${file.bit_rate} Kbps, VBR` : `${file.bit_rate} Kbps`;
+}
+
+/** Size, attributes and length on one line: the narrow screen's stand-in for
+ * the three columns it drops. */
+export function fileFacts(file: SoulseekFile): string {
+  return [formatBytes(file.size), formatAttributes(file), formatLength(file.length)]
+    .filter((part) => part !== "")
+    .join(SEGMENT_SEP);
+}
+
+/** A file's length as `m:ss`, or nothing when the person's client sent none. */
+export function formatLength(seconds: number | null): string {
+  return seconds === null ? "" : formatDuration(seconds);
+}
+
+/** "Upload speed 17.4 MB/s · Free slot: yes · Queue 0": slskd's line under a
+ * person's name. */
+export function personFacts(person: SoulseekPerson): string {
+  return [
+    `Upload speed ${formatBytes(person.upload_speed)}/s`,
+    `Free slot: ${person.free_slot ? "yes" : "no"}`,
+    `Queue ${person.queue_length}`,
+  ].join(SEGMENT_SEP);
+}
+
+/** The ticked files among the folders on screen, as a download sends them. A
+ * key whose file is no longer listed (a folder read again without it) is not
+ * ticked, so it is neither counted nor sent. */
+export function tickedFiles(
+  folders: readonly SoulseekFolder[],
+  ticked: ReadonlySet<string>,
+): { folder: string; name: string; size: number }[] {
+  return folders.flatMap((folder) =>
+    folder.files
+      .filter((file) => ticked.has(fileKey(folder.path, file.name)))
+      .map((file) => ({ folder: folder.path, name: file.name, size: file.size })),
+  );
+}
+
+/** The header box of a folder's table: every file ticked, some, or none. */
+export function folderTick(
+  keys: readonly string[],
+  ticked: ReadonlySet<string>,
+): boolean | "indeterminate" {
+  const count = keys.filter((key) => ticked.has(key)).length;
+  if (count === 0) return false;
+  return count === keys.length ? true : "indeterminate";
+}
+
+/** "12 queued." or "10 queued, 2 not queued.": slskd skips a file it is
+ * already downloading, so a file it did not take is "not queued", never
+ * "failed". */
+export function queuedLine({ queued, failed }: { queued: number; failed: number }): string {
+  return failed === 0 ? `${queued} queued.` : `${queued} queued, ${failed} not queued.`;
+}
