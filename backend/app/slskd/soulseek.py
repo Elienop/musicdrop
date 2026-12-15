@@ -59,9 +59,11 @@ TOO_SLOW: Final = "The search took too long. Try again."
 #: slskd 404 on a folder or a download: the person is offline.
 OFFLINE: Final = "That person is offline. Try again later."
 #: slskd 500 on a folder: anything but offline, a peer that did not answer
-#: within 5 s among them (slskd's ``UsersController.Directory`` catches only
-#: ``UserOfflineException``; measured on 0.26.2 as a ``TimeoutException``).
-NO_FOLDER: Final = "Couldn’t get the folder from that person. Try again later."
+#: within 5 s among them, or slskd itself not logged in (0.26.2
+#: ``UsersController.cs:185-214`` catches only ``UserOfflineException``;
+#: measured as a ``TimeoutException``). It names neither side, and says the
+#: files already listed are not what failed (owner, 2026-12-15).
+NO_FOLDER: Final = "Couldn’t get more files from this folder. Try again later."
 #: slskd 429 on a download.
 BUSY: Final = "slskd is busy. Try again in a moment."
 #: A 2xx to a download whose body could not be read: slskd may have queued some
