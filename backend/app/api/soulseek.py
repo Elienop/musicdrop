@@ -13,11 +13,9 @@ from collections.abc import Callable
 from functools import partial
 from typing import Annotated, Final, TypeVar
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.concurrency import run_in_threadpool
-from pydantic import StringConstraints
 
-from app.api.find import MAX_QUERY_LENGTH
 from app.api.slskd import get_slskd_store
 from app.models.errors import ErrorDetail
 from app.models.soulseek import (
@@ -28,6 +26,7 @@ from app.models.soulseek import (
     SoulseekFolderRequest,
     SoulseekQueued,
     SoulseekResults,
+    SoulseekSearchRequest,
 )
 from app.slskd import soulseek
 from app.slskd.config import SlskdConfigStore
@@ -83,17 +82,10 @@ async def disconnect_from_soulseek(store: Store) -> Response:
     return Response(status_code=204)
 
 
-@router.get("/find/soulseek", responses=_RESPONSES)
-async def find_on_soulseek(
-    store: Store,
-    q: Annotated[
-        str,
-        StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_QUERY_LENGTH),
-        Query(description="What to search for, 1 to 200 characters once trimmed."),
-    ],
-) -> SoulseekResults:
-    """Search Soulseek through slskd and answer once the search has finished."""
-    return await _ask_slskd(partial(soulseek.search, store.get(), q))
+@router.post("/find/soulseek", responses=_RESPONSES)
+async def find_on_soulseek(body: SoulseekSearchRequest, store: Store) -> SoulseekResults:
+    """Search Soulseek through slskd and answer once the search has ended or been stopped."""
+    return await _ask_slskd(partial(soulseek.search, store.get(), body.q))
 
 
 @router.post("/find/soulseek/folder", responses=_RESPONSES)

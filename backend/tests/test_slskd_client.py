@@ -180,6 +180,7 @@ _ALL_CALLS: Final[list[tuple[str, Call]]] = [
     ("create_search", lambda: client.create_search(_BASE, _TOKEN, _SEARCH_ID, "metal master")),
     ("search_status", lambda: client.search_status(_BASE, _TOKEN, _SEARCH_ID)),
     ("search_responses", lambda: client.search_responses(_BASE, _TOKEN, _SEARCH_ID)),
+    ("stop_search", lambda: client.stop_search(_BASE, _TOKEN, _SEARCH_ID)),
     ("delete_search", lambda: client.delete_search(_BASE, _TOKEN, _SEARCH_ID)),
     ("directory_contents", lambda: client.directory_contents(_BASE, _TOKEN, "someone", "music")),
     (
@@ -193,7 +194,7 @@ _ALL_CALLS: Final[list[tuple[str, Call]]] = [
 _VALUE_CALLS: Final[list[tuple[str, Call]]] = [
     pair
     for pair in _ALL_CALLS
-    if pair[0] not in {"connect", "create_search", "delete_search", "disconnect"}
+    if pair[0] not in {"connect", "create_search", "delete_search", "disconnect", "stop_search"}
 ]
 
 
@@ -309,6 +310,24 @@ def test_search_responses_reads_each_peer_and_its_files(monkeypatch: pytest.Monk
             ],
         )
     ]
+
+
+def test_stop_search_sends_a_bodyless_put(monkeypatch: pytest.MonkeyPatch) -> None:
+    """PUT of a search id stops it; 0.26.2 answers 200 with no body."""
+    seen = _serve(monkeypatch, lambda request: httpx.Response(200))
+    client.stop_search(_BASE, _TOKEN, _SEARCH_ID)
+    assert seen[0].method == "PUT"
+    assert seen[0].url.path == f"/api/v0/searches/{_SEARCH_ID}"
+    assert seen[0].headers["X-API-Key"] == _TOKEN
+    assert seen[0].content == b""
+
+
+def test_a_negative_size_is_read_as_sent(monkeypatch: pytest.MonkeyPatch) -> None:
+    """One peer's bad size must not make the whole reply unreadable; the service drops the file."""
+    reply = [{"username": "someone", "files": [{"filename": "m\\a.flac", "size": -1}]}]
+    _serve(monkeypatch, lambda request: _json_reply(reply))
+    responses = client.search_responses(_BASE, _TOKEN, _SEARCH_ID)
+    assert responses[0].files[0].size == -1
 
 
 def test_delete_search_calls_the_route(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -466,31 +485,6 @@ def test_a_username_reaches_the_route_as_one_path_segment(monkeypatch: pytest.Mo
     assert b"#" not in segment
     assert unquote(segment.decode("ascii")) == username
     assert seen[0].url.query == b""
-
-
-@pytest.mark.parametrize("field", ["percentComplete", "averageSpeed"])
-@pytest.mark.parametrize("bad", ["NaN", "Infinity", "-Infinity"])
-def test_a_progress_number_that_is_not_a_number_is_rejected(
-    monkeypatch: pytest.MonkeyPatch, field: str, bad: str
-) -> None:
-    """A raw ``NaN`` or ``Infinity`` fails here, not later when it is rendered."""
-    percent, speed = "100", "881328.11"
-    if field == "percentComplete":
-        percent = bad
-    else:
-        speed = bad
-    _serve(
-        monkeypatch,
-        lambda request: httpx.Response(
-            200,
-            content=_downloads_body(percent, speed).encode(),
-            headers={"Content-Type": "application/json"},
-        ),
-    )
-    with pytest.raises(ValidationError) as caught:
-        client.list_downloads(_BASE, _TOKEN)
-    # The number is refused, not the JSON around it.
-    assert "finite_number" in str(caught.value)
 
 
 @pytest.mark.parametrize("base_url", [_BASE, f"{_BASE}/"])

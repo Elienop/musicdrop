@@ -19,6 +19,9 @@ import httpx
 from pydantic import ValidationError
 
 from app.models.soulseek import (
+    MAX_FOLDER_LENGTH,
+    MAX_NAME_LENGTH,
+    MAX_USERNAME_LENGTH,
     SoulseekConnection,
     SoulseekDownloadFile,
     SoulseekDownloads,
@@ -51,22 +54,32 @@ NEEDS_ADMIN: Final = (
 NOT_CONNECTED: Final = "slskd isn’t connected to Soulseek. Connect it and try again."
 #: slskd 429 on ``POST /api/v0/searches``: another search is being started.
 SEARCH_BUSY: Final = "slskd is busy with another search. Try again in a moment."
+#: slskd had not ended a search a while after MusicDrop stopped it.
 TOO_SLOW: Final = "The search took too long. Try again."
 #: slskd 404 on a folder or a download: the person is offline.
 OFFLINE: Final = "That person is offline. Try again later."
 #: slskd 429 on a download.
 BUSY: Final = "slskd is busy. Try again in a moment."
-#: A 2xx to a download whose body could not be read: slskd may have queued the
-#: files, so a plain retry could queue them twice.
+#: A 2xx to a download whose body could not be read: slskd may have queued some
+#: or all of the files, and nothing says which. A retry cannot queue one twice
+#: (slskd skips a file already queued, "Skipped: Already in progress", 0.26.2
+#: ``DownloadService.cs:449-455``), but it would count those as not queued.
 SENT_UNREADABLE: Final = (
     "slskd may have queued these. Check its downloads before sending them again."
 )
 
 #: How often a running search's progress is read.
 POLL_SECONDS: Final = 0.5
-#: The longest a search may run here. slskd ends one after 15 s by default;
-#: measured searches ended in 1 to 13 s.
-SEARCH_DEADLINE_SECONDS: Final = 30.0
+#: When a search still running is stopped; slskd then saves what it gathered.
+#: slskd's 15 s search timeout is not a total: it restarts on every response
+#: (Soulseek.NET 10.0.2 ``SearchInternal.cs:266``). Measured: 250-response
+#: searches ended in 1 to 13 s; a niche one ended at 19.9 s with its last
+#: response at 5.3 s, another at 40.7 s with 235 of its 244 responses in by
+#: 6.5 s. Stopping at 15 s keeps nearly every answer and spares the long tail.
+SEARCH_DEADLINE_SECONDS: Final = 15.0
+#: How long slskd gets to save a stopped search before the TOO_SLOW line, which
+#: keeps the whole wait near 20 s.
+STOP_GRACE_SECONDS: Final = 5.0
 
 #: The search's waits; tests replace both so nothing sleeps for real.
 sleep: Callable[[float], None] = time.sleep
@@ -170,12 +183,27 @@ def search(config: SlskdConfig, text: str) -> SoulseekResults:
 
 
 def _wait_until_saved(base_url: str, token: str, search_id: str) -> None:
-    """Return once slskd has saved the search's responses; TOO_SLOW past the deadline."""
-    deadline = clock() + SEARCH_DEADLINE_SECONDS
+    """Return once slskd has saved the search's responses, stopping it at the deadline.
+
+    A stopped search is saved like a finished one, with what it gathered
+    (0.26.2 ``SearchService.cs:337-340,358-361``). TOO_SLOW only when slskd has
+    still not saved it a while after the stop.
+    """
+    if _saved_within(base_url, token, search_id, SEARCH_DEADLINE_SECONDS):
+        return
+    client.stop_search(base_url, token, search_id)
+    if not _saved_within(base_url, token, search_id, STOP_GRACE_SECONDS):
+        raise SlskdError(TOO_SLOW)
+
+
+def _saved_within(base_url: str, token: str, search_id: str, seconds: float) -> bool:
+    """Whether slskd sets the search's ``endedAt`` within ``seconds``."""
+    deadline = clock() + seconds
     while client.search_status(base_url, token, search_id).ended_at is None:
         if clock() >= deadline:
-            raise SlskdError(TOO_SLOW)
+            return False
         sleep(POLL_SECONDS)
+    return True
 
 
 def _delete_search(base_url: str, token: str, search_id: str) -> None:
@@ -198,6 +226,8 @@ def _delete_search(base_url: str, token: str, search_id: str) -> None:
 def _people(responses: Iterable[client.SearchResponse]) -> list[SoulseekPerson]:
     people: list[SoulseekPerson] = []
     for response in responses:
+        if len(response.username) > MAX_USERNAME_LENGTH:
+            continue
         folders = _folders(response.files)
         if folders:
             people.append(
@@ -213,14 +243,27 @@ def _people(responses: Iterable[client.SearchResponse]) -> list[SoulseekPerson]:
 
 
 def _folders(files: Iterable[client.SearchFile]) -> list[SoulseekFolder]:
-    """Each folder's unlocked files, folders and files in slskd's order."""
+    """Each folder's downloadable files, folders and files in slskd's order."""
     grouped: dict[str, list[SoulseekFile]] = {}
     for file in files:
-        split = None if file.is_locked else _split(file.filename)
-        if split is not None:
+        split = _split(file.filename)
+        if split is not None and _downloadable(file, *split):
             path, name = split
             grouped.setdefault(path, []).append(_file(name, file))
     return [SoulseekFolder(path=path, files=listed) for path, listed in grouped.items()]
+
+
+def _downloadable(file: client.SearchFile, folder: str, name: str) -> bool:
+    """Whether Download could send this file back without failing its own checks (a 422).
+
+    Unlocked, a size of 0 or more, and within the download request's caps.
+    """
+    return (
+        not file.is_locked
+        and file.size >= 0
+        and len(folder) <= MAX_FOLDER_LENGTH
+        and 0 < len(name) <= MAX_NAME_LENGTH
+    )
 
 
 def _split(filename: str) -> tuple[str, str] | None:
@@ -255,7 +298,7 @@ def _file(name: str, file: client.SearchFile) -> SoulseekFile:
 
 
 def folder(config: SlskdConfig, username: str, path: str) -> SoulseekFolder:
-    """Every unlocked file in one of ``username``'s folders.
+    """Every downloadable file in one of ``username``'s folders.
 
     Like slskd's own page, the first directory slskd returns is the folder, and
     its files are named under the folder asked for.
@@ -268,7 +311,9 @@ def folder(config: SlskdConfig, username: str, path: str) -> SoulseekFolder:
     files = directories[0].files if directories else []
     return SoulseekFolder(
         path=path,
-        files=[_file(file.filename, file) for file in files if not file.is_locked],
+        files=[
+            _file(file.filename, file) for file in files if _downloadable(file, path, file.filename)
+        ],
     )
 
 
@@ -289,7 +334,7 @@ def download(
         raise SlskdError(SENT_UNREADABLE) from exc
     except _FAILURES as exc:
         raise _failed(exc, "a download", {404: OFFLINE, 429: BUSY}) from exc
-    failed = min(len(failures), len(wanted))
+    failed = len(failures)
     if failed:
         reasons = sorted({failure.message for failure in failures})
         logger.warning("slskd did not queue %d of %d files: %r", failed, len(wanted), reasons)

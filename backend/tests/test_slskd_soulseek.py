@@ -16,6 +16,9 @@ import httpx
 import pytest
 
 from app.models.soulseek import (
+    MAX_FOLDER_LENGTH,
+    MAX_NAME_LENGTH,
+    MAX_USERNAME_LENGTH,
     SoulseekConnection,
     SoulseekConnectionStatus,
     SoulseekDownloadFile,
@@ -38,6 +41,8 @@ _CONFIG: Final = SlskdConfig(base_url=_BASE, token=_TOKEN)
 Handler = Callable[[httpx.Request], httpx.Response]
 
 _SEARCH_PATH: Final = re.compile(r"^/api/v0/searches/([0-9a-f-]{36})(/responses)?$")
+#: A search slskd keeps running: its timer restarts on every response.
+_STILL_RUNNING: Final = 10_000
 
 
 def _serve(monkeypatch: pytest.MonkeyPatch, handler: Handler) -> list[httpx.Request]:
@@ -96,10 +101,12 @@ def _response(username: str, files: list[dict[str, object]], **extra: object) ->
 class _FakeSearch:
     """slskd's search routes: running for ``running_polls`` reads, then saved.
 
-    ``create``, ``status``, ``responses`` and ``delete`` are the status each route
-    answers; ``saved_after_complete`` is how many reads say complete before
-    ``endedAt`` is set (slskd marks a search complete a moment before it saves
-    its responses).
+    ``create``, ``status``, ``read``, ``stop`` and ``delete`` are the status
+    each route answers; ``saved_after_complete`` is how many reads say complete
+    before ``endedAt`` is set (slskd marks a search complete a moment before it
+    saves its responses). After a stop, ``saved_after_stop`` reads still say
+    running before the search is saved; None means it never is. Set ``clock``
+    to record the time of the stop.
     """
 
     def __init__(
@@ -108,17 +115,29 @@ class _FakeSearch:
         *,
         running_polls: int = 0,
         saved_after_complete: int = 0,
+        saved_after_stop: int | None = 0,
         create: int = 200,
         status: int = 200,
         read: int = 200,
+        stop: int = 200,
         delete: int = 204,
     ) -> None:
         self.responses = responses
         self.running_polls = running_polls
         self.saved_after_complete = saved_after_complete
-        self.codes = {"create": create, "status": status, "read": read, "delete": delete}
+        self.saved_after_stop = saved_after_stop
+        self.codes = {
+            "create": create,
+            "status": status,
+            "read": read,
+            "stop": stop,
+            "delete": delete,
+        }
+        self.clock: _Clock | None = None
         self.created_id: str | None = None
         self.polls = 0
+        self.polls_after_stop: int | None = None
+        self.stopped_at: float | None = None
         self.events: list[str] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -133,17 +152,34 @@ class _FakeSearch:
         if request.method == "DELETE":
             self.events.append("delete")
             return httpx.Response(self.codes["delete"])
+        if request.method == "PUT":
+            assert request.content == b""
+            self.events.append("stop")
+            self.polls_after_stop = 0
+            self.stopped_at = self.clock.now if self.clock else None
+            # 0.26.2 answers a stop with a bare 200 (``SearchesController.cs:228``).
+            return httpx.Response(self.codes["stop"])
         if match.group(2):
             self.events.append("read")
             return httpx.Response(self.codes["read"], json=self.responses)
         return self._status()
 
     def _status(self) -> httpx.Response:
+        if self.polls_after_stop is not None:
+            self.polls_after_stop += 1
+            saved = (
+                self.saved_after_stop is not None and self.polls_after_stop > self.saved_after_stop
+            )
+            self.events.append("saved" if saved else "running")
+            return self._status_reply("Completed, Cancelled", complete=saved, saved=saved)
         self.polls += 1
         complete = self.polls > self.running_polls
         saved = self.polls > self.running_polls + self.saved_after_complete
         self.events.append("saved" if saved else ("complete" if complete else "running"))
         state = "Completed, ResponseLimitReached" if complete else "InProgress"
+        return self._status_reply(state, complete=complete, saved=saved)
+
+    def _status_reply(self, state: str, *, complete: bool, saved: bool) -> httpx.Response:
         body = {
             "id": self.created_id,
             "state": state,
@@ -414,6 +450,81 @@ def test_search_drops_a_file_whose_name_cannot_be_sent_back_exactly(
     assert [(f.path, [x.name for x in f.files]) for f in people[0].folders] == [("m", ["ok.flac"])]
 
 
+_LONG_FOLDER: Final = "f" * (MAX_FOLDER_LENGTH + 1)
+_LONG_NAME: Final = "n" * MAX_NAME_LENGTH + ".flac"
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        _file("m\\neg.flac", -1),
+        _file(f"{_LONG_FOLDER}\\a.flac"),
+        _file(f"m\\{_LONG_NAME}"),
+    ],
+    ids=["negative size", "long folder", "long name"],
+)
+def test_search_drops_a_file_download_could_not_send_and_keeps_everyone_else(
+    bad: dict[str, object], monkeypatch: pytest.MonkeyPatch, fake_clock: _Clock
+) -> None:
+    """A Download of what is shown must never fail its own request's checks (a raw 422)."""
+    fake = _FakeSearch(
+        [
+            _response("bad", [bad, _file("m\\ok.flac")]),
+            _response("good", [_file("g\\fine.flac")]),
+        ]
+    )
+    _serve(monkeypatch, fake)
+    people = soulseek.search(_CONFIG, "x").people
+    assert [
+        (p.username, [(f.path, [x.name for x in f.files]) for f in p.folders]) for p in people
+    ] == [("bad", [("m", ["ok.flac"])]), ("good", [("g", ["fine.flac"])])]
+
+
+def test_search_keeps_a_file_at_each_cap(
+    monkeypatch: pytest.MonkeyPatch, fake_clock: _Clock
+) -> None:
+    folder = "f" * MAX_FOLDER_LENGTH
+    name = "n" * (MAX_NAME_LENGTH - len(".flac")) + ".flac"
+    username = "u" * MAX_USERNAME_LENGTH
+    fake = _FakeSearch([_response(username, [_file(f"{folder}\\{name}", 0)])])
+    _serve(monkeypatch, fake)
+    people = soulseek.search(_CONFIG, "x").people
+    assert [(p.username, p.folders) for p in people] == [
+        (
+            username,
+            [
+                SoulseekFolder(
+                    path=folder,
+                    files=[
+                        SoulseekFile(
+                            name=name,
+                            size=0,
+                            length=None,
+                            bit_rate=None,
+                            bit_depth=None,
+                            sample_rate=None,
+                            is_variable_bit_rate=None,
+                        )
+                    ],
+                )
+            ],
+        )
+    ]
+
+
+def test_search_drops_a_person_whose_name_download_could_not_send(
+    monkeypatch: pytest.MonkeyPatch, fake_clock: _Clock
+) -> None:
+    fake = _FakeSearch(
+        [
+            _response("u" * (MAX_USERNAME_LENGTH + 1), [_file("m\\a.flac")]),
+            _response("good", [_file("m\\a.flac")]),
+        ]
+    )
+    _serve(monkeypatch, fake)
+    assert [p.username for p in soulseek.search(_CONFIG, "x").people] == ["good"]
+
+
 def test_search_waits_until_slskd_has_saved_the_responses(
     monkeypatch: pytest.MonkeyPatch, fake_clock: _Clock
 ) -> None:
@@ -465,8 +576,9 @@ def test_search_deletes_the_search_it_made(
         ({"create": 401}, soulseek.KEY_REJECTED),
         ({"status": 500}, "slskd returned an error (HTTP 500)."),
         ({"read": 502}, "slskd returned an error (HTTP 502)."),
+        ({"stop": 500, "running_polls": _STILL_RUNNING}, "slskd returned an error (HTTP 500)."),
     ],
-    ids=["not connected", "busy", "key", "status fails", "read fails"],
+    ids=["not connected", "busy", "key", "status fails", "read fails", "stop fails"],
 )
 def test_a_failed_search_is_one_line_and_is_still_deleted(
     codes: dict[str, int], line: str, monkeypatch: pytest.MonkeyPatch, fake_clock: _Clock
@@ -491,18 +603,41 @@ def test_unreadable_responses_are_one_line_and_still_deleted(
     assert fake.events[-1] == "delete"
 
 
-def test_a_search_that_never_finishes_is_one_line_after_the_deadline(
+def test_a_search_still_running_at_the_deadline_is_stopped_and_answers_what_it_gathered(
     monkeypatch: pytest.MonkeyPatch, fake_clock: _Clock
 ) -> None:
-    fake = _FakeSearch([], running_polls=10_000)
+    """slskd saves a stopped search's responses with ``endedAt``, like a finished one."""
+    fake = _FakeSearch(
+        [_response("p", [_file("m\\a.flac")])],
+        running_polls=_STILL_RUNNING,
+        saved_after_stop=2,
+    )
+    fake.clock = fake_clock
+    _serve(monkeypatch, fake)
+    people = soulseek.search(_CONFIG, "x").people
+    assert [person.username for person in people] == ["p"]
+    assert fake.events[-6:] == ["stop", "running", "running", "saved", "read", "delete"]
+    assert fake.events.count("stop") == 1
+    assert fake.stopped_at is not None
+    assert soulseek.SEARCH_DEADLINE_SECONDS <= fake.stopped_at
+    assert fake.stopped_at < soulseek.SEARCH_DEADLINE_SECONDS + soulseek.POLL_SECONDS
+
+
+def test_a_search_slskd_does_not_end_after_the_stop_is_one_line_and_still_deleted(
+    monkeypatch: pytest.MonkeyPatch, fake_clock: _Clock
+) -> None:
+    fake = _FakeSearch([], running_polls=_STILL_RUNNING, saved_after_stop=None)
     _serve(monkeypatch, fake)
     with pytest.raises(SlskdError) as caught:
         soulseek.search(_CONFIG, "x")
     assert str(caught.value) == soulseek.TOO_SLOW
+    assert "stop" in fake.events
     assert "read" not in fake.events
     assert fake.events[-1] == "delete"
-    assert soulseek.SEARCH_DEADLINE_SECONDS <= fake_clock.now
-    assert fake_clock.now < soulseek.SEARCH_DEADLINE_SECONDS + soulseek.POLL_SECONDS + 1e-9
+    worst = soulseek.SEARCH_DEADLINE_SECONDS + soulseek.STOP_GRACE_SECONDS
+    assert worst <= fake_clock.now < worst + 2 * soulseek.POLL_SECONDS
+    # The page waits roughly 20 s at worst.
+    assert worst <= 20.0
 
 
 @pytest.mark.parametrize("delete", [404, 500], ids=["404", "500"])
@@ -589,6 +724,25 @@ def test_folder_lists_the_first_directory_under_the_folder_asked_for(
     assert json.loads(seen[0].content) == {"directory": "music\\A\\Album"}
 
 
+def test_folder_drops_a_file_download_could_not_send(monkeypatch: pytest.MonkeyPatch) -> None:
+    at_cap = "n" * (MAX_NAME_LENGTH - len(".flac")) + ".flac"
+    listing = [
+        {
+            "name": "m",
+            "files": [
+                _file("neg.flac", -1),
+                _file(_LONG_NAME),
+                _file(""),
+                _file(at_cap, 0),
+                _file("ok.flac"),
+            ],
+        }
+    ]
+    _serve(monkeypatch, lambda request: httpx.Response(200, json=listing))
+    listed = soulseek.folder(_CONFIG, "p", "m")
+    assert [(f.name, f.size) for f in listed.files] == [(at_cap, 0), ("ok.flac", 1)]
+
+
 def test_an_empty_listing_is_a_folder_with_no_files(monkeypatch: pytest.MonkeyPatch) -> None:
     _serve(monkeypatch, lambda request: httpx.Response(200, json=[]))
     assert soulseek.folder(_CONFIG, "p", "m") == SoulseekFolder(path="m", files=[])
@@ -646,9 +800,8 @@ def test_download_sends_slskd_s_own_filenames_in_one_batch(
     [
         (207, ["m\\b.flac"], SoulseekQueued(queued=1, failed=1)),
         (200, ["m\\a.flac", "m\\b.flac"], SoulseekQueued(queued=0, failed=2)),
-        (200, ["m\\a.flac", "m\\b.flac", "m\\c.flac"], SoulseekQueued(queued=0, failed=2)),
     ],
-    ids=["some", "all", "more failures than files"],
+    ids=["some", "all"],
 )
 def test_download_counts_what_slskd_did_not_take(
     status: int,
@@ -813,23 +966,3 @@ def test_no_downloads_is_an_inactive_empty_list(monkeypatch: pytest.MonkeyPatch)
     listed = soulseek.downloads(_CONFIG)
     assert listed.people == []
     assert listed.active is False
-
-
-@pytest.mark.parametrize("number", ["NaN", "Infinity", "-Infinity"])
-def test_a_progress_number_that_is_not_finite_is_the_unreadable_line(
-    number: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    body = (
-        '[{"username": "p", "directories": [{"directory": "m", "files": ['
-        '{"id": "1", "filename": "m\\\\a.flac", "size": 1, "state": "InProgress",'
-        f' "percentComplete": {number}, "averageSpeed": 1.0}}]}}]}}]'
-    )
-    _serve(
-        monkeypatch,
-        lambda request: httpx.Response(
-            200, content=body.encode(), headers={"Content-Type": "application/json"}
-        ),
-    )
-    with pytest.raises(SlskdError) as caught:
-        soulseek.downloads(_CONFIG)
-    assert str(caught.value) == soulseek.UNREADABLE

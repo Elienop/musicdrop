@@ -2260,13 +2260,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        get?: never;
+        put?: never;
         /**
          * Find On Soulseek
-         * @description Search Soulseek through slskd and answer once the search has finished.
+         * @description Search Soulseek through slskd and answer once the search has ended or been stopped.
          */
-        get: operations["find_on_soulseek_api_find_soulseek_get"];
-        put?: never;
-        post?: never;
+        post: operations["find_on_soulseek_api_find_soulseek_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5495,13 +5495,26 @@ export interface components {
         };
         /**
          * SoulseekResults
-         * @description GET /find/soulseek: everyone who answered, in slskd's order.
+         * @description POST /find/soulseek: everyone who answered, in slskd's order.
          *
-         *     Locked files are left out, and so is anyone left with no files.
+         *     Only what Download can send back is listed: a locked file, a negative size,
+         *     and a username, folder or name past the download request's caps are left
+         *     out, and so is anyone left with no files.
          */
         SoulseekResults: {
             /** People */
             people: components["schemas"]["SoulseekPerson"][];
+        };
+        /**
+         * SoulseekSearchRequest
+         * @description POST /find/soulseek body: what to search for, 1 to 200 characters once trimmed.
+         *
+         *     A POST, not a GET, so the cross-origin write guard covers it: a search sets
+         *     slskd asking the Soulseek network.
+         */
+        SoulseekSearchRequest: {
+            /** Q */
+            q: string;
         };
         /**
          * SoulseekTransfer
@@ -14961,17 +14974,18 @@ export interface operations {
             };
         };
     };
-    find_on_soulseek_api_find_soulseek_get: {
+    find_on_soulseek_api_find_soulseek_post: {
         parameters: {
-            query: {
-                /** @description What to search for, 1 to 200 characters once trimmed. */
-                q: string;
-            };
+            query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SoulseekSearchRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -15000,8 +15014,26 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorDetail"];
                 };
             };
+            /** @description Rejected by the cross-origin write guard before the route ran: the Origin header is not allowed to write (browser-CSRF protection; requests without an Origin pass). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
             /** @description slskd is not set up: its base URL or API key is empty. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Rejected by the body-size guard before the route ran: the declared Content-Length exceeds the limit. */
+            413: {
                 headers: {
                     [name: string]: unknown;
                 };

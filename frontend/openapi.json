@@ -10929,28 +10929,23 @@
       }
     },
     "/api/find/soulseek": {
-      "get": {
+      "post": {
         "tags": [
           "soulseek"
         ],
         "summary": "Find On Soulseek",
-        "description": "Search Soulseek through slskd and answer once the search has finished.",
-        "operationId": "find_on_soulseek_api_find_soulseek_get",
-        "parameters": [
-          {
-            "name": "q",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 200,
-              "description": "What to search for, 1 to 200 characters once trimmed.",
-              "title": "Q"
-            },
-            "description": "What to search for, 1 to 200 characters once trimmed."
-          }
-        ],
+        "description": "Search Soulseek through slskd and answer once the search has ended or been stopped.",
+        "operationId": "find_on_soulseek_api_find_soulseek_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SoulseekSearchRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -11004,6 +10999,26 @@
           },
           "401": {
             "description": "Rejected by the session gate before the route ran: no valid MusicDrop session cookie was presented (missing, tampered with, or expired). Sign in at POST /api/auth/login.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Rejected by the cross-origin write guard before the route ran: the Origin header is not allowed to write (browser-CSRF protection; requests without an Origin pass).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Rejected by the body-size guard before the route ran: the declared Content-Length exceeds the limit.",
             "content": {
               "application/json": {
                 "schema": {
@@ -18519,7 +18534,23 @@
           "people"
         ],
         "title": "SoulseekResults",
-        "description": "GET /find/soulseek: everyone who answered, in slskd's order.\n\nLocked files are left out, and so is anyone left with no files."
+        "description": "POST /find/soulseek: everyone who answered, in slskd's order.\n\nOnly what Download can send back is listed: a locked file, a negative size,\nand a username, folder or name past the download request's caps are left\nout, and so is anyone left with no files."
+      },
+      "SoulseekSearchRequest": {
+        "properties": {
+          "q": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Q"
+          }
+        },
+        "type": "object",
+        "required": [
+          "q"
+        ],
+        "title": "SoulseekSearchRequest",
+        "description": "POST /find/soulseek body: what to search for, 1 to 200 characters once trimmed.\n\nA POST, not a GET, so the cross-origin write guard covers it: a search sets\nslskd asking the Soulseek network."
       },
       "SoulseekTransfer": {
         "properties": {

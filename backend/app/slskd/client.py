@@ -24,7 +24,7 @@ from typing import Final
 from urllib.parse import quote
 
 import httpx
-from pydantic import BaseModel, ConfigDict, FiniteFloat, NonNegativeInt, TypeAdapter
+from pydantic import BaseModel, ConfigDict, TypeAdapter
 from pydantic.alias_generators import to_camel
 
 _TIMEOUT: Final = 10.0
@@ -74,10 +74,14 @@ class SearchStatus(_SlskdModel):
 
 
 class SearchFile(_SlskdModel):
-    """One file, as a peer reports it in a search response or a share listing."""
+    """One file, as a peer reports it in a search response or a share listing.
+
+    ``size`` is read as the peer sent it, negative or not: one peer's bad number
+    must not make the whole reply unreadable. The service drops such a file.
+    """
 
     filename: str
-    size: NonNegativeInt
+    size: int
     length: int | None = None
     bit_rate: int | None = None
     bit_depth: int | None = None
@@ -104,21 +108,15 @@ class Directory(_SlskdModel):
 
 
 class Transfer(_SlskdModel):
-    """One transfer, with the progress numbers MusicDrop shows.
-
-    ``percent_complete`` and ``average_speed`` are finite only: a bare ``NaN`` or
-    ``Infinity`` passes a plain ``float`` and fails only when something renders
-    it, a 500 on the whole downloads list. Failing validation here gives the
-    service its one "unreadable" line instead.
-    """
+    """One transfer, with the progress numbers MusicDrop shows."""
 
     id: str
     filename: str
     size: int = 0
     state: str = ""
     bytes_transferred: int = 0
-    percent_complete: FiniteFloat = 0.0
-    average_speed: FiniteFloat = 0.0
+    percent_complete: float = 0.0
+    average_speed: float = 0.0
 
 
 class TransferDirectory(_SlskdModel):
@@ -250,6 +248,18 @@ def search_responses(base_url: str, token: str, search_id: str) -> list[SearchRe
         return _RESPONSES.validate_json(response.content)
 
 
+def stop_search(base_url: str, token: str, search_id: str) -> None:
+    """``PUT /api/v0/searches/{id}``; slskd stops the search and saves what it gathered.
+
+    0.26.2 answers a bare 200 (``SearchesController.cs:209-228``), so no body is
+    read. Measured on 0.26.2: ``endedAt`` was set 0.26 s after the stop, with the
+    242 responses gathered so far.
+    """
+    with _client(base_url, token) as http:
+        response = http.put(f"/api/v0/searches/{search_id}")
+        response.raise_for_status()
+
+
 def delete_search(base_url: str, token: str, search_id: str) -> None:
     """``DELETE /api/v0/searches/{id}`` (204); slskd forgets the search."""
     with _client(base_url, token) as http:
@@ -266,7 +276,10 @@ def directory_contents(
     """``POST /api/v0/users/{username}/directory``; one folder of a peer's share.
 
     The username is one percent-encoded path segment, so a name holding ``/``, a
-    space, ``?``, ``#`` or ``%`` cannot reach another route. The directory itself
+    space, ``?``, ``#`` or ``%`` stays in it. A name of exactly ``.`` or ``..`` is
+    a dot segment, which httpx resolves, moving the path to ``/api/v0/users/directory``
+    or ``/api/v0/directory``: harmless, since slskd answers an unknown ``/api``
+    path with a bare 404 (0.26.2 ``Program.cs:1199-1204``). The directory itself
     travels in the JSON body, with its backslashes unchanged.
     """
     with _client(base_url, token, _PEER_TIMEOUT) as http:

@@ -11,6 +11,8 @@ from typing import Annotated, Final, Literal
 
 from pydantic import BaseModel, Field, StringConstraints
 
+from app.models.find import MAX_QUERY_LENGTH
+
 #: The longest username, folder and file name a request may carry. Roomy caps,
 #: not Soulseek's own limits (none is documented).
 MAX_USERNAME_LENGTH: Final = 100
@@ -74,10 +76,24 @@ class SoulseekPerson(BaseModel):
     folders: list[SoulseekFolder]
 
 
-class SoulseekResults(BaseModel):
-    """GET /find/soulseek: everyone who answered, in slskd's order.
+class SoulseekSearchRequest(BaseModel):
+    """POST /find/soulseek body: what to search for, 1 to 200 characters once trimmed.
 
-    Locked files are left out, and so is anyone left with no files.
+    A POST, not a GET, so the cross-origin write guard covers it: a search sets
+    slskd asking the Soulseek network.
+    """
+
+    q: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_QUERY_LENGTH)
+    ]
+
+
+class SoulseekResults(BaseModel):
+    """POST /find/soulseek: everyone who answered, in slskd's order.
+
+    Only what Download can send back is listed: a locked file, a negative size,
+    and a username, folder or name past the download request's caps are left
+    out, and so is anyone left with no files.
     """
 
     people: list[SoulseekPerson]

@@ -8,6 +8,7 @@ The ``client`` fixture points ``settings.beets_dir`` at a tmp dir, so
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Callable
 from typing import Any, Final
@@ -26,10 +27,20 @@ _TOKEN: Final = "the-secret-api-key"
 Handler = Callable[[httpx.Request], httpx.Response]
 
 
+def _has_running_loop() -> bool:
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    return True
+
+
 def _serve(monkeypatch: pytest.MonkeyPatch, handler: Handler) -> list[httpx.Request]:
     seen: list[httpx.Request] = []
 
     def record(request: httpx.Request) -> httpx.Response:
+        # Every slskd call is blocking httpx: it must run in the threadpool.
+        assert not _has_running_loop()
         seen.append(request)
         return handler(request)
 
@@ -55,7 +66,7 @@ _ROUTES: Final[list[tuple[str, str, Any]]] = [
     ("GET", "/api/slskd/connection", None),
     ("POST", "/api/slskd/connection", None),
     ("DELETE", "/api/slskd/connection", None),
-    ("GET", "/api/find/soulseek?q=album", None),
+    ("POST", "/api/find/soulseek", {"q": "album"}),
     ("POST", "/api/find/soulseek/folder", {"username": "p", "folder": "m"}),
     ("POST", "/api/find/soulseek/downloads", _DOWNLOAD),
     ("GET", "/api/find/soulseek/downloads", None),
@@ -177,7 +188,7 @@ def test_search_answers_people_folders_and_files(
         }
     ]
     seen = _serve(monkeypatch, _search_slskd(responses))
-    r = client.get("/api/find/soulseek", params={"q": "  the album  "})
+    r = client.post("/api/find/soulseek", json={"q": "  the album  "})
     assert r.status_code == 200
     assert r.json() == {
         "people": [
@@ -219,17 +230,37 @@ def test_a_refused_search_is_502_with_its_line(
 ) -> None:
     _configure(client)
     _serve(monkeypatch, _search_slskd([], create=create))
-    r = client.get("/api/find/soulseek", params={"q": "x"})
+    r = client.post("/api/find/soulseek", json={"q": "x"})
     assert r.status_code == 502
     assert r.json() == {"detail": line}
 
 
-@pytest.mark.parametrize("q", ["", "   ", "a" * 201], ids=["empty", "blank", "too long"])
-def test_the_query_is_bounded(q: str, client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    "body",
+    [{"q": ""}, {"q": "   "}, {"q": "a" * 201}, {}],
+    ids=["empty", "blank", "too long", "no query"],
+)
+def test_the_query_is_bounded(
+    body: dict[str, str], client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
     _configure(client)
     seen = _serve(monkeypatch, lambda request: httpx.Response(500))
-    assert client.get("/api/find/soulseek", params={"q": q}).status_code == 422
+    assert client.post("/api/find/soulseek", json=body).status_code == 422
     assert seen == []
+
+
+def test_a_search_from_a_foreign_page_is_refused(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A search makes slskd work, so it is a write: another site's page cannot start one."""
+    _configure(client)
+    seen = _serve(monkeypatch, _search_slskd([]))
+    r = client.post("/api/find/soulseek", json={"q": "x"}, headers={"Origin": "http://evil.test"})
+    assert r.status_code == 403
+    assert seen == []
+    # The same request from MusicDrop's own page searches, so the 403 is the guard's.
+    assert client.post("/api/find/soulseek", json={"q": "x"}).status_code == 200
+    assert seen != []
 
 
 # --- a folder -----------------------------------------------------------------
