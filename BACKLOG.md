@@ -1027,8 +1027,13 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
       under everything finished. Options for the owner once they have tested the build:
       unfinished folders first; newest first (needs a request time on the wire); a cap with
       Show more. Clear and Remove stay slskd's.
-    - **Person and folder names in the Downloads list look the same** (both `text-sm
-      font-medium`); a muted person name would read as a label. Owner's call.
+    - **Person and folder names in the Downloads list keep the same weight** (both `text-sm
+      font-medium`): owner, 2026-12-15, *"name and folder name same weight i think that is
+      proper"*. Settled; not a defect.
+    - **The unticked checkbox keeps its faint outline** (`border-input`, about 1.6:1 on the
+      card, computed from the tokens; WCAG 1.4.11 asks 3:1). Shown a 3.3:1 grey side by side,
+      the owner kept the faint one *"because i can focus more on the track name instead"*
+      (2026-12-15). Settled for every checkbox in the app; the trade-off is on record.
     - **"Connecting" can last as long as slskd keeps retrying** (an unreachable Soulseek
       server: up to 5 minutes between tries, 0.26.2 `ConnectionWatchdog.cs:54`), and the page
       reads the state every second while visible. A slower read during long retries would be
