@@ -46,12 +46,14 @@ export function fileLine(file: SoulseekTransfer, folderFinished: boolean): strin
 }
 
 export type FolderSummary = Readonly<{
-  /** The folder in one word. Queued while every file waits; downloading once
-   * any file has started or finished and some are still unfinished, so the
-   * word holds between two files (a peer sends one at a time, and the next
-   * reads queued for a moment) rather than flipping to Queued and back; and
-   * once none is unfinished, done when any file arrived, failed when none did
-   * and some failed, cancelled otherwise. */
+  /** The folder in one word. Downloading once a file is arriving or has
+   * arrived and some are still unfinished, so the word holds between two files
+   * (a peer sends one at a time, and the next reads queued for a moment)
+   * rather than flipping to Queued and back; queued while files wait and none
+   * has arrived, even when others failed or were cancelled (a person who
+   * refused some files is not sending the rest); and once none is unfinished,
+   * done when any file arrived, failed when none did and some failed,
+   * cancelled otherwise. */
   state: TransferState;
   /** "28 files" when every file is in that one state; otherwise how many are
    * done ("26 of 28" when the word is Done), and how many failed or were
@@ -78,7 +80,7 @@ export function folderSummary(files: readonly SoulseekTransfer[]): FolderSummary
   const cancelled = count("cancelled");
   const total = files.length;
   let state: TransferState;
-  if (count("downloading") > 0 || (queued > 0 && queued < total)) state = "downloading";
+  if (count("downloading") > 0 || (queued > 0 && done > 0)) state = "downloading";
   else if (queued > 0) state = "queued";
   else if (done > 0) state = "done";
   else if (failed > 0) state = "failed";

@@ -35,9 +35,9 @@ import {
   folderTick,
   formatAttributes,
   formatLength,
+  newFileCount,
   personFacts,
   queuedLine,
-  readAddsNothing,
   sortFiles,
   tickedFiles,
   withRead,
@@ -56,11 +56,13 @@ const WIDE_ONLY = "hidden align-top sm:table-cell";
  * are ticked, Download with their count and size.
  *
  * The ticks live with the results (`ticked`, `onTick`), so a card that sorting
- * or "Show more" takes off screen keeps them. A folder read again with
- * "Search for additional files in this folder" comes from the query cache, so
- * it survives the same way; a tick whose file is no longer listed is not
- * counted ({@link tickedFiles}). A file the search listed keeps the search's
- * details when the read gives none ({@link withRead}).
+ * or "Show more" takes off screen keeps them, until the next search. A folder
+ * read again with "Search for additional files in this folder" lasts as long:
+ * it comes from the query cache, under the search for `q`
+ * ({@link soulseekFolderQuery}), so it outlives the card but not the search. A
+ * tick whose file is no longer listed is not counted ({@link tickedFiles}). A
+ * file the search listed keeps the search's details when the read gives none
+ * ({@link withRead}).
  *
  * Folding hides the folders but keeps them mounted (`hidden`), for the same
  * reason. `folded` is the page's "Fold results"; the name's button folds or
@@ -71,11 +73,14 @@ const WIDE_ONLY = "hidden align-top sm:table-cell";
  * line around it, and it wraps anywhere rather than widening the page.
  */
 export function SoulseekPersonCard({
+  q,
   person,
   folded,
   ticked,
   onTick,
 }: Readonly<{
+  /** The search these results answer. */
+  q: string;
   person: SoulseekPerson;
   folded: boolean;
   ticked: ReadonlySet<string>;
@@ -90,7 +95,9 @@ export function SoulseekPersonCard({
   const contentId = useId();
 
   const reads = useQueries({
-    queries: person.folders.map((folder) => soulseekFolderQuery(person.username, folder.path)),
+    queries: person.folders.map((folder) =>
+      soulseekFolderQuery(q, person.username, folder.path),
+    ),
   });
   const folders = person.folders.map((listed, i) => {
     const read = reads[i]?.data;
@@ -156,15 +163,23 @@ export function SoulseekPersonCard({
   );
 }
 
-/** The line under a folder's table, for its last read: the failure (the
- * backend's line; the files already listed stay), or that it found nothing
- * the search had not listed. Empty before any read, and while one runs, so
- * the next answer is announced even when it is the same line. */
+/** The line under a folder's table: empty before any read; while one runs,
+ * that it is looking; then the answer: the failure (the backend's line; the
+ * files already listed stay), that it found nothing the search had not
+ * listed, or how many files it found that the search had not. The line always
+ * changes at the press and again at the answer, so the answer is announced
+ * even when it is the same as the last one, and a retry keeps a line in place
+ * rather than emptying it. "While one runs" comes first: a read that failed
+ * after one that succeeded keeps its error AND its data while it runs again
+ * (TanStack resets only a query with no data to pending). */
 function readLine(read: UseQueryResult<SoulseekFolder> | undefined, listed: SoulseekFolder): string {
-  if (read === undefined || read.isFetching) return "";
+  if (read === undefined) return "";
+  if (read.isFetching) return "Looking for more files…";
   if (read.isError) return read.error.message;
-  if (read.isSuccess && readAddsNothing(listed, read.data)) return "No other files in this folder.";
-  return "";
+  if (!read.isSuccess) return "";
+  const found = newFileCount(listed, read.data);
+  if (found === 0) return "No other files in this folder.";
+  return `${found.toLocaleString("en-US")} more ${plural(found, "file")}.`;
 }
 
 function FolderTable({
@@ -299,8 +314,8 @@ function FolderTable({
       </div>
       {/* Muted and polite (`output` is a status): a failed optional read is
           no alarm, and nothing moves focus. Mounted all along so the line is
-          announced; empty, it is out of the flow (`empty:sr-only`) and adds
-          no gap. */}
+          announced; empty (before the first read), it is out of the flow
+          (`empty:sr-only`) and adds no gap. */}
       {readable && (
         <output className="text-muted-foreground text-sm empty:sr-only">
           {readLine(read, listed)}

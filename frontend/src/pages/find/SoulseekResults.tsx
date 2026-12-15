@@ -90,11 +90,21 @@ function ResultsBody({
       {search.data.people.length === 0 ? (
         <EmptyState icon={Search} title={`No results for “${q}”`} body="Try a different term." />
       ) : (
-        // A new query starts with no ticks, five cards and the default view.
-        <PeopleList key={q} people={search.data.people} />
+        // A new query starts with no ticks, no folder reads, five cards and
+        // the default view.
+        <PeopleList key={q} q={q} people={search.data.people} />
       )}
     </>
   );
+}
+
+/** Whether the results open with the Sort row: an answer with people in it,
+ * and no failure line above it (`ResultsBody`'s `failure`). The Downloads
+ * label beside the results lines up with that row at xl
+ * (`SoulseekDownloads`). */
+export function opensWithSortRow(q: string, search: ReturnType<typeof useSoulseekSearch>): boolean {
+  const failure = !search.isFetching && search.isError;
+  return q.length > 0 && !failure && (search.data?.people.length ?? 0) > 0;
 }
 
 /** One short line while slskd searches (up to about 20 seconds): seen while
@@ -144,7 +154,10 @@ function CardBones() {
  * focus stays on screen and Tab goes on through the new cards in order; the
  * button itself goes once everyone is shown, with focus already past it.
  */
-function PeopleList({ people }: Readonly<{ people: readonly SoulseekPerson[] }>) {
+function PeopleList({
+  q,
+  people,
+}: Readonly<{ q: string; people: readonly SoulseekPerson[] }>) {
   const [sort, setSort] = useState<SoulseekSort>("speed");
   const [hideNoFreeSlot, setHideNoFreeSlot] = useState(true);
   const [folded, setFolded] = useState(false);
@@ -218,6 +231,7 @@ function PeopleList({ people }: Readonly<{ people: readonly SoulseekPerson[] }>)
           {arranged.slice(0, shown).map((person) => (
             <li key={person.username}>
               <SoulseekPersonCard
+                q={q}
                 person={person}
                 folded={folded}
                 ticked={ticks.get(person.username) ?? EMPTY}

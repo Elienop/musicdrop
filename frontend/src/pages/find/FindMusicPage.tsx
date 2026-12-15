@@ -46,7 +46,7 @@ import { ExplicitBadge } from "@/pages/find/ExplicitBadge";
 import { LIST_CLASS, ResultsSkeleton } from "@/pages/find/ResultsSkeleton";
 import { SOULSEEK_STATUS_ID, SoulseekConnectionLine } from "@/pages/find/SoulseekConnection";
 import { SoulseekDownloads } from "@/pages/find/SoulseekDownloads";
-import { SoulseekResults } from "@/pages/find/SoulseekResults";
+import { opensWithSortRow, SoulseekResults } from "@/pages/find/SoulseekResults";
 import { YubalDownloads } from "@/pages/find/YubalDownloads";
 
 /** The setup line's id: a disabled Add points at it, so the reason Add is
@@ -159,8 +159,11 @@ export function FindMusicPage() {
   const soulseekReady = connection.data === "connected" && !connection.isError;
   // On the data, not `isSuccess`: a failed re-read (slskd down when the tab
   // regains focus) keeps the last answer but is no longer a success, and the
-  // column would close with every open folder in it. The connection line says
-  // the read failed; the list says its own.
+  // column would close and the layout jump. This keeps the column and its
+  // layout only: the open folders in it stay while the list's own read still
+  // succeeds, and close when that read fails too (its error line replaces
+  // the list, `SoulseekDownloads`). The connection line says the read failed;
+  // the list says its own.
   const slskdSetUp = connection.data !== undefined && connection.data !== "not_set_up";
   // Each source's Downloads, and the column it takes, once that source can
   // answer for it.
@@ -282,7 +285,11 @@ export function FindMusicPage() {
         </div>
         {twoColumns && (
           <div className="min-w-0 xl:col-start-2 xl:row-start-2">
-            {onYoutube ? <YubalDownloads /> : <SoulseekDownloads />}
+            {onYoutube ? (
+              <YubalDownloads />
+            ) : (
+              <SoulseekDownloads besideSortRow={opensWithSortRow(q, soulseek)} />
+            )}
           </div>
         )}
       </div>

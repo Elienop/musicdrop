@@ -123,10 +123,12 @@ export function withRead(listed: SoulseekFolder, read: SoulseekFolder): Soulseek
   };
 }
 
-/** Whether a folder read found no file the search had not already listed. */
-export function readAddsNothing(listed: SoulseekFolder, read: SoulseekFolder): boolean {
+/** How many files a folder read found that the search had not listed, by
+ * name: a read as long as the listing can still hold a new file, in place of
+ * one that left. */
+export function newFileCount(listed: SoulseekFolder, read: SoulseekFolder): number {
   const known = new Set(listed.files.map((file) => file.name));
-  return read.files.every((file) => known.has(file.name));
+  return read.files.filter((file) => !known.has(file.name)).length;
 }
 
 /** The header box of a folder's table: every file ticked, some, or none. */

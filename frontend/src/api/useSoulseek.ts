@@ -149,16 +149,22 @@ export function useRunSoulseekSearch() {
   };
 }
 
-/** Every file in one of a person's folders. Disabled: the folder is read only
- * when the owner presses "Search for additional files in this folder"
- * (`refetch`), and the answer is kept for the session. */
-export function soulseekFolderQuery(username: string, path: string) {
+/** Every file in one of a person's folders, read from the results of the
+ * search for `q`. Disabled: the folder is read only when the owner presses
+ * "Search for additional files in this folder" (`refetch`).
+ *
+ * The read belongs to that search, as on slskd's own page, which keeps it in
+ * the state of its one search result (slskd 0.26.2 `Response.jsx:83-84,
+ * 115-116`): its key sits under the search's, so a later search that lists the
+ * same person and folder starts without it, and the same search run again
+ * keeps it. Kept as long as the search's answer is, for the session. */
+export function soulseekFolderQuery(q: string, username: string, path: string) {
   return queryOptions({
-    queryKey: ["find", "soulseek", "folder", username, path] as const,
+    queryKey: ["find", "soulseek", q, "folder", username, path] as const,
     queryFn: () =>
       unwrapLine(
         client.POST("/api/find/soulseek/folder", { body: { username, folder: path } }),
-        "Couldn’t get more files from this folder.",
+        "Couldn’t get more files from this folder. Try again later.",
       ),
     enabled: false,
     retry: false,

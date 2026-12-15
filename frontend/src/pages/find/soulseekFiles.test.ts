@@ -7,9 +7,9 @@ import {
   fileKey,
   folderTick,
   formatAttributes,
+  newFileCount,
   personFacts,
   queuedLine,
-  readAddsNothing,
   sortFiles,
   tickedFiles,
   withRead,
@@ -182,13 +182,19 @@ describe("a folder read over the search's listing", () => {
     expect(withRead(listed, { path: "A", files: [found] }).files).toEqual([found]);
   });
 
-  test("whether the read found anything the search had not listed", () => {
+  test("how many files the read found that the search had not listed", () => {
     const same = { path: "A", files: [file({ name: "2.flac" }), file({ name: "1.mp3" })] };
-    expect(readAddsNothing(listed, same)).toBe(true);
+    expect(newFileCount(listed, same)).toBe(0);
     // Fewer files is still nothing new.
-    expect(readAddsNothing(listed, { path: "A", files: [file({ name: "1.mp3" })] })).toBe(true);
-    expect(readAddsNothing(listed, { path: "A", files: [...same.files, file({ name: "3.mp3" })] })).toBe(
-      false,
+    expect(newFileCount(listed, { path: "A", files: [file({ name: "1.mp3" })] })).toBe(0);
+    expect(newFileCount(listed, { path: "A", files: [...same.files, file({ name: "3.mp3" })] })).toBe(
+      1,
     );
+  });
+
+  test("judged by name, not by count: as many files as listed can still hold a new one", () => {
+    const swapped = { path: "A", files: [file({ name: "1.mp3" }), file({ name: "3.mp3" })] };
+    expect(swapped.files).toHaveLength(listed.files.length);
+    expect(newFileCount(listed, swapped)).toBe(1);
   });
 });

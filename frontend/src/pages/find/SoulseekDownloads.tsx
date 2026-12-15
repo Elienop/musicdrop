@@ -32,8 +32,11 @@ import {
  *
  * The list reads itself again while a file is queued or downloading (see
  * `useSoulseekDownloads`). Rendered only once slskd is set up.
+ *
+ * `besideSortRow`: the results beside it open with their Sort row
+ * (`opensWithSortRow`), which the label lines up with at xl.
  */
-export function SoulseekDownloads() {
+export function SoulseekDownloads({ besideSortRow }: Readonly<{ besideSortRow: boolean }>) {
   const downloads = useSoulseekDownloads();
 
   let body;
@@ -94,14 +97,17 @@ export function SoulseekDownloads() {
 
   return (
     <section aria-labelledby="find-soulseek-downloads" className="flex min-w-0 flex-col gap-3">
-      {/* At xl this column sits beside the results, whose first row (once
-          there are results) is the Sort row: as tall as its segmented control
-          (34 px), with its words centred in it. The label's line takes the
-          same height and is centred the same way, so DOWNLOADS and "Sort by"
-          share one top edge (owner, 2026-12-08: the two columns' first rows
-          line up, see FindMusicPage). Below xl the list sits under the
-          results, and the label keeps its own 20 px line. */}
-      <div className="flex items-center xl:min-h-8.5">
+      {/* At xl this column sits beside the results. When they open with the
+          Sort row, as tall as its segmented control (34 px) with its words
+          centred in it, the label's line takes the same height and is centred
+          the same way, so DOWNLOADS and "Sort by" share one top edge (owner,
+          2026-12-08: the two columns' first rows line up, see FindMusicPage).
+          Otherwise (the prompt, searching, nothing found, a failure) the label
+          keeps its own 20 px line, level with the top of what the left column
+          shows first, as the YouTube Music side's is, so switching source
+          does not move it. Below xl the list sits under the results, and the
+          label keeps its own line. */}
+      <div className={cn("flex items-center", besideSortRow && "xl:min-h-8.5")}>
         <SectionLabel id="find-soulseek-downloads">Downloads</SectionLabel>
       </div>
       {body}

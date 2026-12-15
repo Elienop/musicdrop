@@ -64,11 +64,24 @@ describe("a folder in one line", () => {
     // Between two files the next one reads queued for a moment: the word
     // holds, rather than flipping to Queued and back.
     ["between two files", [transfer("done"), transfer("queued")], "downloading", ["1 of 2 done"]],
+    // Nothing has arrived: the rest still wait, however many were refused.
+    [
+      "waiting, after one failed",
+      [transfer("failed"), transfer("queued")],
+      "queued",
+      ["0 of 2 done", "1 failed"],
+    ],
     [
       "between two files, after one failed",
-      [transfer("failed"), transfer("queued")],
+      [transfer("done"), transfer("failed"), transfer("queued")],
       "downloading",
-      ["0 of 2 done", "1 failed"],
+      ["1 of 3 done", "1 failed"],
+    ],
+    [
+      "waiting, after one was cancelled",
+      [transfer("cancelled"), transfer("queued"), transfer("queued")],
+      "queued",
+      ["0 of 3 done", "1 cancelled"],
     ],
     // Finished: Done once anything arrived, as a finished YouTube Music
     // download with failed tracks reads; Failed only when nothing did.

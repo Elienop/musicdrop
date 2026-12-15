@@ -929,6 +929,9 @@ describe("the results", () => {
     expect(screen.getByRole("checkbox", { name: "kept.mp3" })).toHaveAttribute("aria-checked", "true");
     // The file that left is neither counted nor sent.
     expect(download).toHaveAccessibleDescription(`1 file${SEP}1.0 MB`);
+    // Two files read back as two, one of them new: judged by name, not count.
+    expect(screen.getByText("1 more file.")).toHaveRole("status");
+    expect(screen.queryByText("No other files in this folder.")).not.toBeInTheDocument();
   });
 
   test("a failed folder read is a quiet line under its table; the files and ticks stay, and the button is the retry", async () => {
@@ -972,8 +975,10 @@ describe("the results", () => {
     await user.click(read);
     await waitFor(() => expect(read).toHaveAttribute("aria-disabled", "true"));
     expect(screen.queryByText(NO_FOLDER)).not.toBeInTheDocument();
+    // The same element, so the line holds its place and its answer is said.
+    expect(screen.getByText("Looking for more files…")).toBe(line);
     release();
-    expect(await screen.findByText(NO_FOLDER)).toBeInTheDocument();
+    expect(await screen.findByText(NO_FOLDER)).toBe(line);
     expect(calls.folder).toHaveLength(2);
     expect(screen.getByRole("checkbox", { name: "a.mp3" })).toHaveAttribute("aria-checked", "true");
   });
@@ -985,7 +990,9 @@ describe("the results", () => {
     await user.click(
       await screen.findByRole("button", { name: "Search for additional files in this folder" }),
     );
-    expect(await screen.findByText("Couldn’t get more files from this folder.")).toHaveRole("status");
+    expect(
+      await screen.findByText("Couldn’t get more files from this folder. Try again later."),
+    ).toHaveRole("status");
   });
 
   test("a read that found nothing the search had not listed says so; the line speaks for the last read only", async () => {
@@ -1003,8 +1010,9 @@ describe("the results", () => {
     expect(line).toHaveClass("text-muted-foreground");
     expect(read).toHaveFocus();
 
-    // Pressed again, the line is gone while the read runs (the folder's data
-    // stays, so only the page clears it), and the same answer is said again.
+    // Pressed again, the line says it is looking while the read runs (the
+    // folder's data stays, so only the page changes it), and the same answer
+    // is said again.
     const { held, release } = gate();
     server.use(
       http.post(FOLDER, async () => {
@@ -1015,6 +1023,7 @@ describe("the results", () => {
     await user.click(read);
     await waitFor(() => expect(read).toHaveAttribute("aria-disabled", "true"));
     expect(screen.queryByText(NOTHING)).not.toBeInTheDocument();
+    expect(screen.getByText("Looking for more files…")).toBe(line);
     release();
     expect(await screen.findByText(NOTHING)).toBeInTheDocument();
 
@@ -1028,7 +1037,7 @@ describe("the results", () => {
     await screen.findByText("Couldn’t get more files from this folder. Try again later.");
     expect(screen.queryByText(NOTHING)).not.toBeInTheDocument();
 
-    // A read that found more: no line at all.
+    // A read that found more: how many.
     server.use(
       http.post(FOLDER, () => HttpResponse.json({ path: XMAS, files: [file("a.mp3"), file("b.mp3")] })),
     );
@@ -1036,6 +1045,172 @@ describe("the results", () => {
     await screen.findByRole("checkbox", { name: "b.mp3" });
     expect(screen.queryByText(NOTHING)).not.toBeInTheDocument();
     expect(screen.queryByText(/Couldn’t get more files/)).not.toBeInTheDocument();
+    expect(await screen.findByText("1 more file.")).toBe(line);
+  });
+
+  test("a retry after a read that succeeded and then failed says it is looking, not the old failure", async () => {
+    // A read with data keeps its error while it runs again; only one with no
+    // data goes back to pending. This is the arm a first failed read never
+    // reaches.
+    const NO_FOLDER = "Couldn’t get more files from this folder. Try again later.";
+    serve({
+      people: [person("barkbork", { folders: [{ path: XMAS, files: [file("a.mp3")] }] })],
+      folder: { path: XMAS, files: [file("a.mp3"), file("b.mp3"), file("c.mp3")] },
+    });
+    const user = await searchFor("tino");
+    const read = await screen.findByRole("button", { name: "Search for additional files in this folder" });
+    await user.click(read);
+    // More than one: the plural.
+    const line = await screen.findByText("2 more files.");
+
+    server.use(http.post(FOLDER, () => HttpResponse.json({ detail: NO_FOLDER }, { status: 502 })));
+    await user.click(read);
+    expect(await screen.findByText(NO_FOLDER)).toBe(line);
+    // The failure keeps what the read found.
+    expect(screen.getByRole("checkbox", { name: "c.mp3" })).toBeInTheDocument();
+
+    const { held, release } = gate();
+    server.use(
+      http.post(FOLDER, async () => {
+        await held;
+        return HttpResponse.json({ path: XMAS, files: [file("a.mp3"), file("b.mp3"), file("c.mp3")] });
+      }),
+    );
+    await user.click(read);
+    await waitFor(() => expect(read).toHaveAttribute("aria-disabled", "true"));
+    expect(line).toHaveTextContent("Looking for more files…");
+    expect(screen.queryByText(NO_FOLDER)).not.toBeInTheDocument();
+    release();
+    await waitFor(() => expect(line).toHaveTextContent("2 more files."));
+  });
+
+  test("a folder read belongs to its search: a later search listing the same folder starts clean", async () => {
+    const NO_FOLDER = "Couldn’t get more files from this folder. Try again later.";
+    // Both searches find the same person and folder; the second lists a file
+    // the first did not.
+    const listings: Record<string, string[]> = { tino: ["a.mp3"], rossi: ["a.mp3", "z-new.mp3"] };
+    const calls = serve();
+    server.use(
+      http.post(SEARCH, async ({ request }) => {
+        const body = (await request.json()) as { q: string };
+        calls.search.push(body);
+        const names = listings[body.q] ?? [];
+        return HttpResponse.json({
+          people: [person("barkbork", { folders: [{ path: XMAS, files: names.map((name) => file(name)) }] })],
+        });
+      }),
+      http.post(FOLDER, async ({ request }) => {
+        calls.folder.push(await request.json());
+        return HttpResponse.json({ detail: NO_FOLDER }, { status: 502 });
+      }, { once: true }),
+    );
+    const user = await searchFor("tino");
+    await user.click(
+      await screen.findByRole("button", { name: "Search for additional files in this folder" }),
+    );
+    await screen.findByText(NO_FOLDER);
+
+    // The read fails no more, and finds only what the first search listed.
+    server.use(
+      http.post(FOLDER, async ({ request }) => {
+        calls.folder.push(await request.json());
+        return HttpResponse.json({ path: XMAS, files: [file("a.mp3")] });
+      }),
+    );
+    const box = screen.getByRole("searchbox", { name: "Search Soulseek" });
+    await user.clear(box);
+    await user.type(box, "rossi{Enter}");
+    // The second search's files, and no line it did not earn.
+    expect(await screen.findByRole("checkbox", { name: "z-new.mp3" })).toBeInTheDocument();
+    expect(screen.queryByText(NO_FOLDER)).not.toBeInTheDocument();
+    expect(screen.queryByText(/No other files|\d+ more files?\./)).not.toBeInTheDocument();
+
+    // Read in this search, then the first search's read cannot hide its new file.
+    await user.click(screen.getByRole("button", { name: "Search for additional files in this folder" }));
+    expect(await screen.findByText("No other files in this folder.")).toBeInTheDocument();
+    expect(calls.folder).toHaveLength(2);
+    await user.clear(box);
+    await user.type(box, "tino{Enter}");
+    await waitFor(() =>
+      expect(screen.getByRole("status", { name: "Address" })).toHaveTextContent("q=tino"),
+    );
+    // Back at the first search, its own read: the failure, sent once.
+    expect(await screen.findByText(NO_FOLDER)).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: "z-new.mp3" })).not.toBeInTheDocument();
+    expect(calls.folder).toHaveLength(2);
+  });
+
+  test("a folder that read a new file before the search found it shows the search's new file", async () => {
+    // Reviewer's probe 2: the first search reads the folder and gets [a]; the
+    // second lists it as [a, z-new].
+    const listings: Record<string, string[]> = { tino: ["a.mp3"], rossi: ["a.mp3", "z-new.mp3"] };
+    const calls = serve({ folder: { path: XMAS, files: [file("a.mp3")] } });
+    server.use(
+      http.post(SEARCH, async ({ request }) => {
+        const body = (await request.json()) as { q: string };
+        calls.search.push(body);
+        return HttpResponse.json({
+          people: [
+            person("barkbork", {
+              folders: [{ path: XMAS, files: (listings[body.q] ?? []).map((name) => file(name)) }],
+            }),
+          ],
+        });
+      }),
+    );
+    const user = await searchFor("tino");
+    await user.click(
+      await screen.findByRole("button", { name: "Search for additional files in this folder" }),
+    );
+    await screen.findByText("No other files in this folder.");
+    const box = screen.getByRole("searchbox", { name: "Search Soulseek" });
+    await user.clear(box);
+    await user.type(box, "rossi{Enter}");
+    expect(await screen.findByRole("checkbox", { name: "z-new.mp3" })).toBeInTheDocument();
+    expect(screen.queryByText("No other files in this folder.")).not.toBeInTheDocument();
+    expect(calls.folder).toHaveLength(1);
+  });
+
+  test("within one search a read survives sorting, folding and Show more, and running it again", async () => {
+    const calls = serve({
+      people: [
+        person("slow-short", { upload_speed: 1, queue_length: 0, folders: [{ path: XMAS, files: [file("a.mp3")] }] }),
+        ...Array.from({ length: 5 }, (_, i) =>
+          person(`fast${i}`, { upload_speed: 10_000 + i, queue_length: 5 }),
+        ),
+      ],
+      folder: { path: XMAS, files: [file("a.mp3"), file("b.mp3")] },
+    });
+    const user = await searchFor("tino");
+    await user.click(screen.getByRole("button", { name: "Queue" }));
+    const slow = card("slow-short");
+    await user.click(
+      within(slow).getByRole("button", { name: "Search for additional files in this folder" }),
+    );
+    expect(await within(slow).findByText("1 more file.")).toBeInTheDocument();
+
+    function shown() {
+      const found = card("slow-short");
+      expect(within(found).getByRole("checkbox", { name: "b.mp3" })).toBeInTheDocument();
+      expect(within(found).getByText("1 more file.")).toBeInTheDocument();
+    }
+    // By speed it is sixth: off screen, then back with Show more.
+    await user.click(screen.getByRole("button", { name: "Upload speed" }));
+    expect(screen.queryByRole("heading", { level: 2, name: "slow-short" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Show more (1 left)" }));
+    shown();
+    // Folded and opened again.
+    await user.click(screen.getByRole("switch", { name: "Fold results" }));
+    await user.click(screen.getByRole("button", { name: "slow-short" }));
+    shown();
+    // The same search run again keeps it.
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    await waitFor(() => expect(calls.search).toHaveLength(2));
+    await waitFor(() =>
+      expect(screen.queryByText("Searching Soulseek, up to 20 seconds…")).not.toBeInTheDocument(),
+    );
+    shown();
+    expect(calls.folder).toHaveLength(1);
   });
 
   test("a file the search listed keeps the search's details when the folder's reply gives none", async () => {
@@ -1558,6 +1733,76 @@ describe("the Soulseek Downloads list", () => {
     const downloads = await downloadsRegion();
     await findStatus(downloads, `${ALBUM_A}: Downloading`);
     expect(within(downloads).getByRole("progressbar", { name: `${ALBUM_A} progress` })).toBeInTheDocument();
+  });
+
+  test("a folder whose only started files were refused reads Queued, with no bar and no speed", async () => {
+    // The person refused two files when they were queued; the rest wait in
+    // their queue, and nothing is on its way.
+    serve({
+      lists: [
+        {
+          people: [
+            {
+              username: "amy",
+              folders: [
+                {
+                  path: ALBUM_A,
+                  files: [
+                    transfer("01.mp3", "failed"),
+                    transfer("02.mp3", "cancelled"),
+                    transfer("03.mp3", "queued"),
+                  ],
+                },
+              ],
+            },
+          ],
+          active: false,
+        },
+      ],
+    });
+    renderPage();
+    const downloads = await downloadsRegion();
+    await findStatus(downloads, `${ALBUM_A}: Queued`);
+    expect(within(downloads).queryByRole("progressbar")).not.toBeInTheDocument();
+    expect(within(downloads).queryByText(/B\/s/)).not.toBeInTheDocument();
+  });
+
+  test("at xl, the label takes the Sort row's height only while the results open with it", async () => {
+    // Beside the Sort row the label is centred in its 34 px; beside anything
+    // else (the prompt, searching, nothing found, a failure) it keeps its own
+    // line, level with that first line as on the YouTube Music side.
+    const calls = serve();
+    renderPage();
+    const user = userEvent.setup();
+    const label = await screen.findByRole("heading", { level: 2, name: "Downloads" });
+    const line = label.parentElement;
+    expect(line).not.toHaveClass("xl:min-h-8.5");
+
+    const box = screen.getByRole("searchbox", { name: "Search Soulseek" });
+    await screen.findByText("Connected to Soulseek.");
+    await user.type(box, "tino{Enter}");
+    await findPerson("hongkongfooey");
+    expect(screen.getByRole("group", { name: "Sort by" })).toBeInTheDocument();
+    expect(line).toHaveClass("xl:min-h-8.5");
+
+    // A re-run that fails puts its line above the old answer: no longer level
+    // with the Sort row.
+    server.use(
+      http.post(SEARCH, async ({ request }) => {
+        calls.search.push(await request.json());
+        return HttpResponse.json({ detail: "slskd is busy with another search." }, { status: 502 });
+      }, { once: true }),
+    );
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    await screen.findByRole("alert");
+    expect(line).not.toHaveClass("xl:min-h-8.5");
+
+    // Nothing found.
+    server.use(http.post(SEARCH, () => HttpResponse.json({ people: [] })));
+    await user.clear(box);
+    await user.type(box, "zzzz{Enter}");
+    await screen.findByText("No results for “zzzz”");
+    expect(line).not.toHaveClass("xl:min-h-8.5");
   });
 
   test("an opened folder lists its files by name, as the result table does", async () => {
