@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Final, Literal
 
 from pydantic import BaseModel
+
+#: The longest search query accepted, after trimming; both sources share it.
+MAX_QUERY_LENGTH: Final = 200
 
 #: Whether the library already holds a result, by artist + title for a song and
 #: album artist + album name for an album, case and punctuation ignored.

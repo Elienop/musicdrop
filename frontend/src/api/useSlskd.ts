@@ -24,7 +24,10 @@ export function useSaveSlskdSettings() {
   return useMutation<SlskdSettings, Error, SlskdSettingsUpdate>({
     mutationFn: async (body) =>
       unwrap(await client.PUT("/api/slskd/settings", { body }), "Save failed"),
-    onSettled: () => void qc.invalidateQueries({ queryKey: ["slskd", "settings"] }),
+    // Everything under "slskd": the Soulseek side's connection and Downloads
+    // came from the old address or key (a "set up slskd" line would otherwise
+    // outlive the setup it asks for).
+    onSettled: () => void qc.invalidateQueries({ queryKey: ["slskd"] }),
   });
 }
 

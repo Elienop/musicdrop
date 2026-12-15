@@ -2228,6 +2228,92 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/slskd/connection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Soulseek Connection */
+        get: operations["get_soulseek_connection_api_slskd_connection_get"];
+        put?: never;
+        /**
+         * Connect To Soulseek
+         * @description Ask slskd to connect to Soulseek. The API key needs slskd's administrator role.
+         */
+        post: operations["connect_to_soulseek_api_slskd_connection_post"];
+        /**
+         * Disconnect From Soulseek
+         * @description Ask slskd to disconnect from Soulseek. The API key needs slskd's administrator role.
+         */
+        delete: operations["disconnect_from_soulseek_api_slskd_connection_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/find/soulseek": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Find On Soulseek
+         * @description Search Soulseek through slskd and answer once the search has ended or been stopped.
+         */
+        post: operations["find_on_soulseek_api_find_soulseek_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/find/soulseek/folder": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Soulseek Folder
+         * @description Every file in one of a person's folders.
+         */
+        post: operations["soulseek_folder_api_find_soulseek_folder_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/find/soulseek/downloads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Soulseek Downloads */
+        get: operations["soulseek_downloads_api_find_soulseek_downloads_get"];
+        put?: never;
+        /**
+         * Download From Soulseek
+         * @description Queue one person's files in slskd.
+         */
+        post: operations["download_from_soulseek_api_find_soulseek_downloads_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -5288,6 +5374,188 @@ export interface components {
             remoteDirectoryName?: string | null;
             /** Username */
             username?: string | null;
+        };
+        /**
+         * SoulseekConnection
+         * @description GET /slskd/connection: whether slskd is connected to Soulseek.
+         */
+        SoulseekConnection: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "connected" | "connecting" | "disconnected";
+        };
+        /**
+         * SoulseekDownloadFile
+         * @description One file to download: its folder's ``path``, its ``name`` and ``size`` as listed.
+         */
+        SoulseekDownloadFile: {
+            /** Folder */
+            folder: string;
+            /** Name */
+            name: string;
+            /** Size */
+            size: number;
+        };
+        /**
+         * SoulseekDownloadRequest
+         * @description POST /find/soulseek/downloads body: one person's files, 1 to 1000.
+         */
+        SoulseekDownloadRequest: {
+            /** Username */
+            username: string;
+            /** Files */
+            files: components["schemas"]["SoulseekDownloadFile"][];
+        };
+        /**
+         * SoulseekDownloads
+         * @description GET /find/soulseek/downloads: slskd's downloads, in its order.
+         *
+         *     ``active`` is true while any file is ``queued`` or ``downloading``; the page
+         *     asks again only while it is.
+         */
+        SoulseekDownloads: {
+            /** People */
+            people: components["schemas"]["SoulseekTransferPerson"][];
+            /** Active */
+            active: boolean;
+        };
+        /**
+         * SoulseekFile
+         * @description One file a person shares. ``length`` is seconds; ``bit_rate`` is kbps.
+         *
+         *     Lossless files carry ``bit_depth`` and ``sample_rate``, lossy ones
+         *     ``bit_rate``; each is null when the person's client did not send it.
+         */
+        SoulseekFile: {
+            /** Name */
+            name: string;
+            /** Size */
+            size: number;
+            /** Length */
+            length: number | null;
+            /** Bit Rate */
+            bit_rate: number | null;
+            /** Bit Depth */
+            bit_depth: number | null;
+            /** Sample Rate */
+            sample_rate: number | null;
+            /** Is Variable Bit Rate */
+            is_variable_bit_rate: boolean | null;
+        };
+        /**
+         * SoulseekFolder
+         * @description One folder's files, in slskd's order. ``path`` is empty for files outside any folder.
+         */
+        SoulseekFolder: {
+            /** Path */
+            path: string;
+            /** Files */
+            files: components["schemas"]["SoulseekFile"][];
+        };
+        /**
+         * SoulseekFolderRequest
+         * @description POST /find/soulseek/folder body: whose folder, and which, as a result's ``path``.
+         */
+        SoulseekFolderRequest: {
+            /** Username */
+            username: string;
+            /** Folder */
+            folder: string;
+        };
+        /**
+         * SoulseekPerson
+         * @description One person who answered, with their files that can be downloaded.
+         *
+         *     ``upload_speed`` is bytes per second; ``free_slot`` is whether they can start
+         *     an upload now; ``queue_length`` is how many uploads wait ahead.
+         */
+        SoulseekPerson: {
+            /** Username */
+            username: string;
+            /** Upload Speed */
+            upload_speed: number;
+            /** Free Slot */
+            free_slot: boolean;
+            /** Queue Length */
+            queue_length: number;
+            /** Folders */
+            folders: components["schemas"]["SoulseekFolder"][];
+        };
+        /**
+         * SoulseekQueued
+         * @description POST /find/soulseek/downloads: how many files slskd queued, and how many it did not.
+         */
+        SoulseekQueued: {
+            /** Queued */
+            queued: number;
+            /** Failed */
+            failed: number;
+        };
+        /**
+         * SoulseekResults
+         * @description POST /find/soulseek: everyone who answered, in slskd's order.
+         *
+         *     Only what Download can send back is listed: a locked file, a negative size,
+         *     and a username, folder or name past the download request's caps are left
+         *     out, and so is anyone left with no files.
+         */
+        SoulseekResults: {
+            /** People */
+            people: components["schemas"]["SoulseekPerson"][];
+        };
+        /**
+         * SoulseekSearchRequest
+         * @description POST /find/soulseek body: what to search for, 1 to 200 characters once trimmed.
+         *
+         *     A POST, not a GET, so the cross-origin write guard covers it: a search sets
+         *     slskd asking the Soulseek network.
+         */
+        SoulseekSearchRequest: {
+            /** Q */
+            q: string;
+        };
+        /**
+         * SoulseekTransfer
+         * @description One download. ``percent`` is 0 to 100; ``speed`` is bytes per second.
+         */
+        SoulseekTransfer: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Size */
+            size: number;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "queued" | "downloading" | "done" | "failed" | "cancelled";
+            /** Percent */
+            percent: number;
+            /** Speed */
+            speed: number;
+        };
+        /**
+         * SoulseekTransferFolder
+         * @description The downloads from one of a person's folders.
+         */
+        SoulseekTransferFolder: {
+            /** Path */
+            path: string;
+            /** Files */
+            files: components["schemas"]["SoulseekTransfer"][];
+        };
+        /**
+         * SoulseekTransferPerson
+         * @description The downloads from one person.
+         */
+        SoulseekTransferPerson: {
+            /** Username */
+            username: string;
+            /** Folders */
+            folders: components["schemas"]["SoulseekTransferFolder"][];
         };
         /**
          * SourceList
@@ -14514,6 +14782,505 @@ export interface operations {
                 };
             };
             /** @description The album's tracks could not be read; the detail is one line. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    get_soulseek_connection_api_slskd_connection_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SoulseekConnection"];
+                };
+            };
+            /** @description Rejected by the host guard before the route ran: the Host header (or X-Forwarded-Host, when present) is not an allowed name (DNS-rebinding allowlist; bare IP literals, localhost, and MUSICDROP_ALLOWED_HOSTS pass). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Rejected by the session gate before the route ran: no valid MusicDrop session cookie was presented (missing, tampered with, or expired). Sign in at POST /api/auth/login. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description slskd is not set up: its base URL or API key is empty. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description slskd could not be reached, or refused or failed the request; the detail is one line saying which. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    connect_to_soulseek_api_slskd_connection_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Rejected by the host guard before the route ran: the Host header (or X-Forwarded-Host, when present) is not an allowed name (DNS-rebinding allowlist; bare IP literals, localhost, and MUSICDROP_ALLOWED_HOSTS pass). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Rejected by the session gate before the route ran: no valid MusicDrop session cookie was presented (missing, tampered with, or expired). Sign in at POST /api/auth/login. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Rejected by the cross-origin write guard before the route ran: the Origin header is not allowed to write (browser-CSRF protection; requests without an Origin pass). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description slskd is not set up: its base URL or API key is empty. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description slskd could not be reached, or refused or failed the request; the detail is one line saying which. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    disconnect_from_soulseek_api_slskd_connection_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Rejected by the host guard before the route ran: the Host header (or X-Forwarded-Host, when present) is not an allowed name (DNS-rebinding allowlist; bare IP literals, localhost, and MUSICDROP_ALLOWED_HOSTS pass). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Rejected by the session gate before the route ran: no valid MusicDrop session cookie was presented (missing, tampered with, or expired). Sign in at POST /api/auth/login. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Rejected by the cross-origin write guard before the route ran: the Origin header is not allowed to write (browser-CSRF protection; requests without an Origin pass). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description slskd is not set up: its base URL or API key is empty. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description slskd could not be reached, or refused or failed the request; the detail is one line saying which. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    find_on_soulseek_api_find_soulseek_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SoulseekSearchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SoulseekResults"];
+                };
+            };
+            /** @description Rejected by the host guard before the route ran: the Host header (or X-Forwarded-Host, when present) is not an allowed name (DNS-rebinding allowlist; bare IP literals, localhost, and MUSICDROP_ALLOWED_HOSTS pass). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Rejected by the session gate before the route ran: no valid MusicDrop session cookie was presented (missing, tampered with, or expired). Sign in at POST /api/auth/login. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Rejected by the cross-origin write guard before the route ran: the Origin header is not allowed to write (browser-CSRF protection; requests without an Origin pass). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description slskd is not set up: its base URL or API key is empty. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Rejected by the body-size guard before the route ran: the declared Content-Length exceeds the limit. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description slskd could not be reached, or refused or failed the request; the detail is one line saying which. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    soulseek_folder_api_find_soulseek_folder_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SoulseekFolderRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SoulseekFolder"];
+                };
+            };
+            /** @description Rejected by the host guard before the route ran: the Host header (or X-Forwarded-Host, when present) is not an allowed name (DNS-rebinding allowlist; bare IP literals, localhost, and MUSICDROP_ALLOWED_HOSTS pass). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Rejected by the session gate before the route ran: no valid MusicDrop session cookie was presented (missing, tampered with, or expired). Sign in at POST /api/auth/login. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Rejected by the cross-origin write guard before the route ran: the Origin header is not allowed to write (browser-CSRF protection; requests without an Origin pass). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description slskd is not set up: its base URL or API key is empty. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Rejected by the body-size guard before the route ran: the declared Content-Length exceeds the limit. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description slskd could not be reached, or refused or failed the request; the detail is one line saying which. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    soulseek_downloads_api_find_soulseek_downloads_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SoulseekDownloads"];
+                };
+            };
+            /** @description Rejected by the host guard before the route ran: the Host header (or X-Forwarded-Host, when present) is not an allowed name (DNS-rebinding allowlist; bare IP literals, localhost, and MUSICDROP_ALLOWED_HOSTS pass). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Rejected by the session gate before the route ran: no valid MusicDrop session cookie was presented (missing, tampered with, or expired). Sign in at POST /api/auth/login. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description slskd is not set up: its base URL or API key is empty. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description slskd could not be reached, or refused or failed the request; the detail is one line saying which. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    download_from_soulseek_api_find_soulseek_downloads_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SoulseekDownloadRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SoulseekQueued"];
+                };
+            };
+            /** @description Rejected by the host guard before the route ran: the Host header (or X-Forwarded-Host, when present) is not an allowed name (DNS-rebinding allowlist; bare IP literals, localhost, and MUSICDROP_ALLOWED_HOSTS pass). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Rejected by the session gate before the route ran: no valid MusicDrop session cookie was presented (missing, tampered with, or expired). Sign in at POST /api/auth/login. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Rejected by the cross-origin write guard before the route ran: the Origin header is not allowed to write (browser-CSRF protection; requests without an Origin pass). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description slskd is not set up: its base URL or API key is empty. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Rejected by the body-size guard before the route ran: the declared Content-Length exceeds the limit. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description slskd could not be reached, or refused or failed the request; the detail is one line saying which. */
             502: {
                 headers: {
                     [name: string]: unknown;

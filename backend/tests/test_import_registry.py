@@ -106,6 +106,27 @@ def _poll(fn, want, attempts: int = 200) -> None:  # type: ignore[no-untyped-def
     raise TimeoutError("condition not met within poll budget")
 
 
+def _is_parked(registry: ImportJobRegistry, job_id: str, index: int) -> bool:
+    try:
+        registry.parked_album(job_id, index)
+    except KeyError:
+        return False
+    return True
+
+
+def _poll_parked(registry: ImportJobRegistry, job_id: str, index: int) -> None:
+    """Wait until the worker is parked on the album, not just until its row shows.
+
+    The fake notes the row's outcome BEFORE ``bridge.park`` registers the reply
+    slot (``app/import_jobs/fakes.py``), so a choice sent on the row alone can
+    find no slot (``KeyError: no album parked``). ``parked_album`` answers only
+    once the parked album has been queued, which happens after the slot is
+    registered, under the same lock. The twin of ``_poll_parked`` in
+    ``test_import_duplicate_api.py``.
+    """
+    _poll(lambda: _is_parked(registry, job_id, index), bool)
+
+
 def test_start_returns_job_and_marks_active() -> None:
     registry = ImportJobRegistry(
         runner=FakeImportRunner(parked=[_parked(0, Recommendation.medium)])
@@ -199,6 +220,7 @@ def test_record_choice_marks_decided_and_unblocks_worker() -> None:
     job_id = registry.start("/music/incoming")
 
     _poll(lambda: registry.state(job_id).albums, lambda rows: len(rows) == 1)
+    _poll_parked(registry, job_id, 0)
     registry.record_choice(job_id, 0, ImportChoice(action=ImportAction.apply))
 
     _poll(lambda: registry.state(job_id).phase, lambda p: p is ImportPhase.done)
@@ -215,6 +237,7 @@ def test_search_choice_does_not_mark_row_decided() -> None:
     registry = ImportJobRegistry(runner=fake)
     job_id = registry.start("/music/incoming")
     _poll(lambda: registry.state(job_id).albums, lambda rows: len(rows) == 1)
+    _poll_parked(registry, job_id, 0)
 
     registry.record_choice(
         job_id,
@@ -277,6 +300,7 @@ def test_record_choice_duplicate_raises_runtimeerror() -> None:
     registry = ImportJobRegistry(runner=fake)
     job_id = registry.start("/music/incoming")
     _poll(lambda: registry.state(job_id).albums, lambda rows: len(rows) == 1)
+    _poll_parked(registry, job_id, 0)
     choice = ImportChoice(action=ImportAction.skip)
     registry.record_choice(job_id, 0, choice)
     with pytest.raises(RuntimeError):
@@ -315,6 +339,7 @@ def test_decided_action_buckets_imported_vs_skipped(
     registry = ImportJobRegistry(runner=fake)
     job_id = registry.start("/music/incoming")
     _poll(lambda: registry.state(job_id).albums, lambda rows: len(rows) == 1)
+    _poll_parked(registry, job_id, 0)
     registry.record_choice(job_id, 0, ImportChoice(action=action))
     _poll(lambda: registry.state(job_id).phase, lambda p: p is ImportPhase.done)
     state = registry.state(job_id)
@@ -334,6 +359,7 @@ def test_mixed_run_counts_the_landed_album_and_owns_the_lost_one() -> None:
     registry = ImportJobRegistry(runner=fake)
     job_id = registry.start("/music/incoming")
     _poll(lambda: registry.state(job_id).albums, lambda rows: len(rows) == 2)
+    _poll_parked(registry, job_id, 1)
     registry.record_choice(job_id, 1, ImportChoice(action=ImportAction.apply))
     _poll(lambda: registry.state(job_id).phase, lambda p: p is ImportPhase.done)
     progress = registry.state(job_id).progress
@@ -365,6 +391,7 @@ def test_a_resolved_skip_counts_skipped_and_never_applied() -> None:
     registry = ImportJobRegistry(runner=fake)
     job_id = registry.start("/music/incoming")
     _poll(lambda: registry.state(job_id).albums, lambda rows: len(rows) == 1)
+    _poll_parked(registry, job_id, 0)
     registry.record_choice(job_id, 0, ImportChoice(action=ImportAction.skip))
     _poll(lambda: registry.state(job_id).phase, lambda p: p is ImportPhase.done)
     state = registry.state(job_id)
@@ -382,6 +409,7 @@ def test_a_decided_skip_does_not_inflate_the_applied_count() -> None:
     registry = ImportJobRegistry(runner=fake)
     job_id = registry.start("/music/incoming")
     _poll(lambda: registry.state(job_id).albums, lambda rows: len(rows) == 2)
+    _poll_parked(registry, job_id, 1)
     registry.record_choice(job_id, 1, ImportChoice(action=ImportAction.skip))
     _poll(lambda: registry.state(job_id).phase, lambda p: p is ImportPhase.done)
     state = registry.state(job_id)
@@ -1340,6 +1368,7 @@ def test_decided_apply_without_landing_id_does_not_count_imported() -> None:
     reg = ImportJobRegistry(runner=fake)
     job_id = reg.start("/music/incoming")
     _poll(lambda: reg.state(job_id).albums, lambda rows: len(rows) == 1)
+    _poll_parked(reg, job_id, 0)
     reg.record_choice(job_id, 0, ImportChoice(action=ImportAction.apply))
     _poll(lambda: reg.state(job_id).phase, lambda p: p is ImportPhase.done)
     state = reg.state(job_id)
@@ -1368,6 +1397,7 @@ def test_astracks_without_landing_id_still_counts_imported() -> None:
     reg = ImportJobRegistry(runner=fake)
     job_id = reg.start("/music/incoming")
     _poll(lambda: reg.state(job_id).albums, lambda rows: len(rows) == 1)
+    _poll_parked(reg, job_id, 0)
     reg.record_choice(job_id, 0, ImportChoice(action=ImportAction.astracks))
     _poll(lambda: reg.state(job_id).phase, lambda p: p is ImportPhase.done)
     state = reg.state(job_id)

@@ -95,6 +95,43 @@ describe("Checkbox target size", () => {
 });
 
 /**
+ * "Some ticked" must not look like "all ticked". Radix renders the Indicator
+ * for both, so the glyph inside it is what tells them apart, and the box is
+ * filled in both (an unfilled box with a white glyph in it read as ticked).
+ */
+describe("Checkbox, some ticked", () => {
+  /** The drawn glyph's path, and the box's own classes, in one state. */
+  function drawn(checked: boolean | "indeterminate") {
+    const { unmount } = render(<Checkbox aria-label="Select" checked={checked} />);
+    const box = screen.getByRole("checkbox");
+    const glyph = box.querySelector("svg path")?.getAttribute("d") ?? null;
+    const state = box.getAttribute("data-state");
+    const classes = box.className.split(/\s+/);
+    unmount();
+    return { glyph, state, classes };
+  }
+
+  test("draws a different glyph from a ticked box", () => {
+    const all = drawn(true);
+    const some = drawn("indeterminate");
+    expect(some.state).toBe("indeterminate");
+    // Not vacuous: both draw a glyph.
+    expect(all.glyph).not.toBeNull();
+    expect(some.glyph).not.toBeNull();
+    expect(some.glyph).not.toBe(all.glyph);
+    expect(drawn(false).glyph).toBeNull();
+  });
+
+  test("is filled like a ticked box", () => {
+    const { classes } = drawn("indeterminate");
+    for (const fill of ["border-primary", "bg-primary", "text-primary-foreground"]) {
+      expect(classes).toContain(`data-[state=checked]:${fill}`);
+      expect(classes).toContain(`data-[state=indeterminate]:${fill}`);
+    }
+  });
+});
+
+/**
  * The focus-ring ALPHA, across every primitive and call site that draws one.
  *
  * Nothing pinned this before, and that is how the destructive variant shipped

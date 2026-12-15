@@ -19,15 +19,12 @@ from app.api.albums import get_library
 from app.beets.library import LibraryHandle
 from app.beets.library_presence import mark_library_presence
 from app.models.errors import ErrorDetail
-from app.models.find import YoutubeMusicAlbumTracks, YoutubeMusicResults
+from app.models.find import MAX_QUERY_LENGTH, YoutubeMusicAlbumTracks, YoutubeMusicResults
 from app.youtube_music import album, search
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["find"])
-
-#: The longest query accepted, after trimming.
-MAX_QUERY_LENGTH: Final = 200
 
 _SEARCH_FAILED_RESPONSE: Final = {
     "model": ErrorDetail,

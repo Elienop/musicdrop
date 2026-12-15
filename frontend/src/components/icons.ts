@@ -65,6 +65,9 @@ export {
   CaretDoubleRightIcon as SkipForward,
   CircleNotchIcon as Spinner,
   CheckIcon as Confirm,
+  // A checkbox's "some ticked" state. Not `Missing`, the same glyph with
+  // another meaning.
+  MinusIcon as Indeterminate,
   ChecksIcon as Merge,
   CaretDownIcon as Expand,
   ArrowSquareOutIcon as External,
