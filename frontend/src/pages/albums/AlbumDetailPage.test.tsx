@@ -5,6 +5,7 @@ import { describe, expect, test } from "vitest";
 
 import type { components } from "@/api/schema";
 import { AlbumDetailPage } from "@/pages/albums/AlbumDetailPage";
+import { containerQueryVariants, unwiredContainerQueries } from "@/test/containerQuery";
 import { renderWithProviders } from "@/test/render";
 import { server } from "@/test/msw-server";
 
@@ -733,6 +734,107 @@ describe("AlbumDetailPage", () => {
     const heading = await screen.findByRole("heading", { name: "OK Computer" });
     const rail = heading.closest("aside");
     expect(rail).toHaveClass("w-96", "max-w-full", "shrink-0");
+  });
+
+  // Class wiring only: jsdom lays nothing out, so none of this says the list
+  // fits a phone. The browser holds that.
+  describe("track list stacked on a phone", () => {
+    const at = (utility: string) => `@max-[28rem]/tracks:${utility}`;
+    const SUBGRID = [at("col-span-full"), at("grid"), at("grid-cols-subgrid")];
+
+    /** One of every row the table draws: two disc headers, a track with its
+     * own artist, an instrumental, and a track missing from the library. */
+    async function renderEveryRowKind() {
+      server.use(
+        http.get(DETAIL_URL, () =>
+          HttpResponse.json(
+            makeDetail({
+              mb_albumid: "rel-1",
+              tracks: [
+                makeTrack({ id: 1, title: "Guested", artist: "Someone Else", format: "FLAC" }),
+                makeTrack({ id: 2, title: "Wordless", disc: 2, instrumental: true }),
+              ],
+            }),
+          ),
+        ),
+        http.get(`${DETAIL_URL}/missing`, () =>
+          HttpResponse.json({
+            status: "ok",
+            total: 3,
+            present_count: 2,
+            source: "MusicBrainz",
+            missing: [
+              { index: 2, disc: 2, title: "Gone", duration_seconds: 100, mb_trackid: "t3" },
+            ],
+          }),
+        ),
+      );
+      renderDetail(1);
+      await screen.findByText("Gone");
+      return screen.getByRole("table");
+    }
+
+    test("every variant is the one 28rem MAX query, on a container that exists", async () => {
+      const table = await renderEveryRowKind();
+      // A renamed container would apply none of them, silently; a MIN query
+      // would restack the desktop table.
+      const scope = table.parentElement as HTMLElement;
+      const variants = containerQueryVariants(scope);
+      expect(variants).not.toEqual([]);
+      expect(variants.filter((cls) => !cls.startsWith(at("")))).toEqual([]);
+      expect(unwiredContainerQueries(scope)).toEqual([]);
+    });
+
+    test("every row group and row joins the table's five columns", async () => {
+      const table = await renderEveryRowKind();
+      expect(table).toHaveClass(at("grid"), at("grid-cols-[auto_auto_auto_auto_1fr]"));
+      // Header, two disc headers, two tracks, one missing track.
+      const rows = [...table.querySelectorAll("tr")];
+      expect(rows).toHaveLength(6);
+      for (const el of [...table.querySelectorAll("thead, tbody"), ...rows]) {
+        expect(el).toHaveClass(...SUBGRID);
+      }
+      expect(screen.getByRole("rowheader", { name: "Disc 2" })).toHaveClass(at("col-span-full"));
+    });
+
+    test("a track and a missing track both put their last four cells on line two", async () => {
+      await renderEveryRowKind();
+      for (const title of ["Guested", "Wordless", "Gone"]) {
+        const row = screen.getByText(title).closest("tr") as HTMLElement;
+        const [, titleCell, ...lineTwo] = [...row.querySelectorAll("td")];
+        expect(titleCell).toContainElement(screen.getByText(title));
+        expect(titleCell).toHaveClass(at("col-[2/-1]"));
+        // Both axes: a cell with only its row set lands under the number.
+        expect(lineTwo).toHaveLength(4);
+        lineTwo.forEach((cell, i) => {
+          expect(cell).toHaveClass(at("row-start-2"), at(`col-start-${i + 2}`));
+        });
+      }
+      // The control is in the last cell, so tab order still follows the eye.
+      const add = screen.getByRole("button", { name: "Add Guested to playlist" });
+      expect(add.closest("td")).toHaveClass(at("col-start-5"));
+    });
+
+    test("a title and its artist wrap, and a badge drops under a long title", async () => {
+      await renderEveryRowKind();
+      for (const text of ["Guested", "Someone Else", "Gone"]) {
+        expect(screen.getByText(text)).toHaveClass(at("whitespace-normal"), at("wrap-anywhere"));
+      }
+      for (const badge of ["instrumental", "missing"]) {
+        expect(screen.getByText(badge).parentElement).toHaveClass(at("flex-wrap"));
+      }
+    });
+
+    test("the second line's column headers are hidden from sight, not from a screen reader", async () => {
+      await renderEveryRowKind();
+      const hidden = ["Format", "Length", "Lyrics", "Add to playlist"];
+      expect(
+        screen.getAllByRole("columnheader").map((th) => [
+          th.textContent,
+          th.classList.contains(at("sr-only")),
+        ]),
+      ).toEqual([["#", false], ["Title", false], ...hidden.map((name) => [name, true])]);
+    });
   });
 
   test("a break opportunity follows every separator except the root one", async () => {

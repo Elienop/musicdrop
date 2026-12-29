@@ -57,6 +57,7 @@ import { EmptyState } from "@/components/system/EmptyState";
 import { ErrorState } from "@/components/system/ErrorState";
 import { PageSkeleton } from "@/components/system/PageSkeleton";
 import { SectionLabel } from "@/components/system/SectionLabel";
+import { STACKED_HEAD, STACKED_SUBGRID } from "@/components/system/stackedTable";
 import { StatusBanner } from "@/components/system/StatusBanner";
 import {
   AlertDialog,
@@ -1788,25 +1789,11 @@ function ArtworkEditPanel({
   );
 }
 
-// Below 28rem of row (decisions 39, 41 and 125: one threshold for every row in
-// the app) a track's actions take their own line under its title. A table cell
-// cannot leave its column, so in that range the table lays out as a grid: the
-// <table> sets three tracks (#, Title, Length) and thead, tbody and every tr
-// are subgrids of it, so the columns stay aligned down the list as they do in
-// a table, and the actions cell goes to a second line of its own row.
-//
-// The query is `@max-`, so at 28rem and up none of these classes apply and the
-// list keeps the table layout it had. The container is a div around the table:
-// CSS Containment says size containment "has no effect" on a table or any
-// table-internal box (tr, td, tbody), and a container query needs it, so none
-// of them can be the container (measured: each fails even `width >= 0px`). The
-// div's width is the row's: the table is `w-full` and, while stacked, never
-// wider.
+// Below 28rem of row a track's actions take their own line under its title (the
+// shared part, and why it is a grid, is in stackedTable.ts). Three tracks: #,
+// Title, Length; the actions cell goes to a second line of its own row.
 const STACKED_TABLE =
   "@max-[28rem]/tracks:grid @max-[28rem]/tracks:grid-cols-[auto_minmax(0,1fr)_auto]";
-const STACKED_SUBGRID =
-  "@max-[28rem]/tracks:col-span-full @max-[28rem]/tracks:grid @max-[28rem]/tracks:grid-cols-subgrid";
-const STACKED_HEAD = "@max-[28rem]/tracks:content-center";
 
 interface PlaylistTrackRowProps {
   track: PlaylistTrack;

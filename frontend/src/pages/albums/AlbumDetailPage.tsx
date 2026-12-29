@@ -26,6 +26,7 @@ import { BreakablePath } from "@/components/system/BreakablePath";
 import { CoverArt } from "@/components/system/CoverArt";
 import { IconAction } from "@/components/system/IconAction";
 import { SectionLabel } from "@/components/system/SectionLabel";
+import { STACKED_HEAD, STACKED_SUBGRID } from "@/components/system/stackedTable";
 import { EmptyState } from "@/components/system/EmptyState";
 import { ErrorState } from "@/components/system/ErrorState";
 import { PageSkeleton } from "@/components/system/PageSkeleton";
@@ -44,6 +45,42 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { cn } from "@/lib/utils";
+
+// Below 28rem of row, the number and the title keep the first line and Format,
+// Length, Lyrics and Add to playlist take a second one under the title (the
+// shared part, and why it is a grid, is in stackedTable.ts). Five tracks: #,
+// then one per second-line cell, so those line up down the list too; the title
+// spans all four. The last one is a plain `1fr`, not `minmax(0,1fr)`: its
+// minimum is then the Add button, so on a tight row a long format name wraps
+// instead of pushing the button past the edge.
+const STACKED_TABLE =
+  "@max-[28rem]/tracks:grid @max-[28rem]/tracks:grid-cols-[auto_auto_auto_auto_1fr]";
+const STACKED_ROW = cn(STACKED_SUBGRID, "@max-[28rem]/tracks:items-center");
+const STACKED_TITLE = "@max-[28rem]/tracks:col-[2/-1]";
+// `truncate` cannot narrow an auto-layout table column, and on a phone the
+// whole title matters more than one line: wrap, at any character if need be.
+const STACKED_WRAP =
+  "@max-[28rem]/tracks:whitespace-normal @max-[28rem]/tracks:wrap-anywhere";
+// Lets a badge drop under a long title instead of narrowing it.
+const STACKED_TITLE_LINE = "@max-[28rem]/tracks:flex-wrap @max-[28rem]/tracks:gap-y-1";
+// The second-line cells name their row AND their column: a cell with only its
+// row set is placed before the others and would land under the number. The
+// title cell's bottom padding is the gap above them.
+const STACKED_LINE_2 = "@max-[28rem]/tracks:row-start-2 @max-[28rem]/tracks:pt-0";
+const STACKED_FORMAT = cn(
+  STACKED_LINE_2,
+  "@max-[28rem]/tracks:col-start-2 @max-[28rem]/tracks:whitespace-normal",
+);
+const STACKED_LENGTH = cn(STACKED_LINE_2, "@max-[28rem]/tracks:col-start-3");
+const STACKED_LYRICS = cn(STACKED_LINE_2, "@max-[28rem]/tracks:col-start-4");
+const STACKED_ADD = cn(
+  STACKED_LINE_2,
+  "@max-[28rem]/tracks:col-start-5 @max-[28rem]/tracks:text-left",
+);
+// Read, not seen: the second line's values speak for themselves, and a hidden
+// header is out of the grid, so it does not widen its column.
+const STACKED_HIDDEN_HEAD = "@max-[28rem]/tracks:sr-only";
 
 export function AlbumDetailPage() {
   const { albumId } = useParams<{ albumId: string }>();
@@ -316,49 +353,53 @@ function AlbumDetailView({ album }: Readonly<{ album: AlbumDetail }>) {
               missing={missingLyrics}
             />
           </div>
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead className="w-12 pr-4 text-right">#</TableHead>
-                <TableHead>Title</TableHead>
-                <TableHead className="w-16">Format</TableHead>
-                <TableHead className="w-20 text-right">Length</TableHead>
-                <TableHead className="w-16 text-center">Lyrics</TableHead>
-                <TableHead className="w-12 text-center">
-                  <span className="sr-only">Add to playlist</span>
-                </TableHead>
-              </TableRow>
-            </TableHeader>
-            {/* One <tbody> per disc, disc header INCLUDED: scope="rowgroup"
-                scopes the header to the rest of ITS row group, so the header
-                row must share the tbody with the tracks it introduces. */}
-            {discs.map((group) => (
-              <TableBody key={group.disc}>
-                {multiDisc && group.disc > 0 && (
-                  <TableRow className="hover:bg-transparent">
-                    <TableHead
-                      scope="rowgroup"
-                      colSpan={6}
-                      className="text-muted-foreground h-auto pt-6 text-xs font-medium tracking-wide uppercase"
-                    >
-                      Disc {group.disc}
-                    </TableHead>
-                  </TableRow>
-                )}
-                {group.rows.map((row) =>
-                  row.kind === "present" ? (
-                    <TrackRow
-                      key={`p-${row.track.id}`}
-                      track={row.track}
-                      albumArtist={album.album_artist}
-                    />
-                  ) : (
-                    <MissingTrackRow key={`m-${row.track.index}-${row.track.mb_trackid ?? ""}`} track={row.track} />
-                  ),
-                )}
-              </TableBody>
-            ))}
-          </Table>
+          <div className="@container/tracks">
+            <Table className={STACKED_TABLE}>
+              <TableHeader className={STACKED_SUBGRID}>
+                <TableRow className={STACKED_SUBGRID}>
+                  <TableHead className={cn("w-12 pr-4 text-right @max-[28rem]/tracks:w-auto", STACKED_HEAD)}>
+                    #
+                  </TableHead>
+                  <TableHead className={cn(STACKED_TITLE, STACKED_HEAD)}>Title</TableHead>
+                  <TableHead className={cn("w-16", STACKED_HIDDEN_HEAD)}>Format</TableHead>
+                  <TableHead className={cn("w-20 text-right", STACKED_HIDDEN_HEAD)}>Length</TableHead>
+                  <TableHead className={cn("w-16 text-center", STACKED_HIDDEN_HEAD)}>Lyrics</TableHead>
+                  <TableHead className={cn("w-12 text-center", STACKED_HIDDEN_HEAD)}>
+                    <span className="sr-only">Add to playlist</span>
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              {/* One <tbody> per disc, disc header INCLUDED: scope="rowgroup"
+                  scopes the header to the rest of ITS row group, so the header
+                  row must share the tbody with the tracks it introduces. */}
+              {discs.map((group) => (
+                <TableBody key={group.disc} className={STACKED_SUBGRID}>
+                  {multiDisc && group.disc > 0 && (
+                    <TableRow className={cn(STACKED_SUBGRID, "hover:bg-transparent")}>
+                      <TableHead
+                        scope="rowgroup"
+                        colSpan={6}
+                        className="text-muted-foreground h-auto pt-6 text-xs font-medium tracking-wide uppercase @max-[28rem]/tracks:col-span-full"
+                      >
+                        Disc {group.disc}
+                      </TableHead>
+                    </TableRow>
+                  )}
+                  {group.rows.map((row) =>
+                    row.kind === "present" ? (
+                      <TrackRow
+                        key={`p-${row.track.id}`}
+                        track={row.track}
+                        albumArtist={album.album_artist}
+                      />
+                    ) : (
+                      <MissingTrackRow key={`m-${row.track.index}-${row.track.mb_trackid ?? ""}`} track={row.track} />
+                    ),
+                  )}
+                </TableBody>
+              ))}
+            </Table>
+          </div>
             </section>
           )}
         </div>
@@ -410,18 +451,18 @@ function TrackRow({
   // track that has both is simply a track with lyrics.
   const instrumental = track.instrumental && !track.has_lyrics;
   return (
-    <TableRow>
+    <TableRow className={STACKED_ROW}>
       <TableCell className="text-muted-foreground pr-4 text-right tabular-nums">
         {/* Untagged track number comes through as 0 — show an en-dash instead,
             matching the duration fallback. */}
         {track.track || "-"}
       </TableCell>
-      <TableCell>
-        <div className="flex min-w-0 items-center gap-2">
+      <TableCell className={STACKED_TITLE}>
+        <div className={cn("flex min-w-0 items-center gap-2", STACKED_TITLE_LINE)}>
           <div className="flex min-w-0 flex-col">
-            <span className="truncate">{track.title}</span>
+            <span className={cn("truncate", STACKED_WRAP)}>{track.title}</span>
             {showArtist && (
-              <span className="text-muted-foreground truncate text-sm">
+              <span className={cn("text-muted-foreground truncate text-sm", STACKED_WRAP)}>
                 {track.artist}
               </span>
             )}
@@ -446,16 +487,18 @@ function TrackRow({
           )}
         </div>
       </TableCell>
-      <TableCell className="text-muted-foreground">{track.format ?? "-"}</TableCell>
-      <TableCell className="text-muted-foreground text-right tabular-nums">
+      <TableCell className={cn("text-muted-foreground", STACKED_FORMAT)}>
+        {track.format ?? "-"}
+      </TableCell>
+      <TableCell className={cn("text-muted-foreground text-right tabular-nums", STACKED_LENGTH)}>
         {formatDuration(track.duration_seconds)}
       </TableCell>
-      <TableCell className="text-center">
+      <TableCell className={cn("text-center", STACKED_LYRICS)}>
         {/* sr-only state text (the MissingTrackRow idiom): aria-label on a
             bare <svg>/<span> isn't reliably announced. */}
         <LyricsCell track={track} instrumental={instrumental} />
       </TableCell>
-      <TableCell className="text-center">
+      <TableCell className={cn("text-center", STACKED_ADD)}>
         <AddToPlaylistMenu
           trackIds={[track.id]}
           label={`Add ${track.title} to playlist`}
@@ -508,18 +551,18 @@ function MissingTrackRow({ track }: Readonly<{ track: MissingReleaseTrack }>) {
   // keeps its colour at full alpha (muted-foreground already clears 4.5:1), so
   // the text stays legible while the row still reads as a gap.
   return (
-    <TableRow className="bg-muted/40 hover:bg-muted/60">
+    <TableRow className={cn(STACKED_ROW, "bg-muted/40 hover:bg-muted/60")}>
       <TableCell className="text-muted-foreground pr-4 text-right tabular-nums">
         {track.index || "-"}
       </TableCell>
-      <TableCell>
-        <div className="flex min-w-0 items-center gap-2">
+      <TableCell className={STACKED_TITLE}>
+        <div className={cn("flex min-w-0 items-center gap-2", STACKED_TITLE_LINE)}>
           {/* Screen readers read the row linearly ("Nude missing 4:44"), so the
               visual greying carries no meaning on its own. Lead with a hidden
               qualifier and an aria-labelled badge so the state announces as a
               distinct phrase, not a stray word beside the title. */}
           <span className="sr-only">Not in your library: </span>
-          <span className="text-muted-foreground truncate italic">
+          <span className={cn("text-muted-foreground truncate italic", STACKED_WRAP)}>
             {track.title}
           </span>
           <Badge
@@ -531,17 +574,20 @@ function MissingTrackRow({ track }: Readonly<{ track: MissingReleaseTrack }>) {
           </Badge>
         </div>
       </TableCell>
-      <TableCell aria-hidden="true" className="text-muted-foreground">
+      <TableCell aria-hidden="true" className={cn("text-muted-foreground", STACKED_FORMAT)}>
         -
       </TableCell>
-      <TableCell className="text-muted-foreground text-right tabular-nums">
+      <TableCell className={cn("text-muted-foreground text-right tabular-nums", STACKED_LENGTH)}>
         {formatDuration(track.duration_seconds)}
       </TableCell>
-      <TableCell aria-hidden="true" className="text-muted-foreground text-center">
+      <TableCell
+        aria-hidden="true"
+        className={cn("text-muted-foreground text-center", STACKED_LYRICS)}
+      >
         -
       </TableCell>
       {/* No add-to-playlist for a track that isn't in the library. */}
-      <TableCell aria-hidden="true" />
+      <TableCell aria-hidden="true" className={STACKED_ADD} />
     </TableRow>
   );
 }
