@@ -1060,6 +1060,19 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
         show the five newest; the rest go straight behind Show more.
       - *A closed folder with keyboard focus on it can be pushed past the cap* when another
         finishes, and focus is lost with it. Only the last of the five, never opened.
+      - *A folder's "Done" may not be spoken when it finishes and moves in the same read*
+        (UX seat, by reading; not heard in a screen reader): React re-inserts the moved row, so
+        its `<output>` arrives with the word already changed, and rows it passes may be read
+        again. On `main` rows never moved. Fix shape if wanted: one always-mounted hidden
+        `<output>` outside the list (a new mechanism; `SoulseekResults.tsx:49-52` has the note).
+      - *"Show more" can add rows between old ones* (the cap counts by time, across people);
+        only the first gets focus, and after a mouse press nothing marks what is new.
+      - *Which folders were opened and how many are shown are never pruned* while the list is
+        mounted: a folder cleared in slskd and downloaded again comes back open, and after one
+        Show more the cap stays at 10. Leaving Find music resets both.
+      - *The "opened folder stays" rule goes past the owner's three rulings* (code seat): it
+        is what the `next` arithmetic in `arrangeDownloads` exists for. Kept so a folder being
+        read does not vanish when another finishes; told to the owner, theirs to drop.
     - **Person and folder names in the Downloads list keep the same weight** (both `text-sm
       font-medium`): owner, 2026-12-15, *"name and folder name same weight i think that is
       proper"*. Settled; not a defect.

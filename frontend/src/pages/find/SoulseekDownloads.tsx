@@ -130,7 +130,13 @@ export function SoulseekDownloads({ besideSortRow }: Readonly<{ besideSortRow: b
           ))}
         </ul>
         {left > 0 && (
-          <Button variant="outline" onClick={() => showMore(next)}>
+          // Described by the section's label: the results beside it can have
+          // a "Show more" with the same words.
+          <Button
+            variant="outline"
+            aria-describedby="find-soulseek-downloads"
+            onClick={() => showMore(next)}
+          >
             {`Show more (${left} left)`}
           </Button>
         )}

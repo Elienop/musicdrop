@@ -157,14 +157,15 @@ export type ArrangedDownloads = Readonly<{
  * them oldest first and keeps them until they are cleared there.
  *
  * - One block per person. People with a folder queued or downloading come
- *   first, in slskd's order; then the rest, by their newest finished folder.
+ *   first, in slskd's order; then the rest, by their newest finished folder,
+ *   on screen or not (so Show more never reorders the blocks).
  * - In a block, unfinished folders in slskd's order, then finished ones,
  *   newest first.
  * - Of the finished folders, the `shown` newest across everyone are on screen,
  *   wherever their blocks are: a folder that just finished is among the
- *   newest, so it stays (unless more than `shown` finish in one read). A
- *   folder with a failed file is always on screen and takes none of those
- *   places.
+ *   newest, so it stays (unless more than `shown` finish in one read, or
+ *   slskd gave it no time that reads). A folder with a failed file is always
+ *   on screen and takes none of those places.
  * - A folder the owner has opened here (`opened`, by `folderKey`; open now or
  *   not) stays when newer ones push it past `shown`.
  * - A person with no folder on screen is left out.

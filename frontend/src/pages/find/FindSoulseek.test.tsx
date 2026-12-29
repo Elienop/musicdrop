@@ -804,9 +804,10 @@ describe("the results", () => {
       expect(th).not.toHaveClass("align-top");
     }
     const flac = within(rossi).getByRole("row", { name: /01 Petit Papa Noël\.flac/ });
-    expect(within(flac).getByText("16/44.1kHz")).toBeInTheDocument();
-    expect(within(flac).getByText("8.6 MB")).toBeInTheDocument();
-    expect(within(flac).getByText("3:07")).toBeInTheDocument();
+    // A body cell of those columns keeps to the name's first line.
+    for (const words of ["16/44.1kHz", "8.6 MB", "3:07"]) {
+      expect(within(flac).getByText(words).closest("td")).toHaveClass("align-top");
+    }
     const mp3 = within(rossi).getByRole("row", { name: /02 Marinella\.mp3/ });
     expect(within(mp3).getByText("245 kbps, VBR")).toBeInTheDocument();
   });
@@ -1643,7 +1644,7 @@ describe("the Soulseek Downloads list", () => {
     expect(within(downloads).queryByRole("button", { name: /Show more/ })).not.toBeInTheDocument();
   });
 
-  test("a folder that finishes stays on screen, an opened one stays open, and no other row is said again", async () => {
+  test("a folder that finishes stays on screen, an opened one stays open, and no other row's words change", async () => {
     const finished = [1, 2, 3, 4, 5, 6].map((minute) => ended(`a${minute}`, minute));
     serve({
       lists: [
@@ -1656,7 +1657,8 @@ describe("the Soulseek Downloads list", () => {
         },
         {
           people: [
-            // One more queued from amy: her block and every row in it move.
+            // One more queued from amy, and cat arrives: amy's block goes
+            // above bob's, whose folder has finished.
             {
               username: "amy",
               folders: [...finished, { path: "a9", files: [transfer("a9.mp3", "queued")] }],
@@ -1695,7 +1697,10 @@ describe("the Soulseek Downloads list", () => {
       "cat", "c1",
       "bob", "b1",
     ]);
-    expect(within(downloads).getByRole("button", { name: "Show more (1 left)" })).toBeInTheDocument();
+    // Named apart from the results' own "Show more", which can read the same.
+    expect(
+      within(downloads).getByRole("button", { name: "Show more (1 left)" }),
+    ).toHaveAccessibleDescription("Downloads");
     expect(oldest).toBeInTheDocument();
     expect(oldest).toHaveAttribute("aria-expanded", "true");
     expect(oldest).toHaveFocus();
