@@ -5690,7 +5690,8 @@ these are what was left, with the measurement that produced each.
   PR #227 browser pass). The trigger's accessible name is "Empty <album>", Empty all's dialog says
   "Empty the whole Trash?" / "Empty all", and Restore's refusal says "Empty removes it", while the
   row's `ConfirmAction` in `SettingsTrashPage.tsx` is titled "Delete permanently?" with a "Delete"
-  button. One verb for one action; wording only.
+  button. One verb for one action; wording only. (Since 2026-12-29, `feat/small-and-visible`,
+  the dialog's body names its entry and when it was trashed; the verb is what is left.)
 
 - **A confirm dialog's focused control drops focus to `<body>` when it is disabled while
   pending.** (Family trait, read by the UX seat 2026-09-12; Chromium blurs a focused control on
