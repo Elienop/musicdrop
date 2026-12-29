@@ -158,7 +158,10 @@ function PlexSettingsEditor({ initial }: Readonly<{ initial: PlexSettings }>) {
   // Always keep the current saved value selectable, even if the probe failed or
   // it's no longer among the server's sections.
   const fetchedSections = sections.data?.sections ?? [];
-  const sectionTitles = fetchedSections.map((section) => section.title);
+  // Each title once: the save is by title and the backend takes the first match
+  // (`app/plex/client.py: music_section`), so a second library with the same
+  // title could never be picked apart from the first.
+  const sectionTitles = [...new Set(fetchedSections.map((section) => section.title))];
   const sectionOptions =
     librarySection && !sectionTitles.includes(librarySection)
       ? [librarySection, ...sectionTitles]

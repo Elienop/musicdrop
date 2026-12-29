@@ -294,6 +294,10 @@ function TrashRow({ album }: Readonly<{ album: TrashedAlbum }>) {
   const subtitle = meta || (album.album === null ? null : album.folder);
   const reasonId = useId();
   const outlookId = useId();
+  const warnsAboutEmpty = noTracks && !exact;
+  let emptyDescribedBy: string | undefined;
+  if (refused || byHand) emptyDescribedBy = outlookId;
+  else if (warnsAboutEmpty) emptyDescribedBy = reasonId;
 
   // Row layout: `flex-wrap` + a 16rem basis on the text column, NOT `flex-1`
   // (whose basis is 0). The outlook line can carry a note and a path, and
@@ -340,9 +344,9 @@ function TrashRow({ album }: Readonly<{ album: TrashedAlbum }>) {
             <span id={reasonId} className="text-muted-foreground text-xs">
               {/* An exact row goes back whole whatever its tags say, so there
                 * the line only explains the missing track details. */}
-              {exact
-                ? "No readable audio tags."
-                : "No readable audio tags. Empty is permanent."}
+              {warnsAboutEmpty
+                ? "No readable audio tags. Empty is permanent."
+                : "No readable audio tags."}
             </span>
           )}
           {result && (
@@ -411,9 +415,11 @@ function TrashRow({ album }: Readonly<{ album: TrashedAlbum }>) {
       )}
       <ConfirmAction
         trigger={
-          // Described on the refused and moved-aside rows: elsewhere the
-          // outlook line is about Restore, and pointing Empty at "Goes back to
-          // /music/…" would describe this button with another button's promise.
+          // Described by the outlook line on the refused and moved-aside rows
+          // only: elsewhere that line is about Restore, and pointing Empty at
+          // "Goes back to /music/…" would describe this button with another
+          // button's promise. (A no-tags row that warns "Empty is permanent." is
+          // described by that line instead: `emptyDescribedBy`.)
           // On those two the line is about the ENTRY — on a moved-aside row it
           // is the only control left, so the note would otherwise reach nobody
           // through the accessibility tree. Disabled here
@@ -424,19 +430,17 @@ function TrashRow({ album }: Readonly<{ album: TrashedAlbum }>) {
           <IconAction
             label={`Empty ${album.album ?? album.folder}`}
             disabled={refused}
-            aria-describedby={refused || byHand ? outlookId : undefined}
+            aria-describedby={emptyDescribedBy}
           >
             <Remove weight="thin" className="size-10" aria-hidden="true" />
           </IconAction>
         }
         title="Delete permanently?"
-        // "these files", not "this album’s files", for an entry that is not an
-        // album: the row above it says so, and the confirm has to agree.
-        body={
-          byHand
-            ? "Permanently deletes these files from Trash. This can’t be undone."
-            : "Permanently deletes this album’s files from Trash. This can’t be undone."
-        }
+        // Named as the row names it, time included: two copies of one album
+        // differ only by their time, and a new entry moves every row down one.
+        body={`Permanently deletes “${title}”${
+          album.trashed_at ? ` (trashed ${formatTimestamp(album.trashed_at)})` : ""
+        } from Trash. This can’t be undone.`}
         confirmLabel="Delete"
         pending={empty.isPending}
         error={empty.isError ? empty.error.message : null}
@@ -472,7 +476,11 @@ function ConfirmAction({
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
-          <AlertDialogDescription>{body}</AlertDialogDescription>
+          {/* `wrap-anywhere`: the body can hold a folder name, and one with no
+            * space to break at would push the dialog wider than a phone. */}
+          <AlertDialogDescription className="wrap-anywhere">
+            {body}
+          </AlertDialogDescription>
         </AlertDialogHeader>
         {error && (
           <p className="text-destructive text-sm" role="alert">

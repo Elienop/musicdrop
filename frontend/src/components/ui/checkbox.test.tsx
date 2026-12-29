@@ -192,8 +192,8 @@ describe("focus ring contrast", () => {
   test("every focus ring in the app is drawn at /70, never shadcn's /50", () => {
     const rings = focusRingAlphas();
     // Control: a sweep that matched nothing would pass vacuously, which is the
-    // failure mode this test exists to prevent. It found 13 when
-    // written and 9 since the five hand-rolled selects became ui/select.tsx.
+    // failure mode this test exists to prevent. The floor sits below the real
+    // count on purpose, so removing a control does not fail it.
     expect(rings.length).toBeGreaterThanOrEqual(7);
     expect(
       rings.filter((r) => r.alpha !== 70).map((r) => `${r.where} @ /${r.alpha}`),

@@ -359,7 +359,7 @@ describe("ImportCandidatePage", () => {
     // Two classes, and neither works alone here. This h1 is a flex ITEM of a
     // row, so its default `min-width: auto` floors it at the longest
     // unbreakable token; `overflow-wrap` picks where lines break but does not
-    // lower that floor (SettingsTrashPage.tsx:209-211 writes the rule out).
+    // lower that floor (SettingsTrashPage's `RestoreOutlook` says why).
     // Measured at 360px with a 30-character artist and a 45-character album:
     // 371px of document scroll with neither, 371px with `break-words` alone,
     // and 0 with both. AlbumDetailPage's h1 needs only `break-words` because it
@@ -576,7 +576,7 @@ describe("ImportCandidatePage", () => {
     ).toBeInTheDocument();
 
     await pickOption(
-      screen.getByLabelText(/candidate release/i),
+      screen.getByRole("combobox", { name: "Other candidates (2)" }),
       "71% · MusicBrainz · 2008 reissue",
       user,
     );
@@ -637,7 +637,7 @@ describe("ImportCandidatePage", () => {
 
     await screen.findByRole("heading", { name: /Radiohead - OK Computer$/i });
     await pickOption(
-      screen.getByLabelText(/candidate release/i),
+      screen.getByRole("combobox", { name: "Other candidates (2)" }),
       "71% · MusicBrainz · 2008 reissue",
       user,
     );
@@ -675,7 +675,7 @@ describe("ImportCandidatePage", () => {
     renderAt();
 
     await pickOption(
-      await screen.findByLabelText(/candidate release/i),
+      await screen.findByRole("combobox", { name: "Other candidates (2)" }),
       "71% · MusicBrainz · 2008 reissue",
       user,
     );
@@ -1863,7 +1863,7 @@ describe("ImportCandidatePage — the next question after Apply", () => {
       expect(screen.getByRole("button", { name: /^Skip/i })).toBeDisabled();
       expect(screen.getByRole("button", { name: /use as-is/i })).toBeDisabled();
       expect(screen.getByRole("button", { name: /rescan folder/i })).toBeDisabled();
-      expect(screen.getByRole("combobox", { name: /candidate release/i })).toBeDisabled();
+      expect(screen.getByRole("combobox", { name: /^other candidates/i })).toBeDisabled();
       expect(reviewRenders).toBe(0);
 
       // The bound is five ticks of the active-import poll (1s), so the

@@ -1252,14 +1252,14 @@ function feedRowAction(
  * backend). Null on every other row.
  *
  * The page's dialect for a row-level problem is SettingsTrashPage's
- * `RestoreOutlook` warning arm (`SettingsTrashPage.tsx:211-247`): an amber
- * `Warning` glyph beside `text-muted-foreground text-xs`, with the WORDS
- * carrying the meaning so the colour is never the only signal. Its bold run-in
- * label is dropped — these notes carry their own verdict.
+ * `RestoreOutlook` warning arm: an amber `Warning` glyph beside
+ * `text-muted-foreground text-xs`, with the WORDS carrying the meaning so the
+ * colour is never the only signal. Its bold run-in label is dropped — these
+ * notes carry their own verdict.
  *
  * `min-w-0` on the inner span is load-bearing: it is a flex item of the <p>, so
- * it takes its floor from its longest unbreakable token (measured at
- * `SettingsTrashPage.tsx:220-227`).
+ * it takes its floor from its longest unbreakable token (measured in
+ * `RestoreOutlook`).
  *
  * No `role`/live region: the feed is polled list content read in order with its
  * row, and the page already owns one `role="status"` for the run.

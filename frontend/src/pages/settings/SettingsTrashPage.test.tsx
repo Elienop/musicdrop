@@ -397,6 +397,11 @@ describe("SettingsTrashPage", () => {
     expect(restore).toHaveAccessibleDescription(
       /No readable audio tags\. Empty is permanent\.$/,
     );
+    // It warns about Empty, so Empty has to say it too, and only it: the
+    // outlook line above is Restore's.
+    expect(
+      screen.getByRole("button", { name: "Empty No Audio - Ghost" }),
+    ).toHaveAccessibleDescription("No readable audio tags. Empty is permanent.");
   });
 
   test("a move-back row names the folder Restore returns it to", async () => {
@@ -440,6 +445,10 @@ describe("SettingsTrashPage", () => {
       /Was at\s+\/old-library\/Old Band\/Demos/,
     );
     expect(screen.queryByText("Exact restore.")).not.toBeInTheDocument();
+    // It has tracks, so there is no no-tags line for Empty to point at.
+    expect(
+      screen.getByRole("button", { name: "Empty Demos" }),
+    ).not.toHaveAttribute("aria-describedby");
   });
 
   test("a zero-track move-back row only says why it has no track details", async () => {
@@ -472,6 +481,10 @@ describe("SettingsTrashPage", () => {
     expect(restore).toHaveAccessibleDescription(
       /Goes back to .*No readable audio tags\.$/,
     );
+    // Nothing on this row is about Empty, so Empty is described by nothing.
+    expect(
+      screen.getByRole("button", { name: "Empty Scans (LP)" }),
+    ).not.toHaveAttribute("aria-describedby");
   });
 
   test("a row that has tracks is not told its tags were unreadable", async () => {
@@ -933,7 +946,7 @@ describe("SettingsTrashPage", () => {
     expect(screen.queryByText(/Unknown artist/)).not.toBeInTheDocument();
   });
 
-  test("the moved-aside confirm does not call these files an album", async () => {
+  test("the moved-aside confirm names the entry and does not call it an album", async () => {
     let deleted: string | null = null;
     server.use(
       http.get(TRASH_URL, () =>
@@ -953,16 +966,54 @@ describe("SettingsTrashPage", () => {
     const dialog = await screen.findByRole("alertdialog");
     expect(
       within(dialog).getByText(
-        "Permanently deletes these files from Trash. This can’t be undone.",
+        "Permanently deletes “ABBA - artist image” from Trash. This can’t be undone.",
       ),
     ).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(deleted).toBe("ABBA - artist image"));
   });
 
-  test("an album's own confirm still says whose files it deletes", async () => {
-    // Control for the wording above: with one string for both, either test
-    // passes on the other row's sentence.
+  test("the confirm tells two copies of one album apart by their time", async () => {
+    const newer = "2026-09-24T13:18:05Z";
+    const older = "2026-08-02T09:05:00Z";
+    server.use(
+      http.get(TRASH_URL, () =>
+        HttpResponse.json({
+          albums: [
+            { ...album, folder: "2 Brothers - Dreams (2)", trashed_at: newer },
+            { ...album, trashed_at: older },
+          ],
+          trash_path: "/t",
+        }),
+      ),
+    );
+    const user = userEvent.setup();
+    renderPage();
+
+    const buttons = await screen.findAllByRole("button", { name: "Empty Dreams" });
+    expect(buttons).toHaveLength(2);
+    // `textContent`, because getByText would fold the U+202F en-US puts before
+    // "PM" on the page but not in the expected string.
+    const body = async () =>
+      (await screen.findByRole("alertdialog")).querySelector(
+        '[data-slot="alert-dialog-description"]',
+      )?.textContent;
+
+    await user.click(buttons[1]);
+    expect(await body()).toBe(
+      `Permanently deletes “2 Brothers - Dreams” (trashed ${formatTimestamp(older)}) from Trash. This can’t be undone.`,
+    );
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+
+    await user.click(buttons[0]);
+    expect(await body()).toBe(
+      `Permanently deletes “2 Brothers - Dreams” (trashed ${formatTimestamp(newer)}) from Trash. This can’t be undone.`,
+    );
+  });
+
+  test("the confirm breaks a name that has no space to break at", async () => {
+    // jsdom has no layout, so the class is what a test can hold on to.
     server.use(
       http.get(TRASH_URL, () =>
         HttpResponse.json({ albums: [album], trash_path: "/t" }),
@@ -970,16 +1021,12 @@ describe("SettingsTrashPage", () => {
     );
     const user = userEvent.setup();
     renderPage();
-
-    await user.click(
-      await screen.findByRole("button", { name: /Empty Dreams/i }),
-    );
-    const dialog = await screen.findByRole("alertdialog");
+    await user.click(await screen.findByRole("button", { name: "Empty Dreams" }));
     expect(
-      within(dialog).getByText(
-        "Permanently deletes this album’s files from Trash. This can’t be undone.",
+      within(await screen.findByRole("alertdialog")).getByText(
+        "Permanently deletes “2 Brothers - Dreams” from Trash. This can’t be undone.",
       ),
-    ).toBeInTheDocument();
+    ).toHaveClass("wrap-anywhere");
   });
 
   test("a listing 503 shows the server's own sentence under the headline", async () => {

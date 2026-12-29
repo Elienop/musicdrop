@@ -183,6 +183,26 @@ describe("PlexSettingsPanel", () => {
     expect(body!.library_section).toBe("MusicDrop");
   });
 
+  test("lists a title once when two Plex libraries share it", async () => {
+    server.use(
+      http.get(SETTINGS, () => HttpResponse.json(settings({ library_section: "Music" }))),
+      http.get(SECTIONS, () =>
+        HttpResponse.json({
+          sections: [SECTION_MUSIC, SECTION_DROP, { title: "Music", locations: ["/mnt/more"] }],
+        }),
+      ),
+    );
+    renderWithProviders(<PlexSettingsPanel />);
+
+    await userEvent.click(await screen.findByLabelText(/library section/i));
+    await screen.findByRole("option", { name: "MusicDrop" });
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "Auto: the only music library",
+      "Music",
+      "MusicDrop",
+    ]);
+  });
+
   test("keeps the saved section selectable when the sections fetch fails", async () => {
     server.use(
       // A configured path is essential here: with a blank one the mismatch

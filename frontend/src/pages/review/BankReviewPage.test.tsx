@@ -151,7 +151,12 @@ describe("BankReviewPage", () => {
     );
     renderRow();
     await screen.findByRole("heading", { name: /Music Has the Right/ });
-    await pickOption(screen.getByLabelText("Candidate release"), "64% · MusicBrainz · remaster");
+    // The name IS the visible label: whole string, so neither an aria-label nor
+    // the chosen release's own text can be in it.
+    await pickOption(
+      screen.getByRole("combobox", { name: "Other candidates (2)" }),
+      "64% · MusicBrainz · remaster",
+    );
     // The preview re-renders for the selected release (the Remaster diff).
     expect(
       await screen.findByText("Music Has the Right to Children (Remaster)"),
@@ -353,13 +358,13 @@ describe("BankReviewPage", () => {
       expect(screen.queryByText(OPTION_NOTE)).not.toBeInTheDocument();
       // Switch to the id-less option: the note follows the SELECTION.
       await pickOption(
-        screen.getByRole("combobox", { name: /candidate release/i }),
+        screen.getByRole("combobox", { name: /^other candidates/i }),
         "64% · MusicBrainz · remaster",
       );
       expect(screen.getByText(OPTION_NOTE)).toBeInTheDocument();
       // And back: it clears again.
       await pickOption(
-        screen.getByRole("combobox", { name: /candidate release/i }),
+        screen.getByRole("combobox", { name: /^other candidates/i }),
         "71% · MusicBrainz",
       );
       expect(screen.queryByText(OPTION_NOTE)).not.toBeInTheDocument();
@@ -1171,7 +1176,7 @@ describe("BankReviewPage", () => {
     );
     renderRow();
     await screen.findAllByText(/after import/i);
-    await userEvent.click(screen.getByRole("combobox", { name: /candidate release/i }));
+    await userEvent.click(screen.getByRole("combobox", { name: /^other candidates/i }));
     expect(
       await screen.findByRole("option", {
         name: "64% · MusicBrainz · Deezer, 2024, Hit Wave Music",

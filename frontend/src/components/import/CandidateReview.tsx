@@ -140,7 +140,7 @@ function MatchHeader({
         {/* Both classes, and neither is enough alone — this heading is a flex
             ITEM of the row above, unlike AlbumDetailPage's h1, which does the
             job with `break-words` in normal flow. `min-w-0` is the rule
-            SettingsTrashPage.tsx:209-211 writes out: the item's default
+            SettingsTrashPage's `RestoreOutlook` writes out: the item's default
             `min-width: auto` floors it at the longest unbreakable token, and
             `overflow-wrap` chooses where lines break without lowering that
             floor. Measured at 360px with a 30-character artist and a
@@ -237,7 +237,6 @@ function CandidateSwitcher({
     <label className="flex flex-col gap-1.5">
       <span className="text-sm font-medium">Other candidates ({options.length})</span>
       <OptionSelect
-        aria-label="Candidate release"
         className="w-full max-w-md"
         options={options.map((opt) => ({
           value: opt.index,

@@ -50,23 +50,6 @@ describe("OptionSelect", () => {
     expect(trigger()).not.toHaveAttribute("data-placeholder");
   });
 
-  test("two options with one value show its label once", () => {
-    vi.spyOn(console, "error").mockImplementation(() => {}); // React: same key
-    render(
-      <OptionSelect
-        aria-label="Library"
-        options={[
-          { value: "Music", label: "Music" },
-          { value: "Music", label: "Music" },
-        ]}
-        value="Music"
-        onChange={() => {}}
-      />,
-    );
-    expect(screen.getByRole("combobox", { name: "Library" }).textContent).toBe("Music");
-    vi.mocked(console.error).mockRestore();
-  });
-
   test('hands back the option\'s own value, "" included', async () => {
     const onChange = vi.fn();
     render(<Harness onChange={onChange} />);
@@ -125,6 +108,50 @@ describe("OptionSelect", () => {
     await waitFor(() => expect(screen.getByRole("option", { name: "Failed" })).toHaveFocus());
   });
 
+  test("typing follows the labels on screen after they changed under the same values", async () => {
+    // What a re-search does to the candidate list: the values are indexes.
+    const onChange = vi.fn();
+    const list = (...labels: string[]) => (
+      <OptionSelect
+        aria-label="Release"
+        options={labels.map((label, value) => ({ value, label }))}
+        value={0}
+        onChange={onChange}
+      />
+    );
+    const { rerender } = render(list("97% · MusicBrainz", "85% · Discogs", "71% · Deezer"));
+    rerender(list("99% · Discogs", "62% · MusicBrainz", "88% · Spotify"));
+
+    screen.getByRole("combobox", { name: "Release" }).focus();
+    await userEvent.keyboard("8");
+    expect(onChange.mock.calls).toEqual([[2]]);
+  });
+
+  test("an option added above while the list is open leaves focus on its row", async () => {
+    const user = userEvent.setup();
+    const list = (...titles: string[]) => (
+      <OptionSelect
+        aria-label="Library"
+        options={titles.map((title) => ({ value: title, label: title }))}
+        value="Music"
+        onChange={() => {}}
+      />
+    );
+    const { rerender } = render(list("Music", "Vinyl"));
+    await user.click(screen.getByRole("combobox", { name: "Library" }));
+    await waitFor(() => expect(screen.getByRole("option", { name: "Music" })).toHaveFocus());
+    await user.keyboard("{ArrowDown}");
+    await waitFor(() => expect(screen.getByRole("option", { name: "Vinyl" })).toHaveFocus());
+
+    rerender(list("Jazz", "Music", "Vinyl"));
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "Jazz",
+      "Music",
+      "Vinyl",
+    ]);
+    expect(screen.getByRole("option", { name: "Vinyl" })).toHaveFocus();
+  });
+
   test("Escape closes without choosing and gives focus back", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
@@ -161,6 +188,33 @@ describe("OptionSelect", () => {
       </>,
     );
     expect(screen.getByRole("combobox", { name: "Library section" })).toBeInTheDocument();
+  });
+
+  test("className and size reach the trigger", () => {
+    render(
+      <OptionSelect
+        aria-label="Filter by status"
+        options={STATUSES}
+        value=""
+        onChange={() => {}}
+        size="sm"
+        className="w-44"
+      />,
+    );
+    expect(trigger()).toHaveAttribute("data-size", "sm");
+    expect(trigger()).toHaveClass("w-44");
+    expect(trigger()).not.toHaveClass("w-fit"); // the default it replaces
+  });
+
+  test("nothing in the open list is labelled by an id that does not exist", async () => {
+    render(<Harness />);
+    await userEvent.click(trigger());
+    const list = await screen.findByRole("listbox");
+    const ids = [...list.querySelectorAll("[aria-labelledby]")].flatMap((el) =>
+      (el.getAttribute("aria-labelledby") ?? "").split(" "),
+    );
+    expect(ids).toHaveLength(STATUSES.length); // one per option, so not vacuous
+    expect(ids.filter((id) => document.getElementById(id) === null)).toEqual([]);
   });
 
   test("the list is capped at the room the window has, and long text wraps", async () => {
