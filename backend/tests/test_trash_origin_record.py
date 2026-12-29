@@ -244,20 +244,14 @@ def test_a_files_record_round_trips_and_never_offers_a_move_back(tmp_path: Path)
 
 
 def test_the_record_carries_a_trash_time_nothing_else_on_disk_keeps(tmp_path: Path) -> None:
-    """``trashed_at`` has no reader, and this test is what keeps it on disk.
+    """The writer's half of ``trashed_at``: an aware UTC time, in the payload.
 
-    It is written for the human who ``cat``s the record. The record file now has
-    an mtime of its own, which weakens the old "nothing else on disk keeps this"
-    argument — but only weakens it: an mtime does not survive a backup restore, a
-    ``cp`` without ``-p`` or an rsync, and the payload does. A field with no
-    reader greps as dead code, and the class docstring saying "do not clean it
-    up" loses that argument to anyone who greps first; a failing test wins it.
-    Without this, deleting the write passes all 2891 tests (measured), and the
-    gap would be permanent for every row trashed before anyone noticed.
+    The record file's mtime is not a substitute: it does not survive a backup
+    restore, a ``cp`` without ``-p`` or an rsync, and the payload does.
 
-    Read from the raw JSON on purpose: :class:`TrashOrigin` deliberately does
-    NOT surface the field, so going through ``read_trash_origin`` would pin
-    nothing.
+    Read from the raw JSON on purpose, because the OFFSET is the point:
+    ``read_trash_origin`` drops a time without one, so a writer that stopped
+    stamping it would silently cost every new row its time.
     """
     husk = tmp_path / "music" / "Portishead" / "Dummy"
     husk.mkdir(parents=True)
@@ -277,6 +271,75 @@ def test_the_record_carries_a_trash_time_nothing_else_on_disk_keeps(tmp_path: Pa
     # Offset-aware, or it cannot be read on a machine in another zone later.
     assert stamped.tzinfo is not None
     assert before <= stamped <= datetime.now(UTC)
+    # And the reader hands back that same instant.
+    assert _record(tmp_path, dest).trashed_at == stamped
+
+
+def _rewrite_trashed_at(origins: Path, name: str, value: object) -> None:
+    """Replace the time in a record the real writer wrote."""
+    path = origin_file(origins, name)
+    payload = json.loads(path.read_text(encoding="ascii"))
+    payload["trashed_at"] = value
+    path.write_text(json.dumps(payload), encoding="ascii")
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param(None, id="null"),
+        pytest.param(1790255885, id="epoch-number"),
+        pytest.param({"at": "2026-09-24"}, id="object"),
+        pytest.param("", id="empty"),
+        pytest.param("yesterday", id="not-a-time"),
+        pytest.param("2026-09-24T13:18:05.123456", id="no-offset"),
+        pytest.param("0001-01-01T00:00:00+23:00", id="outside-the-range-in-utc"),
+    ],
+)
+def test_a_malformed_trash_time_costs_the_row_only_its_time(tmp_path: Path, value: object) -> None:
+    """The origin is still good, so the row keeps its exact restore.
+
+    A sound sibling is listed with it: the no-offset value parses, and it is the
+    ORDER that raises on it, which takes two timed rows to see.
+    """
+    trash, music, origins = tmp_path / "trash", tmp_path / "music", _origins(tmp_path)
+    for name in ("Bad", "Good"):
+        (trash / name).mkdir(parents=True)
+        write_trash_origin(origins, name, origin=str(music / name), moved="folder")
+    _rewrite_trashed_at(origins, "Bad", value)
+
+    rows = list_trashed_albums(trash, origins_dir=origins, music_dir=str(music))
+
+    assert [row.folder for row in rows] == ["Good", "Bad"]
+    good, bad = rows
+    assert good.trashed_at is not None
+    assert bad.trashed_at is None
+    assert bad.restore_mode == "move_back"
+    assert bad.origin == str(music / "Bad")
+
+
+def test_a_record_with_no_trash_time_reads_as_no_time(tmp_path: Path) -> None:
+    origins = _origins(tmp_path)
+    write_trash_origin(origins, "Dummy", origin="/music/A", moved="folder")
+    path = origin_file(origins, "Dummy")
+    payload = json.loads(path.read_text(encoding="ascii"))
+    del payload["trashed_at"]
+    path.write_text(json.dumps(payload), encoding="ascii")
+
+    assert read_trash_origin(origins, "Dummy") == TrashOrigin(
+        origin="/music/A", moved="folder", trashed_at=None
+    )
+
+
+def test_a_trash_time_in_another_zone_reads_as_the_same_instant_in_utc(tmp_path: Path) -> None:
+    origins = _origins(tmp_path)
+    write_trash_origin(origins, "Dummy", origin="/music/A", moved="folder")
+    _rewrite_trashed_at(origins, "Dummy", "2026-09-24T16:18:05+03:00")
+
+    record = read_trash_origin(origins, "Dummy")
+
+    assert record is not None
+    assert record.trashed_at == datetime(2026, 9, 24, 13, 18, 5, tzinfo=UTC)
+    assert record.trashed_at.tzinfo is UTC
 
 
 # ----- recording must never be able to fail a delete -----
@@ -798,8 +861,8 @@ def test_a_link_to_a_real_record_still_reads(
 def test_move_back_target_refuses_an_origin_outside_the_library(tmp_path: Path) -> None:
     # A record is a path we are about to shutil.move a folder ONTO. It is also
     # what a re-pointed library looks like, and both answers are the same.
-    outside = TrashOrigin(origin="/etc/cron.d", moved="folder")
-    inside = TrashOrigin(origin=str(tmp_path / "music" / "A"), moved="folder")
+    outside = TrashOrigin(origin="/etc/cron.d", moved="folder", trashed_at=None)
+    inside = TrashOrigin(origin=str(tmp_path / "music" / "A"), moved="folder", trashed_at=None)
     music = str(tmp_path / "music")
     assert move_back_target(outside, music_dir=music) is None
     assert move_back_target(inside, music_dir=music) == tmp_path / "music" / "A"
@@ -807,10 +870,9 @@ def test_move_back_target_refuses_an_origin_outside_the_library(tmp_path: Path) 
     # and it is the one that costs something: a corrupt or empty origin that
     # normalises to the music root would hand ``move_no_merge`` the whole
     # library as a move destination.
-    assert move_back_target(TrashOrigin(origin=music, moved="folder"), music_dir=music) is None
-    assert (
-        move_back_target(TrashOrigin(origin=music + "/", moved="folder"), music_dir=music) is None
-    )
+    for spelling in (music, music + "/"):
+        root = TrashOrigin(origin=spelling, moved="folder", trashed_at=None)
+        assert move_back_target(root, music_dir=music) is None
 
 
 # ----- the listing tells the UI which restore each row gets, and why -----
@@ -849,18 +911,11 @@ def test_listing_marks_a_row_with_no_record_as_an_import(tmp_path: Path) -> None
     )
     assert row.restore_mode == "import"
     assert row.origin is None
-    assert row.restore_note is not None
-    # All three arms, because ``read_trash_origin`` collapses them onto one
-    # ``None``: a row that predates the record, a row whose record write FAILED,
-    # and a row whose record is on disk but unusable (a different entry's, or one
-    # the store cannot read) get this same sentence. Naming only the first blames
-    # a feature that shipped today for a disk that filled up thirty seconds ago —
-    # and nobody looks at the disk.
-    assert "no usable record" in row.restore_note
-    assert "predate origin records" in row.restore_note
-    assert "failed to write" in row.restore_note
-    assert "unusable now" in row.restore_note
-    assert "server log" in row.restore_note
+    # No cause is named: ``read_trash_origin`` collapses a row that predates the
+    # record, a failed write and an unusable record onto one ``None``, so a
+    # sentence blaming any one of them would be wrong for the other two.
+    assert row.restore_note == "Origin unknown. Re-imported under your naming rules."
+    assert row.trashed_at is None, "and no time is made up from the files"
 
 
 def test_listing_marks_a_shared_folder_row_as_an_import_but_shows_its_origin(
@@ -879,11 +934,8 @@ def test_listing_marks_a_shared_folder_row_as_an_import_but_shows_its_origin(
     # WHOLE, not a fragment: the note used to say the album "shared a folder",
     # which per-file Delete makes false for every album it moves (owner ruling
     # ``decisions.md`` 58) — and a fragment assertion could not see that.
-    assert row.restore_note == (
-        "MusicDrop moved this album's files out of their folder one by one, so it cannot"
-        " put them back exactly. Restoring re-imports the tracks under your current naming"
-        " rules."
-    )
+    assert row.restore_note == "Re-imported under your naming rules."
+    assert row.trashed_at is not None, "the time does not depend on the kind of restore"
 
 
 def test_a_replace_written_entry_gets_a_note_claiming_no_sidecar_it_does_not_hold(
@@ -932,8 +984,10 @@ def test_listing_marks_an_origin_outside_the_library_as_an_import(tmp_path: Path
     )
     assert row.restore_mode == "import"
     assert row.origin == str(tmp_path / "elsewhere" / "Dummy")
-    assert row.restore_note is not None
-    assert "not inside the current music library" in row.restore_note
+    assert row.restore_note == (
+        "Its old folder is outside the library now. Re-imported under your naming rules."
+    )
+    assert row.trashed_at is not None
 
 
 def _moved_aside_container(tmp_path: Path, *, origin: Path) -> Path:
@@ -967,10 +1021,8 @@ def test_listing_marks_a_moved_aside_container_as_a_hand_copy(tmp_path: Path) ->
 
     assert row.restore_mode == "by_hand"
     assert row.origin == str(origin)
-    assert row.restore_note is not None
-    assert "MusicDrop replaced these files" in row.restore_note
-    assert "nothing to restore" in row.restore_note
-    assert "copy it out of this entry" in row.restore_note
+    assert row.restore_note == "Not an album. Copy a file back by hand to use it."
+    assert row.trashed_at is not None
     assert row.track_count == 0
 
 
@@ -1683,13 +1735,12 @@ def test_a_row_whose_record_could_not_be_written_no_longer_blames_its_age(
 
     # The write announced its own failure at the time it happened...
     assert any("could not record the Trash origin" in r.getMessage() for r in caplog.records)
-    # ...and the row the user reads no longer attributes it to the folder's age.
+    # ...and the row the user reads does not attribute it to the folder's age.
     (row,) = list_trashed_albums(
         tmp_path / "trash", origins_dir=_origins(tmp_path), music_dir=str(tmp_path / "music")
     )
-    assert row.restore_note is not None
-    assert "failed to write" in row.restore_note
-    assert "server log" in row.restore_note
+    assert row.restore_note == "Origin unknown. Re-imported under your naming rules."
+    assert row.trashed_at is None
 
 
 # ----- an origin is a PATH, and the sinks assume it -----
@@ -2137,7 +2188,7 @@ def test_a_dangling_symlink_at_the_origin_keeps_the_files_in_trash(tmp_path: Pat
     used to say a "folder exists again with anything in it", which for this
     shape is false twice — nothing is in it and it is not a folder — and sent
     the user to clear a path ``ls`` shows as broken. It now says something is at
-    the original path again, which is true here too; ``SettingsTrashPage``
+    the original path, which is true here too; ``SettingsTrashPage``
     carries the same sentence and the reasoning.
 
     The premise is asserted on :func:`occupied` itself rather than on ``exists``

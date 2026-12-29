@@ -993,10 +993,77 @@ describe("the results", () => {
     expect(screen.queryByText(NO_FOLDER)).not.toBeInTheDocument();
     // The same element, so the line holds its place and its answer is said.
     expect(screen.getByText("Looking for more files…")).toBe(line);
+    // The failure's words hold its height while the read runs, outside the
+    // status and unseen. jsdom lays nothing out: these are tripwires, and the
+    // browser at 320 and 375 px is the oracle.
+    const cell = line.parentElement;
+    if (cell === null) throw new Error("no cell");
+    expect(cell).toHaveAttribute("data-held", NO_FOLDER);
+    expect(cell).toHaveClass(
+      "grid",
+      "after:invisible",
+      "after:col-start-1",
+      "after:row-start-1",
+      "after:content-[attr(data-held)]",
+    );
+    expect(line).toHaveClass("col-start-1", "row-start-1");
     release();
     expect(await screen.findByText(NO_FOLDER)).toBe(line);
+    // Let go with the answer, which sets its own height.
+    expect(cell).not.toHaveAttribute("data-held");
     expect(calls.folder).toHaveLength(2);
     expect(screen.getByRole("checkbox", { name: "a.mp3" })).toHaveAttribute("aria-checked", "true");
+  });
+
+  test("a folder never read, or read for the first time, holds no space for a failure", async () => {
+    const { held, release } = gate();
+    serve({ people: [person("barkbork")] });
+    server.use(
+      http.post(FOLDER, async () => {
+        await held;
+        return HttpResponse.json({ path: XMAS, files: [] });
+      }),
+    );
+    const user = await searchFor("tino");
+    const read = await screen.findByRole("button", { name: "Search for additional files in this folder" });
+    const line = within(card("barkbork")).getByRole("status");
+    expect(line).toBeEmptyDOMElement();
+    // Out of the flow, so the column's gap is not added for it either.
+    expect(line.parentElement).toHaveClass("sr-only");
+
+    await user.click(read);
+    expect(await screen.findByText("Looking for more files…")).toBe(line);
+    expect(line.parentElement).not.toHaveClass("sr-only");
+    expect(line.parentElement).toHaveAttribute("data-held", "");
+    release();
+    expect(await screen.findByText("No other files in this folder.")).toBe(line);
+  });
+
+  test("a long folder path can break after each backslash, in a card and in Downloads, and reads as plain text", async () => {
+    const path = String.raw`music\Progressive_Metal.FLAC\Opeth\Blackwater Park (2001)\CD 01`;
+    serve({
+      people: [person("barkbork", { folders: [{ path, files: [file("a.mp3")] }] })],
+      lists: [
+        {
+          people: [{ username: "zed", folders: [{ path, files: [transfer("b.mp3", "downloading")] }] }],
+          active: false,
+        },
+      ],
+    });
+    await searchFor("tino");
+    const heading = await screen.findByRole("heading", { level: 3, name: path });
+    const row = await screen.findByRole("button", { name: path });
+    for (const place of [heading, row]) {
+      expect(place.textContent).toBe(path);
+      // Isolated as a stranger's text, a word longer than the line still splits.
+      const name = place.querySelector("bdi");
+      expect(name).toHaveClass("min-w-0", "wrap-anywhere");
+      expect(name?.querySelectorAll("wbr")).toHaveLength(4);
+      expect(name?.querySelector("wbr")?.previousSibling?.textContent).toBe("music\\");
+    }
+    expect(screen.getByRole("table", { name: path })).toBeInTheDocument();
+    expect(screen.getByRole("progressbar", { name: `${path} progress` })).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: `Every file in ${path}` })).toBeInTheDocument();
   });
 
   test("a folder read a proxy answers with a bare 502 reads as the same quiet line", async () => {

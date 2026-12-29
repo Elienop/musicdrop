@@ -72,8 +72,9 @@ whatever takes that name next — and two mechanisms narrow it:
   that check. That is the whole of what it covers. An entry that reaches
   ``trash_dir`` by ANOTHER route — a hand copy, a restored backup, a sync
   client writing into the volume — asks the allocator nothing, so it can land
-  on a name whose record outlived its entry and inherit it: the listing offers
-  "Exact restore" to a stranger's origin and Restore renames the folder there.
+  on a name whose record outlived its entry and inherit it: the listing shows
+  the stranger's trashed time, offers "Exact restore" to its origin, and Restore
+  renames the folder there.
   Nothing here detects that today; it is a stated residual, not a closed hazard.
 * **The record names its own entry.** ``name`` is in the payload and
   :func:`read_trash_origin` refuses a record whose ``name`` is not the entry it
@@ -253,19 +254,17 @@ class TrashOrigin:
     is one this app wrote on the ``/data`` side, and what the parse defends
     against is a truncated write, a hand edit, or a payload from another version.
 
-    The payload's ``trashed_at`` is deliberately NOT a field here. It was: read
-    back, type-checked, carried through every caller, and never consulted by
-    anything. Surfacing it ("trashed 3 days ago" beside the origin) would be a
-    contract change and a UI change; validating a value nobody reads is code that
-    only looks like it does something. It is still WRITTEN, because the record is
-    a file a human opens and because the file's own mtime is not a dependable
-    substitute — a backup restore, a ``cp`` without ``-p`` or an rsync rewrites
-    it — so keeping the time in the payload means a later decision to show it has
-    no data gap to apologise for.
+    ``trashed_at`` is what the Trash page shows and orders by, as an aware UTC
+    instant. ``None`` when the payload's value is not one (:func:`_trashed_at`):
+    a bad time costs the row its time and nothing else, because where the folder
+    came from is still known. The record file's own mtime is not a substitute —
+    a backup restore, a ``cp`` without ``-p`` or an rsync rewrites it — so no
+    time is made up from it.
     """
 
     origin: str
     moved: MovedShape
+    trashed_at: datetime | None
 
 
 def origin_file(origins_dir: Path, entry_name: str) -> Path:
@@ -593,13 +592,13 @@ def write_trash_origin(
     outcome than the unrecoverable-but-completed delete it replaces. Both callers
     drop library rows on the very next line.
     """
-    # ``trashed_at`` has no reader by design — see :class:`TrashOrigin`. Do not
-    # "clean it up" as unused; do not add a reader without deciding what shows it.
+    # ``trashed_at`` is read back for the Trash listing (:class:`TrashOrigin`). It
+    # must carry its offset: :func:`_trashed_at` drops a time without one.
     #
-    # ``name`` is the opposite: it is written to be READ BACK and compared. The
-    # key is a filename and :func:`origin_file` truncates a long one, so two
-    # different entry names can be handed the same file; carrying the name INSIDE
-    # the payload is what lets the reader tell whose record it is holding.
+    # ``name`` is written to be read back and compared. The key is a filename and
+    # :func:`origin_file` truncates a long one, so two different entry names can be
+    # handed the same file; carrying the name INSIDE the payload is what lets the
+    # reader tell whose record it is holding.
     payload = {
         "schema": _SCHEMA,
         "trashed_at": datetime.now(UTC).isoformat(),
@@ -1030,7 +1029,27 @@ def _parse(raw: object) -> TrashOrigin | None:
         moved = "files"
     else:
         return None
-    return TrashOrigin(origin=os.path.normpath(origin), moved=moved)
+    return TrashOrigin(
+        origin=os.path.normpath(origin), moved=moved, trashed_at=_trashed_at(raw.get("trashed_at"))
+    )
+
+
+def _trashed_at(raw: object) -> datetime | None:
+    """The payload's ``trashed_at`` as an aware UTC instant, or ``None``.
+
+    Never a reason to refuse the record: the caller keeps the origin either way.
+    A time with NO offset is dropped rather than read as UTC — the writer always
+    stamps one, a browser would read it in its own zone, and Python will not
+    order it against an aware one, so a single such record would fail the list.
+    """
+    if not isinstance(raw, str):
+        return None
+    try:
+        stamped = datetime.fromisoformat(raw)
+        return None if stamped.tzinfo is None else stamped.astimezone(UTC)
+    except (ValueError, OverflowError):
+        # OverflowError: year 1 or 9999 with an offset that leaves the range.
+        return None
 
 
 def delete_trash_origin(origins_dir: Path, entry_name: str) -> None:
@@ -1322,8 +1341,8 @@ def move_back_target(record: TrashOrigin | None, *, music_dir: str) -> Path | No
     **It survives the move to a trusted store on CONTRACT grounds, not
     threat-model ones.** ``trash_manage._restore_fields`` turns this exact answer
     into ``_OUTSIDE_LIBRARY_NOTE``, so deleting the containment test would start
-    offering a ``move_back`` on rows that today say "the folder this came from is
-    not inside the current music library" — a change to ``restore_mode`` and
+    offering a ``move_back`` on rows that today say "Its old folder is outside the
+    library now" — a change to ``restore_mode`` and
     ``restore_note`` on the wire. The ``origin == root`` refusal is load-bearing
     for a different reason: a corrupt or empty origin resolving to the music root
     would hand ``move_no_merge`` the library itself.

@@ -26,6 +26,7 @@ import {
   unwiredContainerQueries,
 } from "@/test/containerQuery";
 import { renderWithProviders } from "@/test/render";
+import { pickOption } from "@/test/select";
 import { server } from "@/test/msw-server";
 
 const CANDIDATE_URL = `${window.location.origin}/api/import/job-1/albums/1`;
@@ -358,7 +359,7 @@ describe("ImportCandidatePage", () => {
     // Two classes, and neither works alone here. This h1 is a flex ITEM of a
     // row, so its default `min-width: auto` floors it at the longest
     // unbreakable token; `overflow-wrap` picks where lines break but does not
-    // lower that floor (SettingsTrashPage.tsx:209-211 writes the rule out).
+    // lower that floor (SettingsTrashPage's `RestoreOutlook` says why).
     // Measured at 360px with a 30-character artist and a 45-character album:
     // 371px of document scroll with neither, 371px with `break-words` alone,
     // and 0 with both. AlbumDetailPage's h1 needs only `break-words` because it
@@ -574,7 +575,11 @@ describe("ImportCandidatePage", () => {
       ),
     ).toBeInTheDocument();
 
-    await user.selectOptions(screen.getByLabelText(/candidate release/i), "1");
+    await pickOption(
+      screen.getByRole("combobox", { name: "Other candidates (2)" }),
+      "71% · MusicBrainz · 2008 reissue",
+      user,
+    );
 
     // The header %, album, and tracklist now reflect the SELECTED release.
     expect(
@@ -631,7 +636,11 @@ describe("ImportCandidatePage", () => {
     renderAt();
 
     await screen.findByRole("heading", { name: /Radiohead - OK Computer$/i });
-    await user.selectOptions(screen.getByLabelText(/candidate release/i), "1");
+    await pickOption(
+      screen.getByRole("combobox", { name: "Other candidates (2)" }),
+      "71% · MusicBrainz · 2008 reissue",
+      user,
+    );
 
     // (b) the legacy note explains the fallback (role=status).
     const note = await screen.findByText(/Showing the top match/i);
@@ -665,9 +674,10 @@ describe("ImportCandidatePage", () => {
     const user = userEvent.setup();
     renderAt();
 
-    await user.selectOptions(
-      await screen.findByLabelText(/candidate release/i),
-      "1",
+    await pickOption(
+      await screen.findByRole("combobox", { name: "Other candidates (2)" }),
+      "71% · MusicBrainz · 2008 reissue",
+      user,
     );
     await user.click(screen.getByRole("button", { name: /^Apply/i }));
     await waitFor(() =>
@@ -1853,6 +1863,7 @@ describe("ImportCandidatePage — the next question after Apply", () => {
       expect(screen.getByRole("button", { name: /^Skip/i })).toBeDisabled();
       expect(screen.getByRole("button", { name: /use as-is/i })).toBeDisabled();
       expect(screen.getByRole("button", { name: /rescan folder/i })).toBeDisabled();
+      expect(screen.getByRole("combobox", { name: /^other candidates/i })).toBeDisabled();
       expect(reviewRenders).toBe(0);
 
       // The bound is five ticks of the active-import poll (1s), so the

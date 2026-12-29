@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import stat
 import threading
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -24,7 +26,7 @@ from app.beets.trash_manage import (
     resolve_trash_child,
     restore_album,
 )
-from app.beets.trash_origins import read_trash_origin, write_trash_origin
+from app.beets.trash_origins import origin_file, read_trash_origin, write_trash_origin
 from tests.conftest import build_library, library_with_no_rows, origins_for, protected_for
 
 SAMPLE = Path(__file__).parent / "fixtures" / "silent.flac"
@@ -219,6 +221,53 @@ def test_list_keeps_same_tagged_siblings_distinct(tmp_path: Path) -> None:
     )
     assert {a.folder for a in albums} == {"Dreams", "Dreams (1)"}
     assert all(a.folder != "." for a in albums)
+
+
+def test_list_is_newest_first_with_untimed_rows_last(tmp_path: Path) -> None:
+    """Newest first; ties and rows with no time stay A-Z by artist, then album.
+
+    Both producers are in the list (tagged folders and an audio-free husk), so
+    the order is over the whole page. The two same-artist pairs were created in
+    OPPOSITE album orders, so neither the disk's order nor its reverse (tmpfs
+    lists newest first) can pass for the A-Z.
+    """
+    trash, origins = tmp_path / "trash", origins_for(tmp_path / "trash")
+    tagged = {
+        "1 newest": ("Yello", "Stella"),
+        "2 tie": ("Zebra", "One"),
+        "3 tie": ("Moby", "Play"),
+        "5 untimed": ("Blur", "Parklife"),
+        "6 untimed": ("Yes", "Close to the Edge"),
+        "7 untimed": ("Blur", "Leisure"),
+        "8 untimed": ("Yes", "Fragile"),
+    }
+    for folder, (artist, album) in tagged.items():
+        _tagged_flac(trash / folder / "01 a.flac", artist=artist, album=album, title="a", track=1)
+    (trash / "4 oldest husk").mkdir()
+    times = {
+        "1 newest": datetime(2026, 9, 3, tzinfo=UTC),
+        "2 tie": datetime(2026, 9, 2, tzinfo=UTC),
+        "3 tie": datetime(2026, 9, 2, tzinfo=UTC),
+        "4 oldest husk": datetime(2026, 9, 1, tzinfo=UTC),
+    }
+    for folder, when in times.items():
+        write_trash_origin(origins, folder, origin=f"/music/{folder}", moved="folder")
+        record = origin_file(origins, folder)
+        payload = json.loads(record.read_text(encoding="ascii"))
+        record.write_text(json.dumps(payload | {"trashed_at": when.isoformat()}), encoding="ascii")
+
+    rows = list_trashed_albums(trash, origins_dir=origins, music_dir="/music")
+
+    assert [(row.folder, row.trashed_at) for row in rows] == [
+        ("1 newest", times["1 newest"]),
+        ("3 tie", times["3 tie"]),
+        ("2 tie", times["2 tie"]),
+        ("4 oldest husk", times["4 oldest husk"]),
+        ("7 untimed", None),
+        ("5 untimed", None),
+        ("6 untimed", None),
+        ("8 untimed", None),
+    ]
 
 
 def test_list_missing_dir_is_empty(tmp_path: Path) -> None:

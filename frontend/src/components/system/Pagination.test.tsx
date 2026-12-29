@@ -16,6 +16,7 @@ import {
   PageSizeSelect,
   Pagination,
 } from "@/components/system/Pagination";
+import { pickOption } from "@/test/select";
 
 /** Mimics a real caller (BrowsePage) whose onOffsetChange synchronously
  * flips `busy` true in the same state update that applies the new offset —
@@ -670,27 +671,25 @@ describe("Pagination compact variant", () => {
 });
 
 describe("PageSizeSelect", () => {
-  it("renders every size option labelled 'N per page'", () => {
+  it("renders every size option labelled 'N per page'", async () => {
     render(<PageSizeSelect value={48} onChange={() => {}} />);
     const select = screen.getByRole("combobox", { name: "Results per page" });
-    expect(select).toHaveValue("48");
-    expect(
-      screen.getByRole("option", { name: "48 per page" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("option", { name: "96 per page" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("option", { name: "192 per page" }),
-    ).toBeInTheDocument();
+    expect(select).toHaveTextContent("48 per page");
+    await userEvent.click(select);
+    const options = await screen.findAllByRole("option");
+    expect(options.map((o) => o.textContent)).toEqual([
+      "48 per page",
+      "96 per page",
+      "192 per page",
+    ]);
   });
 
-  it("emits the chosen size as a number", () => {
+  it("emits the chosen size as a number", async () => {
     const onChange = vi.fn();
     render(<PageSizeSelect value={48} onChange={onChange} />);
-    fireEvent.change(
+    await pickOption(
       screen.getByRole("combobox", { name: "Results per page" }),
-      { target: { value: "96" } },
+      "96 per page",
     );
     expect(onChange).toHaveBeenCalledWith(96);
   });

@@ -652,14 +652,21 @@ entry carries a dated correction block where the pass changed it._
    outcomes, plus a readable log. Depends on the done-row dismiss under Open bugs, which is the
    small half of the same complaint.
 
-10. **Replace the six native `<select>`s with the shadcn Select** (owner, 2026-09-19, on the
-    candidate page: *"the check button is blue as well"* — the native dropdown's checked mark and
-    focus tint are the browser's blue, not the app's tokens; the two native checkboxes on the same
-    screens were swapped for the shadcn Checkbox on `feat/import-keep-downloads`). No Select
-    primitive is installed yet (`frontend/src/components/ui/` has no `select.tsx`;
-    `components.json` exists, so `npx shadcn add select`). Sites: `CandidateReview.tsx`,
-    `BankSection.tsx` (two), `BrowsePage.tsx`, `Pagination.tsx`, `PlexSettingsPanel.tsx`. One pass,
-    all six, so the family stays one shape; the Pagination one is the only page-size control.
+10. ~~**Replace the six native `<select>`s with the shadcn Select**~~ — **BUILT 2026-12-29 on
+    `feat/small-and-visible`** (owner, 2026-09-19, on the candidate page: *"the check button is
+    blue as well"*). All six sites (`CandidateReview.tsx`, `BankSection.tsx` twice,
+    `BrowsePage.tsx`, `Pagination.tsx`, `PlexSettingsPanel.tsx`) go through one wrapper,
+    `frontend/src/components/system/OptionSelect.tsx`, over the new
+    `frontend/src/components/ui/select.tsx`; the check mark and focus ring are the app's
+    colours. Radix reads the value `""` as "nothing chosen", so the wrapper passes each
+    option's position, not its value. No native `<select>` is left in `frontend/src`.
+    Differences from the native control, by design of the primitive: the open list is a popup
+    as wide as its longest option (the candidate list measured 673 px under a 448 px trigger;
+    at 320 px its options wrap inside the screen), the Browse, Review and page-size triggers
+    have fixed widths, and clicking a field's label opens its list until the trigger has
+    been pressed with a mouse; after that the label only focuses it (Radix's own
+    `pointerType` check in `SelectTrigger`). The Review page's two filters share a wrapper
+    so a narrow row wraps them as a pair.
 
 11. **Release notes owed for the beets 2.14 port** (`fix/beets-2.14`, 2026-09-23; the pin is now
     `beets==2.14.*`). **Shipped as v0.52.1** (#230, 2026-09-24). The short form of these notes is
@@ -732,42 +739,28 @@ entry carries a dated correction block where the pass changed it._
     - Reports: `docs/superpowers/reports/2026-09-24-startup/task-startup-report.md` and
       `docs/superpowers/reports/2026-09-24-bank-sqlite/task-writer-report.md` (gitignored, local).
 
-14. **Trash rows: show when each was trashed, newest first, and shorten their sentences**
-    (owner, 2026-09-24: record now, build later). Raised while deciding whether five Trash rows
-    on the NAS were safe to empty: two copies of one album sat there, with nothing saying which
-    went first. Then: *"also the sentences are too long for those rows"*.
-    - **The data already exists.** `write_trash_origin` writes `trashed_at` (UTC ISO 8601) into
-      every origin record since #208 (`app/beets/trash_origins.py:605`). It has no reader on
-      purpose (`TrashOrigin` docstring, `:256`), so a row with a record already has its time.
-      Rows trashed before #208, or whose record is unusable, have none.
-    - **Format (owner):** date and time through the app's existing `formatTimestamp`
-      (`frontend/src/lib/format.ts:70`), in the reader's zone: "Trashed Sep 24, 2026, 4:18 PM".
-      It goes on the row's meta line, or on its own line when the row has none (artist art, an
-      audio-free folder).
-    - **Order (owner):** newest first, with rows that have no time last. Today the list sorts
-      A–Z by artist, then album (`app/beets/trash_manage.py:321`).
-    - Contract change: a new `TrashedAlbum` field, so the OpenAPI dump and `gen:api` both
-      regenerate. Engine: beets has no Trash; this is MusicDrop's own record.
-    - A malformed `trashed_at` reads as no time, typed the way `read_trash_origin` types every
-      field it keeps. Not decided: the order among rows with no time (today's A–Z is the obvious
-      default).
-    - **Shorter sentences.** The run-in labels stay ("Exact restore.", "Approximate restore.",
-      "Files moved aside.", "Can't be restored."); the sentence after each becomes one short
-      line (the *app text is short* ruling: headline plus one line). Proposed, for the owner to
-      approve when this is built:
-
-      | Where | Today (words) | Proposed |
-      |---|---|---|
-      | `_MOVED_ITEMS_NOTE` (`app/beets/trash_manage.py:155`) | 28 | "Re-imported under your naming rules." |
-      | `_NO_RECORD_NOTE` (`:139`) | 51 | "Origin unknown. Re-imported under your naming rules." |
-      | `_OUTSIDE_LIBRARY_NOTE` (`:178`) | 28 | "Its old folder is outside the library now. Re-imported under your naming rules." |
-      | `_MOVED_ASIDE_NOTE` (`:172`) | 31 | "Not an album. Copy a file back by hand to use it." |
-      | `_SYMLINKED_ENTRY_NOTE` (`:229`) | 77 | "A link; its files were never moved. Empty all removes only the link." |
-      | No readable tags, exact row (`SettingsTrashPage.tsx:341`) | 19 | "No readable audio tags." |
-      | No readable tags, other rows (`:342`) | 14 | "No readable audio tags. Empty is permanent." |
-      | Restore refused, path taken (`:158`) | 25 | "Something is at the original path. Clear it, then retry." |
-
-      Whole-string test pins and the page test's copy of `_MOVED_ASIDE_NOTE` change with them.
+14. ~~**Trash rows: show when each was trashed, newest first, and shorten their sentences**~~ —
+    **BUILT 2026-12-29 on `feat/small-and-visible`** (owner, 2026-09-24: record now, build
+    later; *"also the sentences are too long for those rows"*).
+    - **Time.** `TrashedAlbum.trashed_at` (UTC, nullable) is read from the origin record
+      `write_trash_origin` already wrote (`app/beets/trash_origins.py`, `_trashed_at`). The row
+      shows "Trashed Sep 24, 2026, 4:18 PM" through `formatTimestamp`, in the reader's zone:
+      at the end of the meta line when the row's text column is 24rem or wider, on its own
+      line below that, and alone under the title when the row has no meta. A row with no
+      usable record, a link row, and a malformed or offset-less time show nothing.
+    - **Order.** The backend lists newest first, rows with no time last, ties and untimed rows
+      A-Z by artist then album (`app/beets/trash_manage.py`). The page does not sort.
+    - **Sentences**, as built: "Re-imported under your naming rules." · "Origin unknown.
+      Re-imported under your naming rules." · "Its old folder is outside the library now.
+      Re-imported under your naming rules." · "Not an album. Copy a file back by hand to use
+      it." · "A link; its files were never moved. Empty all removes only the link." · "No
+      readable audio tags." (exact row) · "No readable audio tags. Empty is permanent." (other
+      rows) · "Something is at the original path. Clear it, then retry."
+    - **What the short sentences no longer say** (README still does): which of the three
+      reasons made a restore approximate, the pointer to the server log for a failed or
+      unusable record, and that Restore "may still work" on a row with no readable tags.
+      Read alone, the link row's "Empty all removes only the link" is about that entry; Empty
+      all still deletes every other row.
 
 The 40 banked #143 Plex review Minors stay fully adjudicated (2026-08-25, every item
 re-verified against v0.44.0): 12 shipped as the triage fix slice (see Recently shipped), 12
@@ -1025,10 +1018,13 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
       (slskd keeps a hidden list in page state, `SearchDetail.jsx:47,93`), the free-slot dot,
       folding one folder, and slskd's filter-box syntax (`lib/searches.js`
       `parseFiltersFromString`). Each is a new mechanism; ask the owner before building.
-    - **Long folder paths break mid-word**, in the result cards and in the Downloads list
-      (whose folder names are full paths since the final seats). Names joined by `_` or `.`
-      are one word to `wrap-anywhere`; a `<wbr>` after each `\` would break them at folders.
-      `breakablePath` (`frontend/src/pages/album/AlbumDetailPage.tsx:374`) is the precedent.
+    - ~~**Long folder paths break mid-word**~~ **CLOSED 2026-12-29** on
+      `feat/small-and-visible`: the result cards and the Downloads list break after each `\`
+      through `BreakablePath` (`frontend/src/components/system/BreakablePath.tsx`, moved from
+      the album page). A folder name with spaces can still break at a space; keeping names
+      whole would need `inline-block`, which adds spaces to the accessible name in Chrome.
+      Same branch: the "couldn't get more" line under a card holds its height while a retry
+      reads, so the card no longer shifts by a line on a phone.
     - **`MAX_DOWNLOAD_FILES` is a hand copy of the backend's 1000.** `frontend/openapi.json`
       carries `maxItems: 1000`; a parity assertion like `gateExemptions.test.ts:9` would pin it.
     - **Search answers stay in the tab's memory for the session** (`gcTime: Infinity`, so Back
@@ -1074,11 +1070,12 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
         `DownloadService.cs:424`, `:548-558`, not run): a file the other person has not queued
         within 3 minutes, mainly when `transfers.download.slots` is set (the owner's slskd does
         not set it, read 2026-12-29). Such a folder reads "Cancelled" and goes behind Show more
-        like one cancelled by hand; slskd's reply does not tell the two apart. Keeping every
-        cancelled folder on screen is one condition in `arrangeDownloads`: the owner's call.
+        like one cancelled by hand; slskd's reply does not tell the two apart. Owner,
+        2026-12-29: *"cancelled stay behind show more"*. Settled; not a defect.
       - *The "opened folder stays" rule goes past the owner's three rulings* (code seat): it
         is what the `next` arithmetic in `arrangeDownloads` exists for. Kept so a folder being
-        read does not vanish when another finishes; told to the owner, theirs to drop.
+        read does not vanish when another finishes. Owner, 2026-12-29: *"keep the opened folder
+        rule"*. Settled.
     - **Person and folder names in the Downloads list keep the same weight** (both `text-sm
       font-medium`): owner, 2026-12-15, *"name and folder name same weight i think that is
       proper"*. Settled; not a defect.
@@ -1346,7 +1343,7 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
 - **Medium: on a phone the ALBUM page's track table scrolls sideways too** (2026-12-08, UI/UX
   seat on `fix/playlist-phone-track-rows`, measured in Orca at 375 px). Same cause as the
   playlist list fixed there: `truncate` cannot narrow an auto-layout column
-  (`AlbumDetailPage.tsx:440,442`).
+  (the track title and artist spans in `AlbumDetailPage.tsx`).
   The table has six columns (#, Title, Format, Length, Lyrics, Add to playlist). Measured: 341 px
   in a 327 px area on a short album (14 px of sideways scroll), 621 px on a long-title album (294
   px; its Add to playlist control ends 286 px past the edge). Needs a layout choice first.
@@ -1525,7 +1522,8 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   `test_protected_trees.py::test_a_library_moved_in_after_the_walk_is_still_refused[all|one]`,
   where a Trash delete racing the library being moved in answers 500 "Directory not empty"
   (`app/api/trash.py:324-325`) instead of the 503 refusal (the library survives only because
-  `rmdir` refuses a non-empty folder; `trash_manage.py:1701`, `:1810`, `:1817`), and
+  `rmdir` refuses a non-empty folder; the `os.rmdir` calls in `trash_manage.py`'s
+  `_directory` and `_remove_checked_entry`), and
   `test_playlists_atomic.py::test_a_write_that_swept_still_publishes_through_the_same_dir_fd`
   (its own `os.listdir(fd)`; the production write does publish). Why btrfs does this is
   unconfirmed against kernel source. The seat's suggested fix: list through a fresh handle. Search
@@ -1999,8 +1997,8 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     its 1 px caret, and neither it nor the Effective config editor has an accessible name. The
     conflict panes have both since round 18.
   - Paths wrap two ways: `break-all` (the Beets page's config path, `PlexSettingsPanel`) splits
-    mid-name, while `breakablePath` (`AlbumDetailPage.tsx`) breaks after each `/`. Sharing the
-    helper is the consistent fix.
+    mid-name, while `BreakablePath` (`components/system/BreakablePath.tsx`) breaks after each
+    `/`. Using it there is the consistent fix.
   - The diff box's rounded corners clip the focused pane's square ring corners.
   - No test covers Naming's reset of a Save failure when a custom rule or replace row is edited
     (`updateCustom`, `updateReplace`); only the base fields are pinned. Predates the branch.
@@ -2150,7 +2148,7 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   padding comes out of the content. It is that pair PLUS `md:w-61` (15.25rem = `w-60` + the 4px),
   so the fixed width pays for the padding: `pl-1` moves the CLIP 4px left, `-ml-1` gives the 4px
   back to the layout, the width keeps the content box at 224px. The rail is
-  `BrowsePage.tsx:364` on the branch (`:346` below was its line when this was found).
+  the `md:w-61` element in `BrowsePage.tsx` (`:346` below was its line when this was found).
   Re-swept 320→1920 in steps of 8 with a real 15px scrollbar, against the same sweep on the
   merge base: the facet label's box, the legends, the album grid's box and grid-template, the
   rail's vertical scrolling, the rail's content width and the absence of any horizontal
@@ -3227,7 +3225,8 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   restores formats the listing cannot read (`.tak`/`.ra`/`.dff`, truncated files), so the
   first fix (disable Restore) was itself a new data-loss path and was reverted the same
   day. Shipped shape: the zero-track row keeps Restore enabled and explains the
-  uncertainty ("MusicDrop couldn't read audio tags here — Restore may still work"), wired
+  uncertainty ("MusicDrop couldn't read audio tags here — Restore may still work"; reworded
+  2026-12-29 to "No readable audio tags. Empty is permanent."), wired
   to the button via `aria-describedby`; a genuinely media-free folder still reports
   `could_not_restore` and Empty remains its only exit. Follow-up, recorded as its own
   entry below: record the origin at trash time so a true move-back restore becomes
@@ -3379,8 +3378,8 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   both sides would close that and break a legitimate symlinked-subtree layout in the same
   stroke, so the check answers "is this still my library", not "is this safe". It survives
   the move to a trusted store on CONTRACT grounds rather than threat-model ones: deleting it
-  would start offering a `move_back` on rows that today carry the "not inside the current
-  music library" note, which is a wire change. (The 2026-08-31 audit note this replaces —
+  would start offering a `move_back` on rows that today carry the "Its old folder is outside
+  the library now." note, which is a wire change. (The 2026-08-31 audit note this replaces —
   about a `chmod 444` plant in the MUSIC library winning against the app's failed overwrite —
   is moot: there is no plantable filename left. It is kept in the git history, not here.)
 
@@ -3421,8 +3420,8 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   The page header no longer promises "puts one back as-is", which was only ever true
   for some rows. (Corrected: an earlier draft of this note, and the backend comment it came
   from, claimed the UI disables Restore at `track_count == 0`. It does not and must not —
-  `SettingsTrashPage.tsx` shows a "may still work" hint precisely because 0 means "no readable
-  tags", not "no music". That 0-track hint is now re-worded rather than stacked on an exact
+  `SettingsTrashPage.tsx` shows a "may still work" hint (since 2026-12-29: "No readable audio
+  tags.") precisely because 0 means "no readable tags", not "no music". That 0-track hint is now re-worded rather than stacked on an exact
   row, where it would have contradicted the promise one line above it. It is suppressed on a
   `"refused"` row and nowhere else, and it keys on the REFUSAL rather than on the count.
   Every refused row MusicDrop itself creates is 0-track — it trashes an album's own FOLDER
@@ -4994,7 +4993,7 @@ the condition it names has changed.
   A record stores the folder's absolute path at trash time (`trash._record_origin`), and
   `trash_origins.move_back_target` tests containment lexically against the current music root, so
   after a `directory:` move those rows lose their move-back and restore by re-import, with the
-  "not inside the current music library" note. Library item paths follow `directory:` (beets
+  "Its old folder is outside the library now." note. Library item paths follow `directory:` (beets
   stores them relative). The slskd inbox ledger (`acquisition/ledger.py`) also keys on absolute
   paths, but on the INBOX folder's path: `seen` matches `str(folder)`, so it follows
   `MUSICDROP_INBOX_DIR`, not `directory:`, and changing that mount makes earlier drops read as
@@ -5522,6 +5521,40 @@ the condition it names has changed.
 
 ## Deferred minors (cosmetic / self-healing — carried from earlier waves)
 
+### From the review seats on `feat/small-and-visible` (2026-12-29)
+
+Recorded, not built. None is a regression unless it says so.
+
+- **The open dropdown list has no accessible name.** Radix sets none
+  (`@radix-ui/react-select` 2.4.1, `dist/index.mjs:515`); the trigger's name is read before
+  the list opens. Naming it is a new mechanism.
+- **The highlighted option is 1.19:1 against the list** (WCAG 1.4.11 asks 3:1) and is the
+  list's only focus cue. It is shadcn's default and matches `dropdown-menu.tsx`; change both
+  or neither. A design call for the owner.
+- **`OptionSelect` inside a `<form>` could jump to the first option:** Radix's hidden native
+  select can report `""`, and `Number("")` is 0. Read from source, not run; none of the six
+  sites is in a form.
+- **A value that is not among the options leaves the trigger blank,** where the native
+  select showed the first option. No lasting way to reach it was found at the six sites.
+- **Every Trash row's Restore button is named just "Restore",** while Empty names its album.
+  Predates the branch.
+- **A link row that points at ANOTHER Trash entry:** "its files were never moved. Empty all
+  removes only the link" is false there, since Empty all also deletes the entry the link
+  points at (as its own row). The old long sentence made the same claim. The old sentence's
+  advice to import the folder the link points at is no longer on the row; README has it.
+- **Two texts say an album whose own folder is a link is trashed as a link**
+  (`trash_manage.py`, the comment above `_SYMLINKED_ENTRY_NOTE`; README "Can't be
+  restored"). The security seat measured `trash_album` moving the files and leaving an
+  ordinary folder: the function, not the whole delete route. Check the route, then describe
+  such rows as old or placed by hand.
+- **Two untimed Trash rows with the same artist and album** fall back to disk-walk order, as
+  before the branch.
+- **Long hostile Soulseek paths cost more to draw** with a `<wbr>` after each `\`: 1,000
+  worst-case folders went from 65 to 242 ms in the security seat's server-side render;
+  ordinary paths are unchanged. A cap would be a new mechanism.
+- **Could not confirm:** whether a screen reader pauses at a `<wbr>` in a folder path; the
+  Plex settings dropdown in a browser (no Plex on the scratch server).
+
 ### Seen on a scratch server (2026-12-08)
 
 - **A playlist's cover collage shows broken-image glyphs for albums with no cover.** Each tile
@@ -5657,7 +5690,8 @@ these are what was left, with the measurement that produced each.
   PR #227 browser pass). The trigger's accessible name is "Empty <album>", Empty all's dialog says
   "Empty the whole Trash?" / "Empty all", and Restore's refusal says "Empty removes it", while the
   row's `ConfirmAction` in `SettingsTrashPage.tsx` is titled "Delete permanently?" with a "Delete"
-  button. One verb for one action; wording only.
+  button. One verb for one action; wording only. (Since 2026-12-29, `feat/small-and-visible`,
+  the dialog's body names its entry and when it was trashed; the verb is what is left.)
 
 - **A confirm dialog's focused control drops focus to `<body>` when it is disabled while
   pending.** (Family trait, read by the UX seat 2026-09-12; Chromium blurs a focused control on

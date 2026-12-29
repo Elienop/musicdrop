@@ -3,11 +3,11 @@ import { RECOMMENDATION_LABEL } from "@/api/useImport";
 import {
   Add,
   Edit as EditIcon,
-  Expand,
   External,
   Missing,
 } from "@/components/icons";
 import { CoverArt } from "@/components/system/CoverArt";
+import { OptionSelect } from "@/components/system/OptionSelect";
 import { SectionLabel } from "@/components/system/SectionLabel";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
@@ -140,7 +140,7 @@ function MatchHeader({
         {/* Both classes, and neither is enough alone — this heading is a flex
             ITEM of the row above, unlike AlbumDetailPage's h1, which does the
             job with `break-words` in normal flow. `min-w-0` is the rule
-            SettingsTrashPage.tsx:209-211 writes out: the item's default
+            SettingsTrashPage's `RestoreOutlook` writes out: the item's default
             `min-width: auto` floors it at the longest unbreakable token, and
             `overflow-wrap` chooses where lines break without lowering that
             floor. Measured at 360px with a 30-character artist and a
@@ -211,10 +211,17 @@ function cleanDisambiguation(value: string | null | undefined): string | null {
   return parts.length > 0 ? parts.join(", ") : null;
 }
 
+/** A candidate as one line of the switcher: % + source + disambiguation. */
+function candidateLabel(opt: Candidate["options"][number]): string {
+  const segments = [`${Math.round(opt.confidence)}%`, opt.data_source ?? "?"];
+  const disambig = cleanDisambiguation(opt.disambiguation);
+  if (disambig) segments.push(disambig);
+  return segments.join(" · ");
+}
+
 /** Pick a different ranked release. Selecting one both re-pins what Apply
  * imports AND re-renders the whole preview above for that release (via
- * `resolveSelected`). A native <select> styled as a control — the option text
- * carries % + source + disambiguation. */
+ * `resolveSelected`). */
 function CandidateSwitcher({
   options,
   selected,
@@ -229,29 +236,16 @@ function CandidateSwitcher({
   return (
     <label className="flex flex-col gap-1.5">
       <span className="text-sm font-medium">Other candidates ({options.length})</span>
-      <div className="relative w-full max-w-md">
-        <select
-          value={selected}
-          onChange={(e) => onSelect(Number(e.target.value))}
-          disabled={disabled}
-          aria-label="Candidate release"
-          className="border-input bg-background focus-visible:border-ring focus-visible:ring-ring/70 h-9 w-full appearance-none rounded-md border px-3 py-2 pr-9 text-sm shadow-xs focus-visible:ring-[3px] focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50"
-        >
-          {options.map((opt) => {
-            const disambig = cleanDisambiguation(opt.disambiguation);
-            return (
-              <option key={opt.index} value={opt.index}>
-                {Math.round(opt.confidence)}% · {opt.data_source ?? "?"}
-                {disambig ? ` · ${disambig}` : ""}
-              </option>
-            );
-          })}
-        </select>
-        <Expand
-          className="text-muted-foreground pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2"
-          aria-hidden="true"
-        />
-      </div>
+      <OptionSelect
+        className="w-full max-w-md"
+        options={options.map((opt) => ({
+          value: opt.index,
+          label: candidateLabel(opt),
+        }))}
+        value={selected}
+        onChange={onSelect}
+        disabled={disabled}
+      />
     </label>
   );
 }

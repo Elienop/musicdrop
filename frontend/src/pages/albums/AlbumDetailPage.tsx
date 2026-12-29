@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useParams } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 
@@ -22,6 +22,7 @@ import {
 } from "@/components/icons";
 import { AddToPlaylistMenu } from "@/components/playlists/AddToPlaylistMenu";
 import { ReorganizeControl } from "@/components/reorganize/ReorganizeControl";
+import { BreakablePath } from "@/components/system/BreakablePath";
 import { CoverArt } from "@/components/system/CoverArt";
 import { IconAction } from "@/components/system/IconAction";
 import { SectionLabel } from "@/components/system/SectionLabel";
@@ -366,25 +367,6 @@ function AlbumDetailView({ album }: Readonly<{ album: AlbumDetail }>) {
   );
 }
 
-/** A path with a `<wbr>` after each separator that has a component before it,
- * so a line breaks after a `/` rather than mid-component, and the root slash
- * is never stranded at a line end. Adds no text, so `textContent` is the raw
- * path. Split on the string, not a lookbehind: Vite's default target promises
- * Safari 16.0-16.3, which cannot parse one. */
-function breakablePath(path: string) {
-  const parts = path.split("/");
-  return parts.map((part, i) => {
-    const last = i === parts.length - 1;
-    const segment = last ? part : `${part}/`;
-    return (
-      <Fragment key={`${i}:${part}`}>
-        {segment}
-        {!last && segment !== "/" && <wbr />}
-      </Fragment>
-    );
-  });
-}
-
 /** Where some of the album's files are, when the backend reports a folder
  * outside the library. Not `StatusBanner`: that primitive maps every tone to a
  * live-region role, and this text is present at load and never changes. The
@@ -406,7 +388,7 @@ function OutsideLibraryNotice({
       <span className="min-w-0">
         Some files are in{" "}
         <span className="text-foreground font-mono break-words">
-          {breakablePath(outside.folder)}
+          <BreakablePath path={outside.folder} />
         </span>
         , outside your library folder.
         {outside.holds_every_track &&

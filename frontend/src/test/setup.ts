@@ -52,6 +52,18 @@ class NoopResizeObserver {
 }
 vi.stubGlobal("ResizeObserver", NoopResizeObserver);
 
+// jsdom has no pointer capture and no `Element.scrollIntoView`. Radix Select
+// calls both without checking: `hasPointerCapture` on every press of a trigger,
+// `scrollIntoView` on the option it focuses as the list opens. "Not captured"
+// is the true answer here, so its `releasePointerCapture` call never runs.
+// Guarded: eslint.config.test.ts runs in the node environment, with no DOM.
+if (globalThis.Element !== undefined) {
+  Element.prototype.hasPointerCapture = () => false;
+  Element.prototype.scrollIntoView = () => {
+    /* no layout engine to scroll */
+  };
+}
+
 // jsdom has no EventSource. The app's useEventStream opens one at the shell, so
 // every App-rendering test needs a stand-in. A no-op class is enough here; the
 // dedicated useEventStream test installs its own capturing mock.

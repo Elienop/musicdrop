@@ -7,6 +7,7 @@ import {
   useSoulseekDownloads,
 } from "@/api/useSoulseek";
 import { Expand } from "@/components/icons";
+import { BreakablePath } from "@/components/system/BreakablePath";
 import { ErrorState } from "@/components/system/ErrorState";
 import { PageSkeleton } from "@/components/system/PageSkeleton";
 import { SectionLabel } from "@/components/system/SectionLabel";
@@ -200,7 +201,11 @@ function FolderRow({
             className={cn("size-4 transition-transform", !open && "-rotate-90")}
           />
         </span>
-        <bdi className="min-w-0 wrap-anywhere">{name}</bdi>
+        {/* Breaks after a `\` or at a space; mid-word only when the word is
+            longer than the line. */}
+        <bdi className="min-w-0 wrap-anywhere">
+          <BreakablePath path={name} separator={"\\"} />
+        </bdi>
       </button>
       <p className="text-muted-foreground pl-6 text-xs tabular-nums">
         {/* The folder's word is its live region: a change (Queued →

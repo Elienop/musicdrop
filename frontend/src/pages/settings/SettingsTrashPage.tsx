@@ -23,7 +23,7 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import { plural } from "@/lib/format";
+import { formatTimestamp, plural } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 /** Settings → Trash: list deleted albums, restore one — exactly where it came
@@ -111,6 +111,7 @@ export function SettingsTrashPage() {
         />
       ) : (
         <ul className="border-border divide-border flex flex-col divide-y rounded-xl border">
+          {/* In the order the API sent (newest first); never sorted here. */}
           {albums.map((album) => (
             <TrashRow key={album.folder} album={album} />
           ))}
@@ -129,33 +130,16 @@ function restoreResultMessage(result: RestoreResult): string {
     return "Already in your library; not restored";
   }
   if (result.reason === "origin_occupied") {
-    // A move-back that refused rather than merging: something is at the origin
-    // again, so nothing moved. Say where the files ARE (still in Trash, so the
-    // row and its Restore are unchanged) and the one thing that unblocks it —
-    // the path itself is named on the row's own "Goes back to" line.
+    // A move-back that refused rather than merging: nothing moved, the row and
+    // its Restore are unchanged, and the path is on its "Goes back to" line.
     //
-    // "something is at ... again" is the widest true description of the
-    // occupant, and it has to be: the backend answers this ONE reason for a
-    // non-empty folder, a plain FILE, a symlink that RESOLVES (even one
-    // pointing at an empty directory), anything it cannot read, AND a DANGLING
-    // link. That last shape is not what `trash_manage._occupied` calls
-    // occupied — its `exists` follows the link and reads the path as absent, so
-    // the pre-check passes and it is the MOVE that refuses (`os.rename` answers
-    // ENOTDIR, the cross-device copy branch EEXIST; both measured 2026-09-02),
-    // normalised to this same reason. So the sentence must not promise a
-    // "folder" with something "in" it: for a broken link nothing is in it and
-    // it is not a folder, and the user was being sent to clear a folder that
-    // `ls` shows as a dead link. Matched word-for-word by `RestoreResult`'s
-    // description and by README, so a user grepping what they saw on screen
-    // finds the explanation.
-    //
-    // Said as a statement about THIS refusal, not as a rule about every
-    // occupant, because one thing at the origin does NOT refuse: an EMPTY
-    // leftover folder, which `_occupied` calls free and `_move_no_merge`
-    // replaces — how a pruning beets or a half-finished sync leaves the path.
-    // A "Restore is refused while anything is there" frame would claim that one
-    // too, and it is exactly the case the user never sees this message for.
-    return "Restore stopped because something is at its original path again; nothing moved and the files are still in Trash. Clear that path, then try again.";
+    // "Something", never "a folder with something in it": the backend answers
+    // this ONE reason for a non-empty folder, a file, a symlink, anything it
+    // cannot read, and a DANGLING link, which `ls` shows as a dead link. (An
+    // EMPTY leftover folder is not refused; the move replaces it.) README and
+    // `RestoreResult`'s description use the same words, so a user searching for
+    // what they saw on screen finds the explanation.
+    return "Something is at the original path. Clear it, then retry.";
   }
   return "Couldn’t restore";
 }
@@ -175,7 +159,7 @@ const OUTLOOK_LABEL: Record<
  *
  * `move_back` is a promise about WHERE (its own folder, named); `import` hands
  * over the backend's own sentence for why that is not on offer — three
- * distinct ones (`_NO_RECORD_NOTE` / `_SHARED_FOLDER_NOTE` /
+ * distinct ones (`_NO_RECORD_NOTE` / `_MOVED_ITEMS_NOTE` /
  * `_OUTSIDE_LIBRARY_NOTE`), so this must render whatever arrives rather than
  * branch on which. Those three are not the whole count: `trash_manage`
  * `_restore_fields` has FIVE ways a row loses its move-back, and two of them
@@ -266,7 +250,7 @@ function TrashRow({ album }: Readonly<{ album: TrashedAlbum }>) {
 
   // 0 tracks = "nothing here produced a readable media Item", NOT "no audio"
   // (trash_manage.py) — beets' importer reads more than Item.from_path, so a
-  // 0-track folder can still restore. Explain the uncertainty; never disable.
+  // 0-track folder can still restore. Say the tags were unreadable; never disable.
   const exact = album.restore_mode === "move_back";
   // The ONE value that takes a control away, and it takes BOTH: the entry is a
   // symlink, so `resolve_trash_child` sends the per-row Restore and the per-row
@@ -274,12 +258,10 @@ function TrashRow({ album }: Readonly<{ album: TrashedAlbum }>) {
   // Leaving them live offers two buttons whose only reachable outcome is an
   // error. `Empty all` is untouched — it is the one route that clears this row.
   const refused = album.restore_mode === "refused";
-  // `!refused` stands on its own, and not on a track count: the hedge below
-  // hints at a Restore this row does not have. "Restore may still work; Empty
-  // removes it permanently" would be two promises under two disabled buttons,
-  // and it names the WRONG CAUSE for this row — nothing under the link was
-  // unreadable, because nothing under it was read. Dropped rather than
-  // reworded; the backend's note above already says where the files are.
+  // `!refused` stands on its own, and not on a track count: the no-tags line
+  // below would warn about an Empty this row has disabled, and it names the
+  // WRONG CAUSE — nothing under the link was unreadable, because nothing under
+  // it was read. The backend's note above already says where the files are.
   //
   // Every symlinked entry MusicDrop itself creates is also a 0-track row (it
   // trashes an album's own FOLDER, and os.walk does not follow the link), so
@@ -293,8 +275,8 @@ function TrashRow({ album }: Readonly<{ album: TrashedAlbum }>) {
   // The second mode that takes a control away, and it takes ONE: the entry
   // holds loose files MusicDrop moved aside (a replaced artist-poster, a reset
   // portrait), which `restore_album` declines to import — so no Restore is
-  // rendered, while Empty reaches the entry and works. The hedge goes with the
-  // button it hedges about.
+  // rendered, while Empty reaches the entry and works. No no-tags line either:
+  // these files are not an album, so missing audio tags explain nothing.
   const byHand = album.restore_mode === "by_hand";
   const noTracks = album.track_count === 0 && !refused && !byHand;
   // Both null = nothing was read from tags, so the folder IS the row's name. An
@@ -312,11 +294,15 @@ function TrashRow({ album }: Readonly<{ album: TrashedAlbum }>) {
   const subtitle = meta || (album.album === null ? null : album.folder);
   const reasonId = useId();
   const outlookId = useId();
+  const warnsAboutEmpty = noTracks && !exact;
+  let emptyDescribedBy: string | undefined;
+  if (refused || byHand) emptyDescribedBy = outlookId;
+  else if (warnsAboutEmpty) emptyDescribedBy = reasonId;
 
   // Row layout: `flex-wrap` + a 16rem basis on the text column, NOT `flex-1`
-  // (whose basis is 0). The outlook line can carry a three-sentence note, and
-  // squeezed into the ~200px left beside the two actions on a phone it wrapped
-  // to nine lines. Below the basis the actions take their own row and the text
+  // (whose basis is 0). The outlook line can carry a note and a path, and
+  // squeezed into the ~200px left beside the two actions on a phone it wraps
+  // to many lines. Below the basis the actions take their own row and the text
   // gets the full width; above it nothing wraps, and since the text column is
   // the ONLY growable child it still ends up exactly as wide as `flex-1` made
   // it — desktop is unchanged.
@@ -324,22 +310,43 @@ function TrashRow({ album }: Readonly<{ album: TrashedAlbum }>) {
     <li className="flex flex-wrap items-center gap-3 px-4 py-3">
       <div className="flex min-w-0 grow basis-64 flex-col">
         <span className="truncate text-sm font-medium">{title}</span>
-        {subtitle && (
-          <span className="text-muted-foreground truncate text-xs">
-            {subtitle}
-          </span>
+        {/* The time ends the meta line when the text column is wide enough for
+          * both (24rem), and drops to its own line below that. It is never
+          * inside the truncating span: that one cuts from its end, so on a
+          * phone the time is what would go. */}
+        {(subtitle || album.trashed_at) && (
+          <div className="@container">
+            <div className="text-muted-foreground flex flex-col text-xs @sm:flex-row">
+              {subtitle && <span className="truncate">{subtitle}</span>}
+              {album.trashed_at && (
+                <span className="shrink-0">
+                  {subtitle && (
+                    // `whitespace-pre`: a flex item drops its leading space.
+                    <span
+                      aria-hidden="true"
+                      className="hidden whitespace-pre @sm:inline"
+                    >
+                      {" · "}
+                    </span>
+                  )}
+                  Trashed{" "}
+                  <time dateTime={album.trashed_at}>
+                    {formatTimestamp(album.trashed_at)}
+                  </time>
+                </span>
+              )}
+            </div>
+          </div>
         )}
         <div className="mt-1 flex flex-col gap-1">
           <RestoreOutlook album={album} id={outlookId} />
           {noTracks && (
             <span id={reasonId} className="text-muted-foreground text-xs">
-              {exact
-                ? // The husk this feature exists for: an audio-free folder WITH a
-                  // record is moved back whole, so the old "may still work" hedge
-                  // would now contradict the exact promise one line above. What is
-                  // left to explain is the empty meta line, not the outcome.
-                  "MusicDrop couldn’t read audio tags here — that’s why there are no track details, not a sign Restore won’t work."
-                : "MusicDrop couldn’t read audio tags here — Restore may still work; Empty removes it permanently."}
+              {/* An exact row goes back whole whatever its tags say, so there
+                * the line only explains the missing track details. */}
+              {warnsAboutEmpty
+                ? "No readable audio tags. Empty is permanent."
+                : "No readable audio tags."}
             </span>
           )}
           {result && (
@@ -408,9 +415,11 @@ function TrashRow({ album }: Readonly<{ album: TrashedAlbum }>) {
       )}
       <ConfirmAction
         trigger={
-          // Described on the refused and moved-aside rows: elsewhere the
-          // outlook line is about Restore, and pointing Empty at "Goes back to
-          // /music/…" would describe this button with another button's promise.
+          // Described by the outlook line on the refused and moved-aside rows
+          // only: elsewhere that line is about Restore, and pointing Empty at
+          // "Goes back to /music/…" would describe this button with another
+          // button's promise. (A no-tags row that warns "Empty is permanent." is
+          // described by that line instead: `emptyDescribedBy`.)
           // On those two the line is about the ENTRY — on a moved-aside row it
           // is the only control left, so the note would otherwise reach nobody
           // through the accessibility tree. Disabled here
@@ -421,19 +430,17 @@ function TrashRow({ album }: Readonly<{ album: TrashedAlbum }>) {
           <IconAction
             label={`Empty ${album.album ?? album.folder}`}
             disabled={refused}
-            aria-describedby={refused || byHand ? outlookId : undefined}
+            aria-describedby={emptyDescribedBy}
           >
             <Remove weight="thin" className="size-10" aria-hidden="true" />
           </IconAction>
         }
         title="Delete permanently?"
-        // "these files", not "this album’s files", for an entry that is not an
-        // album: the row above it says so, and the confirm has to agree.
-        body={
-          byHand
-            ? "Permanently deletes these files from Trash. This can’t be undone."
-            : "Permanently deletes this album’s files from Trash. This can’t be undone."
-        }
+        // Named as the row names it, time included: two copies of one album
+        // differ only by their time, and a new entry moves every row down one.
+        body={`Permanently deletes “${title}”${
+          album.trashed_at ? ` (trashed ${formatTimestamp(album.trashed_at)})` : ""
+        } from Trash. This can’t be undone.`}
         confirmLabel="Delete"
         pending={empty.isPending}
         error={empty.isError ? empty.error.message : null}
@@ -469,7 +476,11 @@ function ConfirmAction({
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
-          <AlertDialogDescription>{body}</AlertDialogDescription>
+          {/* `wrap-anywhere`: the body can hold a folder name, and one with no
+            * space to break at would push the dialog wider than a phone. */}
+          <AlertDialogDescription className="wrap-anywhere">
+            {body}
+          </AlertDialogDescription>
         </AlertDialogHeader>
         {error && (
           <p className="text-destructive text-sm" role="alert">

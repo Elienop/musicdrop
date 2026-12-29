@@ -12,6 +12,7 @@ import {
   unwiredContainerQueries,
 } from "@/test/containerQuery";
 import { renderWithProviders } from "@/test/render";
+import { pickOption } from "@/test/select";
 import { server } from "@/test/msw-server";
 
 // Spy on navigation while keeping the real MemoryRouter (the render harness
@@ -1172,9 +1173,9 @@ describe("ReviewPage", () => {
     );
     renderWithProviders(<ReviewPage />, { route: "/review?bank_offset=48" });
     await screen.findByRole("region", { name: /waiting for review/i });
-    await userEvent.selectOptions(
+    await pickOption(
       screen.getByLabelText(/filter by reason/i),
-      "needs_dup_resolution",
+      "Already in library",
     );
     // The request carries the reason and pagination has reset to the first page.
     await waitFor(() => expect(reasons).toContain("needs_dup_resolution"));
@@ -1275,7 +1276,7 @@ describe("ReviewPage", () => {
     );
     renderWithProviders(<ReviewPage />);
     await screen.findByRole("region", { name: /waiting for review/i });
-    await userEvent.selectOptions(screen.getByLabelText(/filter by status/i), "failed");
+    await pickOption(screen.getByLabelText(/filter by status/i), "Failed");
     await waitFor(() =>
       expect(queries).toContainEqual({ status: "failed", view: null }),
     );
@@ -1297,9 +1298,11 @@ describe("ReviewPage", () => {
     await screen.findByRole("region", { name: /waiting for review/i });
     expect(queries[0]).toEqual({ status: null, view: "active" });
     // The default option is selected — resolved rows are out of the default view.
-    expect(screen.getByLabelText(/filter by status/i)).toHaveValue("");
+    const status = screen.getByLabelText(/filter by status/i);
+    expect(status).toHaveTextContent("Needs attention");
+    await userEvent.click(status);
     expect(
-      screen.getByRole("option", { name: /needs attention/i, selected: true }),
+      await screen.findByRole("option", { name: /needs attention/i, selected: true }),
     ).toBeInTheDocument();
   });
 
@@ -1316,7 +1319,7 @@ describe("ReviewPage", () => {
     );
     renderWithProviders(<ReviewPage />);
     await screen.findByRole("region", { name: /waiting for review/i });
-    await userEvent.selectOptions(screen.getByLabelText(/filter by status/i), "all");
+    await pickOption(screen.getByLabelText(/filter by status/i), "All");
     await waitFor(() => expect(queries).toContainEqual({ status: null, view: null }));
   });
 
@@ -1342,7 +1345,7 @@ describe("ReviewPage", () => {
       screen.queryByRole("region", { name: /waiting for review/i }),
     ).not.toBeInTheDocument();
     expect(queries[0]).toEqual({ status: null, view: null });
-    expect(screen.getByLabelText(/filter by status/i)).toHaveValue("all");
+    expect(screen.getByLabelText(/filter by status/i)).toHaveTextContent("All");
   });
 
   test("a specific status filter renames the section to that status", async () => {

@@ -16,11 +16,14 @@ import {
   Albums,
   Browse,
   Close,
-  Expand,
   MusicFallback,
 } from "@/components/icons";
 import { EmptyState } from "@/components/system/EmptyState";
 import { ErrorState } from "@/components/system/ErrorState";
+import {
+  OptionSelect,
+  type SelectOption,
+} from "@/components/system/OptionSelect";
 import { PageBody, PageHeader } from "@/components/system/PageHeader";
 import { PageSkeleton } from "@/components/system/PageSkeleton";
 import {
@@ -47,6 +50,11 @@ const FACET_FIELDS = [
   { param: "tracks", facetKey: "tracks", label: "Tracks" },
 ] as const;
 const FACET_PREVIEW_COUNT = 8;
+
+const SORT_CHOICES: readonly SelectOption<BrowseSort>[] = [
+  { value: "artist", label: "A-Z (artist)" },
+  { value: "added", label: "Recently added" },
+];
 
 type FacetParam = (typeof FACET_FIELDS)[number]["param"];
 
@@ -407,26 +415,17 @@ export function BrowsePage() {
                 </span>
               )}
             </div>
-            <div className="ml-auto flex shrink-0 items-center gap-2">
-              {/* Same caret anatomy as PageSizeSelect: the UA arrow sits
-                  flush against the edge, so draw our own with real inset. */}
-              <span className="relative shrink-0">
-                <select
-                  aria-label="Sort albums"
-                  className="border-input bg-background focus-visible:border-ring focus-visible:ring-ring/70 h-8 appearance-none rounded-md border px-2 pr-7 text-sm shadow-xs focus-visible:ring-[3px] focus-visible:outline-none"
-                  value={sort}
-                  onChange={(e) =>
-                    setSort(e.target.value === "added" ? "added" : "artist")
-                  }
-                >
-                  <option value="artist">A-Z (artist)</option>
-                  <option value="added">Recently added</option>
-                </select>
-                <Expand
-                  className="text-muted-foreground pointer-events-none absolute top-1/2 right-2 size-4 -translate-y-1/2"
-                  aria-hidden="true"
-                />
-              </span>
+            {/* Wraps: on a phone the sort and the pager are wider together than
+                the page, so the pager drops under the sort. */}
+            <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+              <OptionSelect
+                size="sm"
+                aria-label="Sort albums"
+                className="w-40"
+                options={SORT_CHOICES}
+                value={sort}
+                onChange={setSort}
+              />
               {total > pageSize && (
                 <Pagination
                   compact
