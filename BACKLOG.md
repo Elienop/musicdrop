@@ -6164,7 +6164,7 @@ Added by the 2026-08-28 sweeps:
 ## Recently shipped
 
 - **"Fetch from online sources" no longer deletes your own cover image
-  (`fix/fetch-cover-keeps-your-own-image`, 2026-12-29).** `fetch_cover_candidate`
+  (PR #300, `fix/fetch-cover-keeps-your-own-image`, 2026-12-29).** `fetch_cover_candidate`
   (`app/beets/cover.py`) removed any candidate found outside `directory:`, taking it for a
   download, but beets looks in the album's own folder first. Lost that way: the art of an album
   outside the library (also when over the size cap, with "no cover found" as the answer), a
