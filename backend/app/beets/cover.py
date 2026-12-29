@@ -23,6 +23,7 @@ import confuse
 from beets import logging as beets_logging
 from beets.library import Library
 from beets.ui import should_write
+from beets.util import artresizer, get_module_tempdir
 from beetsplug._utils import art
 from fastapi import Request
 
@@ -148,6 +149,8 @@ def _make_fetchart_plugin() -> Any:
 
 def fetch_cover_candidate(lib: Library, *, album_id: int) -> FetchedCover | None:
     """Fetch beets' best cover candidate for an album. Writes nothing to the library."""
+    from beetsplug import fetchart
+
     with lib.music_dir_context():
         album = lib.get_album(album_id)
         if album is None:
@@ -156,24 +159,31 @@ def fetch_cover_candidate(lib: Library, *, album_id: int) -> FetchedCover | None
         candidate = plugin.art_for_album(album, [album.filepath], local_only=False)
         if candidate is None:
             return None
-        path = os.fsdecode(candidate.path)
+        path = Path(os.fsdecode(candidate.path))
         source = str(getattr(candidate, "source_name", None) or "external source")
-        # Remote temp downloads get cleaned up; the album's own folder art does not.
-        libdir = os.path.abspath(os.fsdecode(lib.directory))
-        is_remote = not os.path.abspath(path).startswith(libdir + os.sep)
+        # Delete only what beets made for this fetch: a download (fetchart) or a
+        # resized copy (artresizer), each written straight into its module's temp
+        # folder. Anything else is the user's own file, inside the library or not:
+        # the album folder's art, or ``fetchart.fallback``. The source alone cannot
+        # tell, because a resized copy of the album's own art still says "filesystem".
+        is_temporary = path.parent in (
+            get_module_tempdir(fetchart.__name__),
+            get_module_tempdir(artresizer.__name__),
+        )
 
         def _cleanup() -> None:
-            if is_remote:
+            if is_temporary:
                 try:
                     os.unlink(path)
                 except OSError:
                     pass
 
-        # Cap before reading so a huge remote image is never materialized (DoS).
-        if os.path.getsize(path) > MAX_COVER_BYTES:
+        # Cap before reading so an oversize image is not read a second time. It does
+        # not bound memory: beets has already held the whole download while saving it.
+        if path.stat().st_size > MAX_COVER_BYTES:
             _cleanup()
             return None
-        data = Path(path).read_bytes()
+        data = path.read_bytes()
         _cleanup()
     mime = sniff_image_mime(data)
     if mime is None:

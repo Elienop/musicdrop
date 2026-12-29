@@ -4,9 +4,14 @@ from __future__ import annotations
 
 import logging
 import os
+import shutil
+import tempfile
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
 from pathlib import Path
 
+import beets
 import pytest
 from beets.library import Library
 from mediafile import MediaFile
@@ -164,25 +169,192 @@ def test_fetch_unknown_album(edit_lib: Library) -> None:
         fetch_cover_candidate(edit_lib, album_id=999999)
 
 
+@pytest.fixture
+def beets_tmp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A temp folder of this test's own, so what a fetch leaves behind can be listed."""
+    tmp = tmp_path / "tmp"
+    tmp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp))
+    return tmp
+
+
+def _files_under(folder: Path) -> list[Path]:
+    return [p for p in folder.rglob("*") if p.is_file()]
+
+
+def _move_album(lib: Library, folder: Path) -> int:
+    """Put the album's files in ``folder`` and point its rows there. Returns its id."""
+    aid = _album_id(lib)
+    album = lib.get_album(aid)
+    assert album is not None
+    folder.mkdir(parents=True)
+    for item in album.items():
+        moved = folder / os.path.basename(os.fsdecode(item.path))
+        shutil.move(os.fsdecode(item.path), moved)
+        item.path = os.fsencode(moved)
+        item.store()
+    return aid
+
+
+def _serve_download(monkeypatch: pytest.MonkeyPatch, lib: Library, body: bytes) -> None:
+    """Make fetchart's own ``cover_art_url`` source download ``body``, with no network."""
+    from beetsplug import fetchart
+
+    class _Response:
+        def __init__(self) -> None:
+            self.headers = {"Content-Type": "image/png"}
+
+        def iter_content(self, chunk_size: int) -> Iterator[bytes]:
+            return iter(lambda: stream.read(chunk_size), b"")
+
+        def close(self) -> None:
+            pass
+
+    stream = BytesIO(body)
+    monkeypatch.setattr(fetchart, "_logged_get", lambda *_args, **_kwargs: _Response())
+    beets.config["fetchart"]["sources"].set(["cover_art_url"])
+    album = lib.get_album(_album_id(lib))
+    assert album is not None
+    album["cover_art_url"] = "https://covers.example/cover.png"
+    album.store()
+
+
+def test_fetch_keeps_the_art_of_an_album_outside_the_library(
+    edit_lib: Library, tmp_path: Path
+) -> None:
+    from app.beets.cover import fetch_cover_candidate
+
+    folder = tmp_path / "downloads" / "In Rainbows"
+    aid = _move_album(edit_lib, folder)
+    cover = folder / "cover.png"
+    cover.write_bytes(PNG.read_bytes())
+
+    fetched = fetch_cover_candidate(edit_lib, album_id=aid)
+
+    assert fetched is not None
+    assert fetched.source == "filesystem"
+    assert cover.read_bytes() == PNG.read_bytes()
+
+
+def test_fetch_keeps_an_oversize_local_image(edit_lib: Library, tmp_path: Path) -> None:
+    """Over the cap reads as "no cover found"; the user's file stays."""
+    from app.beets import cover as cover_mod
+
+    folder = tmp_path / "downloads" / "In Rainbows"
+    aid = _move_album(edit_lib, folder)
+    cover = folder / "cover.png"
+    size = cover_mod.MAX_COVER_BYTES + 1
+    cover.write_bytes(PNG.read_bytes().ljust(size, b"\x00"))
+    beets.config["fetchart"]["sources"].set(["filesystem"])
+
+    assert cover_mod.fetch_cover_candidate(edit_lib, album_id=aid) is None
+    assert cover.stat().st_size == size
+
+
+def test_fetch_keeps_the_fallback_image(edit_lib: Library, tmp_path: Path) -> None:
+    """``fetchart.fallback`` is one file shared by every album without art."""
+    from app.beets.cover import fetch_cover_candidate
+
+    fallback = tmp_path / "no-cover.png"
+    fallback.write_bytes(PNG.read_bytes())
+    beets.config["fetchart"]["fallback"].set(str(fallback))
+
+    fetched = fetch_cover_candidate(edit_lib, album_id=_album_id(edit_lib))
+
+    assert fetched is not None
+    assert fetched.image_bytes == PNG.read_bytes()
+    assert fallback.read_bytes() == PNG.read_bytes()
+
+
+def test_fetch_keeps_the_cover_when_directory_is_a_symlink(
+    edit_lib: Library, tmp_path: Path
+) -> None:
+    """``directory:`` names a symlink and the rows hold the real path."""
+    from app.beets.cover import fetch_cover_candidate
+    from tests.conftest import build_library
+
+    link = tmp_path / "linked-music"
+    link.symlink_to(tmp_path / "music", target_is_directory=True)
+    cover = tmp_path / "music" / "Radiohead" / "In Rainbows" / "cover.png"
+    cover.write_bytes(PNG.read_bytes())
+    lib = build_library(str(tmp_path / "linked.db"), str(link))
+    album = edit_lib.get_album(_album_id(edit_lib))
+    assert album is not None
+    items = list(album.items())
+    for item in items:
+        item.path = os.fsencode(cover.parent / os.path.basename(os.fsdecode(item.path)))
+        item.id = None
+    added = lib.add_album(items)
+    assert added.filepath == cover.parent  # the real spelling, not the link's
+
+    fetched = fetch_cover_candidate(lib, album_id=_require_id(added.id))
+
+    assert fetched is not None
+    assert cover.read_bytes() == PNG.read_bytes()
+
+
+def test_fetch_keeps_the_cover_of_an_album_under_tmp_beets(
+    edit_lib: Library, beets_tmp: Path
+) -> None:
+    """``/tmp/beets`` is a likely trial library; only the module folders in it are beets'."""
+    from app.beets.cover import fetch_cover_candidate
+
+    folder = beets_tmp / "beets" / "Radiohead" / "In Rainbows"
+    aid = _move_album(edit_lib, folder)
+    cover = folder / "cover.png"
+    cover.write_bytes(PNG.read_bytes())
+
+    assert fetch_cover_candidate(edit_lib, album_id=aid) is not None
+    assert cover.read_bytes() == PNG.read_bytes()
+
+
+def test_fetch_removes_its_download(
+    edit_lib: Library, beets_tmp: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.beets.cover import fetch_cover_candidate
+
+    _serve_download(monkeypatch, edit_lib, PNG.read_bytes())
+
+    fetched = fetch_cover_candidate(edit_lib, album_id=_album_id(edit_lib))
+
+    assert fetched is not None
+    assert fetched.source == "cover_art_url"
+    assert fetched.image_bytes == PNG.read_bytes()
+    assert _files_under(beets_tmp) == []
+
+
+def test_fetch_removes_the_resized_copy_of_local_art(
+    edit_lib: Library, tmp_path: Path, beets_tmp: Path
+) -> None:
+    """``fetchart.maxwidth`` makes a temporary copy, still labelled "filesystem"."""
+    from PIL import Image
+
+    from app.beets.cover import fetch_cover_candidate
+
+    cover = tmp_path / "music" / "Radiohead" / "In Rainbows" / "cover.png"
+    Image.new("RGB", (64, 64), "red").save(cover)
+    original = cover.read_bytes()
+    beets.config["fetchart"]["maxwidth"].set(16)
+
+    fetched = fetch_cover_candidate(edit_lib, album_id=_album_id(edit_lib))
+
+    assert fetched is not None
+    assert fetched.source == "filesystem"
+    assert Image.open(BytesIO(fetched.image_bytes)).width == 16
+    assert cover.read_bytes() == original
+    assert _files_under(beets_tmp) == []
+
+
 def test_fetch_none_when_candidate_oversize(
-    edit_lib: Library, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    edit_lib: Library, beets_tmp: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An oversize remote download is treated as 'no usable art' (DoS cap), not read."""
     from app.beets import cover as cover_mod
 
-    # A temp file just over the cap; outside the library dir (a remote download).
-    big = tmp_path / "huge.jpg"
-    big.write_bytes(b"\xff\xd8\xff" + b"\x00" * (cover_mod.MAX_COVER_BYTES + 1))
+    body = PNG.read_bytes().ljust(cover_mod.MAX_COVER_BYTES + 1, b"\x00")
+    _serve_download(monkeypatch, edit_lib, body)
+    monkeypatch.setattr(Path, "read_bytes", lambda _self: pytest.fail("read an oversize image"))
 
-    class _Candidate:
-        path = os.fsencode(str(big))
-        source_name = "external source"
-
-    class _StubPlugin:
-        def art_for_album(self, album: object, paths: object, local_only: bool = False) -> object:
-            return _Candidate()
-
-    monkeypatch.setattr(cover_mod, "_make_fetchart_plugin", lambda: _StubPlugin())
     assert cover_mod.fetch_cover_candidate(edit_lib, album_id=_album_id(edit_lib)) is None
-    # The oversize temp was cleaned up (treated as a remote download).
-    assert not big.exists()
+    # The oversize download was still cleaned up.
+    assert _files_under(beets_tmp) == []

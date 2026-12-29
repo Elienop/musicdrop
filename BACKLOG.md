@@ -807,22 +807,33 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
 - **What the beets 2.15 port leaves open (2026-12-29, from the writer and the two standing
   seats).** The port followed beets and added no mechanism; these are recorded, not built.
   One operator behind one password is the threat model for all of them.
-  - **Medium, older than the port: "Fetch from online sources" deletes your own cover image
-    when it is outside the music folder.** `app/beets/cover.py` (`fetch_cover_candidate`)
-    treats any candidate outside `directory:` as a temporary download and unlinks it, but
-    beets looks in the album's own folder first. Measured by both seats on 2.14.1 and
-    2.15.0: an album outside the library loses its `cover.jpg`, a `fetchart.fallback` image
-    is deleted, and so is the cover of an album whose `directory:` is a symlink. Engine:
-    beets cleans up by source, never by location (`beetsplug/fetchart.py`,
-    `LocalArtSource.cleanup` is a no-op), and keeps downloads and resized copies under its
-    own temp folder (`beets.util.get_module_tempdir`). `tests/test_cover_adapter.py` pins
-    the wrong rule (a stand-in download in an ordinary folder must be deleted). A corrected
-    line, next branch.
-  - **Low: with `fetchart.cover_format` set, the same fetch converts the library's cover.**
-    beets writes the converted image beside the original and removes the original
-    (`beets/util/artresizer.py`), so `cover.png` becomes `cover.jpg` while the album row
-    still names `cover.png`. Measured on both versions. Overriding `cover_format` for the
-    fetch stops it and makes a real download ignore the setting: the owner's call.
+  - **Medium: with `fetchart.cover_format` set, the same fetch rewrites your own image.**
+    beets converts beside the original and removes the original (`beets/util/artresizer.py`,
+    `reformat`) during the PREVIEW, and Cancel does not undo it. Measured on both image
+    backends and both beets versions, none of it new with the cover-delete fix: `JPEG` turns
+    `cover.png` into `cover.jpg` while the album row still names `cover.png`, so the app
+    shows no cover after Cancel; `jpeg`, `jpg` or `JPG` re-encodes a `cover.jpg` on every
+    press (Pillow: 168,550 to 63,803 bytes on the first); `PNG` overwrites a different
+    `cover.png` sitting beside `cover.jpg`; a PNG `fetchart.fallback` is renamed, after which
+    Fetch on any album without art raises `FileNotFoundError` (a 500). Albums outside the
+    library are hit the same way. Fix shape, measured by the security seat (2026-12-29): set
+    `cover_format` to none on the throwaway plugin in `_make_fetchart_plugin`, as it already
+    does for `auto`; all four stop and the cover tests pass. Its cost: a download then keeps
+    its own format. The owner's call.
+  - **Low: a cover fetch leaves beets' intermediate images in its temp folder.** Every
+    processing pass (`fetchart.maxwidth`, `max_filesize`, `deinterlace`) forgets the file
+    before it (`beetsplug/fetchart.py`, `Candidate.resize`): one file for a download with one
+    pass, two with two; the album's own art leaves one with two passes. Both image backends.
+    Measured on 2.15.0, the same before and after the cover-delete fix (the security seat ran
+    440 combinations: never more leftovers, fewer in 60 fetches). Best fixed upstream;
+    clearing the folder ourselves could delete a download another fetch or import is using.
+  - **Low: the cover size cap does not bound memory.** beets holds the whole download in
+    memory before it writes the file, so the cap in `fetch_cover_candidate` only stops the
+    image being read a second time. Measured: a 300 MiB image raised peak memory by about
+    600 MiB, and so did a 0.3 MB gzip body. beets has no limit during the download:
+    `max_filesize` is checked once the file is on disk, and its `stream=True` is lost
+    (`beetsplug/fetchart.py`, `_logged_get`). A real limit is a new mechanism. Reach: the
+    operator's own Fetch press against an art source that answers with such a body.
   - **Low, beets 2.15.0's bug: a refused Genius token raises `KeyError: 'meta'`.**
     `beetsplug/lyrics.py` reads `response["meta"]`, which Genius' refusal lacks, and beets'
     own `handle_request` catches only `RequestException`. Two ways in: the album lyrics job
@@ -6151,6 +6162,21 @@ Added by the 2026-08-28 sweeps:
   post-Apply hop change; this page was left as found. Same fix, one page.
 
 ## Recently shipped
+
+- **"Fetch from online sources" no longer deletes your own cover image
+  (PR #300, `fix/fetch-cover-keeps-your-own-image`, 2026-12-29).** `fetch_cover_candidate`
+  (`app/beets/cover.py`) removed any candidate found outside `directory:`, taking it for a
+  download, but beets looks in the album's own folder first. Lost that way: the art of an album
+  outside the library (also when over the size cap, with "no cover found" as the answer), a
+  `fetchart.fallback` image, and the covers of a library whose `directory:` is a symlink while
+  the albums' rows hold the real path.
+  Measured by both review seats of the beets 2.15 port, on 2.14.1 and 2.15.0. It now removes
+  only a file sitting directly in one of the two temp folders beets writes to during a fetch
+  (`beets.util.get_module_tempdir`, for `beetsplug.fetchart` and `beets.util.artresizer`), so
+  a download and a resized copy are still cleaned up and temp leftovers are unchanged (30
+  before-and-after combinations). With `fetchart.cover_format` set the fetch still rewrites
+  the image in place (see *Open bugs*). `tests/test_cover_adapter.py` had pinned the wrong rule with
+  a stand-in download in an ordinary folder; it now downloads through fetchart's own source.
 
 - **The Trash path resolves every link itself and refuses one whose target reaches into the
   music library; the Trash read routes ask the writes' question — PR #227, squash `0824d0a` =
