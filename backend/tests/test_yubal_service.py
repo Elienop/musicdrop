@@ -307,7 +307,7 @@ def test_an_unknown_status_fails_the_list_with_a_log_line(
     assert str(exc.value) == service.UNREADABLE
     (record,) = caplog.records
     assert record.levelno == logging.WARNING
-    assert record.exc_info is not None
+    assert isinstance(record.exc_info, tuple)
     assert "paused" in str(record.exc_info[1])
 
 

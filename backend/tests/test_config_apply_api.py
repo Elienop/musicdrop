@@ -722,7 +722,7 @@ def test_a_restore_that_fails_too_answers_the_500(
     assert [rec.getMessage() for rec in records] == [
         f"Apply could not put the old config back after: {cause}"
     ]
-    assert records[0].exc_info is not None
+    assert isinstance(records[0].exc_info, tuple)
     assert str(records[0].exc_info[1]) == "unable to open database file"
     old_db.rmdir()
     cfg.write_text(
