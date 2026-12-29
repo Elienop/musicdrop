@@ -178,7 +178,8 @@ def fetch_cover_candidate(lib: Library, *, album_id: int) -> FetchedCover | None
                 except OSError:
                     pass
 
-        # Cap before reading so a huge remote image is never materialized (DoS).
+        # Cap before reading so an oversize image is not read a second time. It does
+        # not bound memory: beets has already held the whole download while saving it.
         if path.stat().st_size > MAX_COVER_BYTES:
             _cleanup()
             return None
