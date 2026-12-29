@@ -661,8 +661,10 @@ entry carries a dated correction block where the pass changed it._
     colours. Radix reads the value `""` as "nothing chosen", so the wrapper passes each
     option's position, not its value. No native `<select>` is left in `frontend/src`.
     Differences from the native control, by design of the primitive: the open list is a popup
-    that can be about 2 px wider than its trigger, the triggers have fixed widths, and
-    clicking a field's label opens its list.
+    as wide as its longest option (the candidate list measured 673 px under a 448 px trigger;
+    at 320 px its options wrap inside the screen), the Browse, Review and page-size triggers
+    have fixed widths, and clicking a field's label opens its list. The Review page's two
+    filters share a wrapper so a narrow row wraps them as a pair.
 
 11. **Release notes owed for the beets 2.14 port** (`fix/beets-2.14`, 2026-09-23; the pin is now
     `beets==2.14.*`). **Shipped as v0.52.1** (#230, 2026-09-24). The short form of these notes is
@@ -735,42 +737,28 @@ entry carries a dated correction block where the pass changed it._
     - Reports: `docs/superpowers/reports/2026-09-24-startup/task-startup-report.md` and
       `docs/superpowers/reports/2026-09-24-bank-sqlite/task-writer-report.md` (gitignored, local).
 
-14. **Trash rows: show when each was trashed, newest first, and shorten their sentences**
-    (owner, 2026-09-24: record now, build later). Raised while deciding whether five Trash rows
-    on the NAS were safe to empty: two copies of one album sat there, with nothing saying which
-    went first. Then: *"also the sentences are too long for those rows"*.
-    - **The data already exists.** `write_trash_origin` writes `trashed_at` (UTC ISO 8601) into
-      every origin record since #208 (`app/beets/trash_origins.py:605`). It has no reader on
-      purpose (`TrashOrigin` docstring, `:256`), so a row with a record already has its time.
-      Rows trashed before #208, or whose record is unusable, have none.
-    - **Format (owner):** date and time through the app's existing `formatTimestamp`
-      (`frontend/src/lib/format.ts:70`), in the reader's zone: "Trashed Sep 24, 2026, 4:18 PM".
-      It goes on the row's meta line, or on its own line when the row has none (artist art, an
-      audio-free folder).
-    - **Order (owner):** newest first, with rows that have no time last. Today the list sorts
-      A–Z by artist, then album (`app/beets/trash_manage.py:321`).
-    - Contract change: a new `TrashedAlbum` field, so the OpenAPI dump and `gen:api` both
-      regenerate. Engine: beets has no Trash; this is MusicDrop's own record.
-    - A malformed `trashed_at` reads as no time, typed the way `read_trash_origin` types every
-      field it keeps. Not decided: the order among rows with no time (today's A–Z is the obvious
-      default).
-    - **Shorter sentences.** The run-in labels stay ("Exact restore.", "Approximate restore.",
-      "Files moved aside.", "Can't be restored."); the sentence after each becomes one short
-      line (the *app text is short* ruling: headline plus one line). Proposed, for the owner to
-      approve when this is built:
-
-      | Where | Today (words) | Proposed |
-      |---|---|---|
-      | `_MOVED_ITEMS_NOTE` (`app/beets/trash_manage.py:155`) | 28 | "Re-imported under your naming rules." |
-      | `_NO_RECORD_NOTE` (`:139`) | 51 | "Origin unknown. Re-imported under your naming rules." |
-      | `_OUTSIDE_LIBRARY_NOTE` (`:178`) | 28 | "Its old folder is outside the library now. Re-imported under your naming rules." |
-      | `_MOVED_ASIDE_NOTE` (`:172`) | 31 | "Not an album. Copy a file back by hand to use it." |
-      | `_SYMLINKED_ENTRY_NOTE` (`:229`) | 77 | "A link; its files were never moved. Empty all removes only the link." |
-      | No readable tags, exact row (`SettingsTrashPage.tsx:341`) | 19 | "No readable audio tags." |
-      | No readable tags, other rows (`:342`) | 14 | "No readable audio tags. Empty is permanent." |
-      | Restore refused, path taken (`:158`) | 25 | "Something is at the original path. Clear it, then retry." |
-
-      Whole-string test pins and the page test's copy of `_MOVED_ASIDE_NOTE` change with them.
+14. ~~**Trash rows: show when each was trashed, newest first, and shorten their sentences**~~ —
+    **BUILT 2026-12-29 on `feat/small-and-visible`** (owner, 2026-09-24: record now, build
+    later; *"also the sentences are too long for those rows"*).
+    - **Time.** `TrashedAlbum.trashed_at` (UTC, nullable) is read from the origin record
+      `write_trash_origin` already wrote (`app/beets/trash_origins.py`, `_trashed_at`). The row
+      shows "Trashed Sep 24, 2026, 4:18 PM" through `formatTimestamp`, in the reader's zone:
+      at the end of the meta line when the row's text column is 24rem or wider, on its own
+      line below that, and alone under the title when the row has no meta. A row with no
+      usable record, a link row, and a malformed or offset-less time show nothing.
+    - **Order.** The backend lists newest first, rows with no time last, ties and untimed rows
+      A-Z by artist then album (`app/beets/trash_manage.py`). The page does not sort.
+    - **Sentences**, as built: "Re-imported under your naming rules." · "Origin unknown.
+      Re-imported under your naming rules." · "Its old folder is outside the library now.
+      Re-imported under your naming rules." · "Not an album. Copy a file back by hand to use
+      it." · "A link; its files were never moved. Empty all removes only the link." · "No
+      readable audio tags." (exact row) · "No readable audio tags. Empty is permanent." (other
+      rows) · "Something is at the original path. Clear it, then retry."
+    - **What the short sentences no longer say** (README still does): which of the three
+      reasons made a restore approximate, the pointer to the server log for a failed or
+      unusable record, and that Restore "may still work" on a row with no readable tags.
+      Read alone, the link row's "Empty all removes only the link" is about that entry; Empty
+      all still deletes every other row.
 
 The 40 banked #143 Plex review Minors stay fully adjudicated (2026-08-25, every item
 re-verified against v0.44.0): 12 shipped as the triage fix slice (see Recently shipped), 12
@@ -3234,7 +3222,8 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   restores formats the listing cannot read (`.tak`/`.ra`/`.dff`, truncated files), so the
   first fix (disable Restore) was itself a new data-loss path and was reverted the same
   day. Shipped shape: the zero-track row keeps Restore enabled and explains the
-  uncertainty ("MusicDrop couldn't read audio tags here — Restore may still work"), wired
+  uncertainty ("MusicDrop couldn't read audio tags here — Restore may still work"; reworded
+  2026-12-29 to "No readable audio tags. Empty is permanent."), wired
   to the button via `aria-describedby`; a genuinely media-free folder still reports
   `could_not_restore` and Empty remains its only exit. Follow-up, recorded as its own
   entry below: record the origin at trash time so a true move-back restore becomes
@@ -3428,8 +3417,8 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   The page header no longer promises "puts one back as-is", which was only ever true
   for some rows. (Corrected: an earlier draft of this note, and the backend comment it came
   from, claimed the UI disables Restore at `track_count == 0`. It does not and must not —
-  `SettingsTrashPage.tsx` shows a "may still work" hint precisely because 0 means "no readable
-  tags", not "no music". That 0-track hint is now re-worded rather than stacked on an exact
+  `SettingsTrashPage.tsx` shows a "may still work" hint (since 2026-12-29: "No readable audio
+  tags.") precisely because 0 means "no readable tags", not "no music". That 0-track hint is now re-worded rather than stacked on an exact
   row, where it would have contradicted the promise one line above it. It is suppressed on a
   `"refused"` row and nowhere else, and it keys on the REFUSAL rather than on the count.
   Every refused row MusicDrop itself creates is 0-track — it trashes an album's own FOLDER
