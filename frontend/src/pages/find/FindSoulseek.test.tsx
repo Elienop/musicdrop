@@ -55,7 +55,16 @@ function person(username: string, overrides: Partial<Person> = {}): Person {
 }
 
 function transfer(name: string, state: Transfer["state"], overrides: Partial<Transfer> = {}): Transfer {
-  return { id: `${name}-id`, name, size: 1_000_000, state, percent: 0, speed: 0, ...overrides };
+  return {
+    id: `${name}-id`,
+    name,
+    size: 1_000_000,
+    state,
+    percent: 0,
+    speed: 0,
+    ended_at: null,
+    ...overrides,
+  };
 }
 
 /** Wait, in real time, inside `act`: for "nothing more happens" checks. */

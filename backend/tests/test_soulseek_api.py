@@ -385,7 +385,16 @@ def test_downloads_answers_the_list_and_whether_any_is_unfinished(
                             "state": "Queued, Remotely",
                             "percentComplete": 0,
                             "averageSpeed": 0,
-                        }
+                        },
+                        {
+                            "id": "2",
+                            "filename": "m\\b.flac",
+                            "size": 10,
+                            "state": "Completed, Succeeded",
+                            "percentComplete": 100,
+                            "averageSpeed": 0,
+                            "endedAt": "2026-12-15T10:00:13.1234567Z",
+                        },
                     ],
                 }
             ],
@@ -409,7 +418,17 @@ def test_downloads_answers_the_list_and_whether_any_is_unfinished(
                                 "state": "queued",
                                 "percent": 0.0,
                                 "speed": 0.0,
-                            }
+                                "ended_at": None,
+                            },
+                            {
+                                "id": "2",
+                                "name": "b.flac",
+                                "size": 10,
+                                "state": "done",
+                                "percent": 100.0,
+                                "speed": 0.0,
+                                "ended_at": "2026-12-15T10:00:13.1234567Z",
+                            },
                         ],
                     }
                 ],

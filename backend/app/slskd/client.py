@@ -108,7 +108,12 @@ class Directory(_SlskdModel):
 
 
 class Transfer(_SlskdModel):
-    """One transfer, with the progress numbers MusicDrop shows."""
+    """One transfer, with the progress numbers MusicDrop shows.
+
+    ``ended_at`` is UTC: 0.26.2 marks it so as it reads it back
+    (``TransfersDbContext.cs:84-86``), and leaves it out until it is set. Kept as
+    text, so a time in some other form cannot make the whole list unreadable.
+    """
 
     id: str
     filename: str
@@ -117,6 +122,7 @@ class Transfer(_SlskdModel):
     bytes_transferred: int = 0
     percent_complete: float = 0.0
     average_speed: float = 0.0
+    ended_at: str | None = None
 
 
 class TransferDirectory(_SlskdModel):

@@ -15,7 +15,16 @@ function transfer(
   state: SoulseekTransfer["state"],
   overrides: Partial<SoulseekTransfer> = {},
 ): SoulseekTransfer {
-  return { id: "x", name: "01.mp3", size: 1_000_000, state, percent: 0, speed: 0, ...overrides };
+  return {
+    id: "x",
+    name: "01.mp3",
+    size: 1_000_000,
+    state,
+    percent: 0,
+    speed: 0,
+    ended_at: null,
+    ...overrides,
+  };
 }
 
 test("a folder is named by the peer's full path, as slskd and the result cards show it", () => {
