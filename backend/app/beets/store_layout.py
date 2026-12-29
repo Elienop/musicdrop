@@ -352,7 +352,7 @@ def _walked_chain(source: str) -> tuple[_Rung, ...] | None:
     """:func:`_resolved_chain` of the folder beets will walk for ``source``.
 
     ``ImportSession`` maps beets' own ``normpath`` over every source
-    (``beets/importer/session.py:79``; ``beets/util/__init__.py:176-182``), which
+    (``beets/importer/session.py:79``; ``beets/util/__init__.py:181-195``), which
     collapses ``..`` LEXICALLY. So ``<media>/link/..`` resolves through the link
     to wherever it points, and beets walks ``<media>`` (security seat M-1).
     """
@@ -438,7 +438,7 @@ def import_source_refusal(
     Each protected folder is compared as resolved and as it arrives here
     (:func:`_spelled_chain`). That is a second spelling only for a folder that
     arrives as typed: ``directory:`` (beets keeps its spelling,
-    ``beets/library/library.py:80``), an absolute ``library:``, the image caches,
+    ``beets/library/library.py:96-100``), an absolute ``library:``, the image caches,
     the playlist exports, and a store set in the environment. The beets dir, a
     configured Trash or origin store, and every store defaulted under the beets
     dir arrive already resolved (``app/beets/setup.py:230``,
@@ -1704,7 +1704,7 @@ class _CandidateConfig(beets.IncludeLazyConfig):
 
     Constructing one touches no beets global — ``Configuration.__init__`` records
     three strings and calls ``RootView.__init__([])``, so every source it holds
-    is its own list (``confuse/core.py:504-537``).
+    is its own list (``confuse/core.py:519-552``).
     """
 
     def __init__(self, beets_dir: Path) -> None:
@@ -1925,7 +1925,7 @@ def effective_config_paths(document: Mapping[str, Any], beets_dir: Path) -> Effe
     """The ``directory:`` and ``library:`` beets would LOAD from ``document``.
 
     Not ``document["directory"]``: beets merges every ``include:`` file at
-    HIGHEST priority (``beets/__init__.py:29-38``, ``confuse/core.py:617``), so
+    HIGHEST priority (``beets/__init__.py:29-38``, ``confuse/core.py:632``), so
     an included ``directory:`` overrides the key the editor shows. Measured in
     the review round: a safe document with an include pointing the library at the
     Trash passed all three gates.

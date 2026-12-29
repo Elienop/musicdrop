@@ -205,7 +205,7 @@ def test_preview_strips_leading_separators_like_beets_destination(
     tmp_path: Path, template: str
 ) -> None:
     # beets 2.14.1 strips the separators that empty leading fields leave, after
-    # legalize (library/models.py:1294). The preview must too, or it shows
+    # legalize (library/models.py:1292). The preview must too, or it shows
     # ``/Album/…`` for a file beets writes to ``Album/…`` inside the library.
     import beets
 

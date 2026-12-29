@@ -181,7 +181,7 @@ def _live_state(client: TestClient, beets_library: LibraryHandle) -> _Before:
     """
     from app.main import app
 
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     beets_library.config_path.write_text(
         f"directory: {music}\n"
         "library: library.db\n"
@@ -319,13 +319,13 @@ def test_apply_of_a_config_whose_include_beets_would_skip_changes_nothing(
 ) -> None:
     """beets writes one stderr line for an include it cannot read and loads without it.
 
-    ``beets/__init__.py:37-38`` in the installed beets 2.14.0. Owner ruling
+    ``beets/__init__.py:37-38`` in the installed beets 2.15.0. Owner ruling
     2026-09-21: refuse, change nothing. The control is the same document with
     the include present, which Apply loads.
     """
     before = _live_state(client, beets_library)
     cfg = beets_library.config_path
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     overlay = beets_library.beets_dir / "overlay.yaml"
     cfg.write_text(
         f"directory: {music}\nlibrary: library.db\nplugins:\n  - musicbrainz\n  - the\n"
@@ -369,7 +369,7 @@ def test_a_skipped_include_names_why_at_apply(
 ) -> None:
     """Owner ruling 2026-09-21: a YAML error in the refusal carries its line number."""
     before = _live_state(client, beets_library)
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     bad = beets_library.beets_dir / "bad.yaml"
     bad.write_text("a: 1\nfoo: [unclosed\n", encoding="utf-8")
     if shape == "permission":
@@ -396,7 +396,7 @@ def test_a_skipped_include_is_named_escaped_at_apply(
 ) -> None:
     """Named raw before: a newline and an ESC reached the 422's message and recovery."""
     before = _live_state(client, beets_library)
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     beets_library.config_path.write_text(
         f'directory: {music}\nlibrary: library.db\ninclude:\n  - "m\\nFAKE \\e[31mx.yaml"\n',
         encoding="utf-8",
@@ -432,7 +432,7 @@ def test_a_skipped_include_quotes_nothing_from_inside_it(
 ) -> None:
     """PyYAML's problem text quoted the token, which can be an unquoted secret."""
     before = _live_state(client, beets_library)
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     (beets_library.beets_dir / "secret.yaml").write_text(text, encoding="utf-8")
     beets_library.config_path.write_text(
         f"directory: {music}\nlibrary: library.db\ninclude:\n  - secret.yaml\n",
@@ -487,7 +487,7 @@ def test_an_include_refusal_names_the_entry_as_written(
     A mapping is never quoted: round 8's text carried its repr, password and all.
     """
     before = _live_state(client, beets_library)
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     (beets_library.beets_dir / "good.yaml").write_text("a: 1\n", encoding="utf-8")
     (beets_library.beets_dir / "list.yaml").write_text("- a\n", encoding="utf-8")
     (beets_library.beets_dir / "nested.yaml").write_text(
@@ -603,7 +603,7 @@ def test_a_value_beets_rejects_after_the_teardown_is_fixed_by_a_second_apply(
     """
     from app.main import app
 
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     cfg = beets_library.config_path
     cfg.write_text(bad.replace("DIR", f"directory: {music}"), encoding="utf-8")
 
@@ -617,7 +617,7 @@ def test_a_value_beets_rejects_after_the_teardown_is_fixed_by_a_second_apply(
     )
     assert client.post("/api/config/apply").status_code == 200
     assert [p.name for p in plugins.find_plugins()] == ["the"]
-    assert app.state.beets_library.lib.directory == os.fsencode(music)
+    assert app.state.beets_library.lib.directory == music
     assert client.get("/api/albums").status_code == 200
 
 
@@ -626,7 +626,7 @@ def test_a_library_beets_cannot_open_puts_the_old_config_back(
 ) -> None:
     """The other arm: not a config error, and boot refuses this file too."""
     before = _live_state(client, beets_library)
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     cfg = beets_library.config_path
     cfg.write_text(f"directory: {music}\nlibrary: /nonexistent-md/x/lib.db\n", encoding="utf-8")
 
@@ -650,7 +650,7 @@ def test_a_value_beets_rejects_puts_the_old_config_back(
     item's destination became a literal ``%the{$artist}/Come Together.mp3``.
     """
     before = _live_state(client, beets_library)
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     beets_library.config_path.write_text(
         f"directory: {music}\nlibrary: library.db\n"
         "plugins:\n  - musicbrainz\n  - the\nmusicbrainz: no\n",
@@ -685,7 +685,7 @@ def test_a_restored_apply_leaves_the_saved_file_pending(
 ) -> None:
     """The file on disk still differs from what is loaded."""
     _live_state(client, beets_library)
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     cfg = beets_library.config_path
     cfg.write_text(f"directory: {music}\nlibrary: library.db\nplugins: 5\n", encoding="utf-8")
     later = time.time() + 5
@@ -702,7 +702,7 @@ def test_a_restore_that_fails_too_answers_the_500(
     from app.main import app
 
     _live_state(client, beets_library)
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     cfg = beets_library.config_path
     cfg.write_text(f"directory: {music}\nlibrary: other.db\nplugins: 5\n", encoding="utf-8")
     old_db = beets_library.beets_dir / "library.db"
@@ -739,7 +739,7 @@ def test_a_mistyped_tag_in_config_yaml_is_refused_with_nothing_changed(
     """PyYAML raises ``KeyError('ture')``, which escaped every arm as a bare 500."""
     before = _live_state(client, beets_library)
     cfg = beets_library.config_path
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     cfg.write_text(f"directory: {music}\nlibrary: library.db\nx: !!bool ture\n", encoding="utf-8")
 
     r = client.post("/api/config/apply")
@@ -760,7 +760,7 @@ def test_a_mistyped_tag_in_an_include_is_refused_with_nothing_changed(
 ) -> None:
     """The same tag in an include: the gate names the include."""
     before = _live_state(client, beets_library)
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     bad = beets_library.beets_dir / "bad.yaml"
     bad.write_text("x: !!bool ture\n", encoding="utf-8")
     beets_library.config_path.write_text(
@@ -789,7 +789,7 @@ def test_a_file_that_breaks_after_the_gate_in_an_include_is_not_blamed_on_config
 
     before = _live_state(client, beets_library)
     cfg = beets_library.config_path
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     bad = beets_library.beets_dir / "late.yaml"
     bad.write_text("x: 1\n", encoding="utf-8")
     cfg.write_text(

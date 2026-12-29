@@ -164,8 +164,8 @@ def _render_one(
     Mirrors the tail of ``Item.destination``: evaluate template -> asciify (when
     the user's ``asciify_paths`` is on) -> ``legalize_path`` with the DRAFT
     replacements -> strip leading separators, which empty leading fields leave
-    when the replacements do not remove them (beets 2.14.1,
-    ``beets/library/models.py:1294``). Unicode normalization and
+    when the replacements do not remove them (since beets 2.14.1,
+    ``beets/library/models.py:1292``). Unicode normalization and
     ``path_sep_replace`` live INSIDE ``asciify_path``, so with asciify off beets
     normalizes nothing and neither do we. ``asciify`` is read ONCE in
     :func:`render_samples` (not per-rule) so a present-but-non-bool

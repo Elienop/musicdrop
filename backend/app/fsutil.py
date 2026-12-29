@@ -369,10 +369,10 @@ def open_below(root: Path, rel: Path) -> int:
     return fd
 
 
-def is_in_library_source(library_dir: bytes, source: str) -> bool:
+def is_in_library_source(library_dir: Path, source: str) -> bool:
     """True when ``source`` is *physically* inside the beets library directory.
 
-    ``library_dir`` is ``lib.directory`` as beets stores it (bytes). Two checks,
+    ``library_dir`` is ``lib.directory``, a ``Path`` since beets 2.15. Two checks,
     both filesystem-aware (no beets calls):
 
     1. **realpath prefix.** Both sides are resolved with ``os.path.realpath``
@@ -400,7 +400,7 @@ def is_in_library_source(library_dir: bytes, source: str) -> bool:
     reversed. ``import_session`` re-exports it, so its callers name the same
     function.
     """
-    lib_root = Path(os.path.realpath(os.fsdecode(library_dir)))
+    lib_root = Path(os.path.realpath(library_dir))
     src = Path(os.path.realpath(source))
     if src == lib_root or src.is_relative_to(lib_root):
         return True

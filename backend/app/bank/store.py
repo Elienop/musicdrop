@@ -11,7 +11,7 @@ database I/O — no beets imports.
 CONNECTIONS: one connection per bank file, shared by every thread, and every
 use of it — reads included — under the module lock ``_LOCK``. That is beets'
 own model with the per-thread connections folded away: beets opens one
-connection per thread (``dbcore/db.py:1177-1191``) but then holds ONE lock for
+connection per thread (``dbcore/db.py:1179-1193``) but then holds ONE lock for
 every transaction (``_db_lock``, ``db.py:1129-1138``), so its accesses are
 serialized too. One lock around one connection gives the same ordering, a
 connection the tests can close, and the read-modify-write transitions below

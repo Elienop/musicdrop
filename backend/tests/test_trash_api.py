@@ -976,7 +976,7 @@ def test_empty_one_refuses_when_the_music_root_itself_is_a_link(
     link = tmp_path / "music-link"
     link.symlink_to(real)
     app: Any = client.app
-    app.state.beets_library.lib.directory = os.fsencode(str(link))
+    app.state.beets_library.lib.directory = link
     monkeypatch.setattr("app.config.settings.trash_dir", str(link / ".trash"))
     track = _album_row_inside(client, real / ".trash" / "Art - Alb")
 

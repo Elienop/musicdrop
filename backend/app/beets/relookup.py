@@ -10,7 +10,7 @@ computes ``va_likely`` (autotag/match.py:410). A name search with
 ``force_non_va`` calls ``metadata_plugins.candidates(..., va_likely=False)``
 directly + beets' own ``_add_candidate``/``_sort_candidates``/``_recommendation``
 (mirroring tag_album's text tail) — public ``tag_album`` would recompute
-``va_likely`` from the files and re-apply the VA filter (match.py:438).
+``va_likely`` from the files and re-apply the VA filter (match.py:443).
 
 beets imports are allowed here (inside app/beets/, CLAUDE.md rule 3).
 """
@@ -37,14 +37,14 @@ def relookup_source(source: Source, search: ImportSearch) -> tuple[list[Any], Re
     """Return ``(candidates, recommendation)`` for a user search over ``source``.
 
     Takes the caller's own ``Source``, as beets' manual search passes
-    ``task.source`` (2.14.0 ``ui/commands/import_/session.py:532,544``).
+    ``task.source`` (2.15.0 ``ui/commands/import_/session.py:537,549``).
 
     ``search.release_id`` wins when present (va_likely-proof). Otherwise a name
     search: ``force_non_va`` pins ``va_likely=False``; else beets' default path.
     An unresolved id or a search with no hits yields an empty list — beets
     swallows lookup errors under the default ``raise_on_error: no``
-    (``metadata_plugins.maybe_handle_plugin_error``, 2.14.0
-    ``beets/metadata_plugins.py:62-76``), so callers treat empty as
+    (``metadata_plugins.maybe_handle_plugin_error``, 2.15.0
+    ``beets/metadata_plugins.py:63-77``), so callers treat empty as
     "no match found", never an exception.
 
     Runs on the import worker thread (the same thread beets' own lookup stage

@@ -1479,7 +1479,7 @@ def test_run_import_worker_trashes_replace_ids_after_run(
             return []
 
     class _Lib(_BindOnlyLib):
-        directory = os.fsencode(str(tmp_path / "music"))
+        directory = tmp_path / "music"
         path = os.fsencode(str(tmp_path / "beets" / "library.db"))
 
         def get_album(self, album_id: int) -> Any:
@@ -1688,7 +1688,7 @@ def test_flush_skips_tasks_beets_never_added(monkeypatch: pytest.MonkeyPatch) ->
 
 
 def test_is_in_library_source_inside(tmp_path: Path) -> None:
-    lib_dir = os.fsencode(str(tmp_path / "library"))
+    lib_dir = tmp_path / "library"
     (tmp_path / "library" / "Artist" / "Album").mkdir(parents=True)
     assert is_in_library_source(lib_dir, str(tmp_path / "library" / "Artist" / "Album")) is True
     # The library root itself counts as inside.
@@ -1696,7 +1696,7 @@ def test_is_in_library_source_inside(tmp_path: Path) -> None:
 
 
 def test_is_in_library_source_outside(tmp_path: Path) -> None:
-    lib_dir = os.fsencode(str(tmp_path / "library"))
+    lib_dir = tmp_path / "library"
     assert is_in_library_source(lib_dir, str(tmp_path / "downloads" / "Artist")) is False
     # Prefix sibling: /library-other is NOT inside /library (string-prefix bug guard).
     assert is_in_library_source(lib_dir, str(tmp_path / "library-other")) is False
@@ -1707,7 +1707,7 @@ def test_is_in_library_source_relative_source(
 ) -> None:
     # A relative source resolves against the cwd, mirroring what beets does.
     monkeypatch.chdir(tmp_path)
-    lib_dir = os.fsencode(str(tmp_path / "library"))
+    lib_dir = tmp_path / "library"
     (tmp_path / "library").mkdir()
     assert is_in_library_source(lib_dir, "library") is True
     assert is_in_library_source(lib_dir, "elsewhere") is False
@@ -1721,11 +1721,11 @@ def test_is_in_library_source_symlink_alias(tmp_path: Path) -> None:
     (real_music / "Artist" / "Album").mkdir(parents=True)
     alias = tmp_path / "library"
     alias.symlink_to(real_music)
-    lib_dir = os.fsencode(str(alias))
+    lib_dir = alias
     # Source reached through the REAL path (what beets walks); lib via the alias.
     assert is_in_library_source(lib_dir, str(real_music / "Artist" / "Album")) is True
     # And the symmetric case: lib via the real path, source through the alias.
-    lib_dir_real = os.fsencode(str(real_music))
+    lib_dir_real = real_music
     assert is_in_library_source(lib_dir_real, str(alias / "Artist" / "Album")) is True
 
 
@@ -1742,7 +1742,7 @@ def test_is_in_library_source_samefile_bind_analogue(
     (real_music / "Artist" / "Album").mkdir(parents=True)
     alias = tmp_path / "library"
     alias.symlink_to(real_music)
-    lib_dir = os.fsencode(str(alias))
+    lib_dir = alias
     # realpath is now identity: lexically /tmp/.../real_music/... is NOT under
     # /tmp/.../library, so only samefile (real_music IS library's target) catches it.
     assert is_in_library_source(lib_dir, str(real_music / "Artist" / "Album")) is True

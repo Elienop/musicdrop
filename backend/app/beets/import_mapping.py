@@ -160,7 +160,7 @@ def _applied_track_number(track_info: Any, per_disc: bool) -> int | None:
     ``TrackInfo.raw_data`` sets ``medium_index = self.medium_index (falling back
     to self.index) if config['per_disc_numbering'] else self.index``. So the
     written number is the per-disc number under per_disc_numbering, else the
-    absolute release index (2.14.0 ``autotag/hooks.py:359``, ``:372-391``).
+    absolute release index (2.15.0 ``autotag/hooks.py:359``, ``:372-391``).
     Mirror that exactly (not ``medium_index or index``,
     which would wrongly skip a legitimate medium_index of 0)."""
     if per_disc:

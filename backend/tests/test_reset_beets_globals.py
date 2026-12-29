@@ -5,7 +5,7 @@ endpoint (Task 8) calls this helper between writing config.yaml and re-running
 ``setup_beets``; the conftest autouse fixture delegates to the same helper so
 tests and production stay in lockstep via a single source of truth. Anything
 less than all 7 clears here is a silent leak — see beets' own
-``unload_plugins`` (beets/test/helper.py:474-480) for the matched-pair
+``unload_plugins`` (beets/test/helper.py:463-469) for the matched-pair
 invariants this regression locks down.
 """
 

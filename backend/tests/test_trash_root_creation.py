@@ -296,7 +296,7 @@ def test_the_trash_routes_answer_503_when_the_library_looks_unmounted(
     is not a ``StoreLayoutError`` — without its own arm the guard would leave a
     500 on the one fault ("the share is down") the operator most needs named.
     """
-    music = Path(beets_library.lib.directory.decode())  # the fixture's root: empty
+    music = beets_library.lib.directory  # the fixture's root: empty
     monkeypatch.setattr("app.config.settings.trash_dir", str(music / "a" / ".trash"))
 
     resp = client.delete("/api/trash/all")

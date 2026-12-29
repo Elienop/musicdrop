@@ -19,7 +19,7 @@ def _cfg_sha(client: TestClient) -> str:
 def _head(beets_library: LibraryHandle) -> str:
     """``directory:`` and ``library:`` the Beets Save's check accepts: a Naming
     save is held to it (it never writes a file the Beets Save would refuse)."""
-    return f"directory: {beets_library.lib.directory.decode()}\nlibrary: library.db\n"
+    return f"directory: {beets_library.lib.directory}\nlibrary: library.db\n"
 
 
 def test_get_naming_returns_split_and_previews(client: TestClient) -> None:
@@ -545,7 +545,7 @@ def test_save_naming_quotes_a_question_mark_in_a_flow_mapping(
     from app.beets.setup import read_config_document
 
     cfg = beets_library.config_path
-    music = beets_library.lib.directory.decode()
+    music = str(beets_library.lib.directory)
     text = f"{{directory: {music}, library: library.db}}\n"
     cfg.write_text(text, encoding="utf-8")
     sha = hashlib.sha256(text.encode("utf-8")).hexdigest()

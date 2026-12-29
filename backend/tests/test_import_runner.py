@@ -317,10 +317,8 @@ def test_validate_refuses_when_ANY_list_member_is_in_library(tmp_path: Path) -> 
     outside = tmp_path / "downloads" / "Artist"
     outside.mkdir(parents=True)
 
-    import os as _os
-
     class _Lib:
-        directory = _os.fsencode(str(music))
+        directory = music
 
     runner = BeetsImportRunner(lib=_Lib())
     folders = [str(outside), str(inside)]

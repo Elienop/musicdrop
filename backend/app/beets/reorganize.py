@@ -27,7 +27,7 @@ from typing import Any, NamedTuple
 
 from beets.util import FilesystemError, MoveOperation, samefile, syspath
 
-from app.beets.library import LibraryHandle, _abs_path
+from app.beets.library import LibraryHandle, _abs_path, _music_dir
 from app.beets.orphans import _in_walk_spelling, _under, find_orphan_folders
 from app.beets.sidecars import carry_sidecars
 from app.models.reorganize import (
@@ -83,19 +83,19 @@ def collect_units(
     )
 
 
-def _item_moves(lib: Any, item: Any) -> bool:
+def _item_moves(item: Any) -> bool:
     """True iff this item's file would relocate — beets' own per-item filter."""
-    return bool(item.path != item.destination(basedir=lib.directory))
+    return bool(item.path != item.destination())
 
 
-def _unit_dests(lib: Any, items: list[Any]) -> list[tuple[Any, bytes]]:
+def _unit_dests(items: list[Any]) -> list[tuple[Any, bytes]]:
     """(item, computed destination) for every item of a unit.
 
     ``destination()`` evaluates a path template per item, so it is computed ONCE
     here and shared by the move filter, the collision pre-flight and the preview
     row rather than recomputed at each site.
     """
-    return [(i, bytes(i.destination(basedir=lib.directory))) for i in items]
+    return [(i, bytes(i.destination())) for i in items]
 
 
 def _rel_to_music(lib: Any, path: bytes) -> str:
@@ -247,7 +247,7 @@ def art_preflight(lib: Any, album: Any, dests: list[tuple[Any, bytes]]) -> ArtPr
     of the moved item's path, and beets moves items in order) — more precisely,
     the first item whose move CHANGED its path — and, since beets'
     ``Item.move`` silently SKIPS a mover whose source file is missing
-    (``beets/library/models.py:1198``), really the first mover that exists on
+    (``beets/library/models.py:1196``), really the first mover that exists on
     disk, which is exactly whom the prediction below starts from.
     Must be called
     under ``lib.music_dir_context()`` — the same requirement as the item
@@ -270,7 +270,7 @@ def art_preflight(lib: Any, album: Any, dests: list[tuple[Any, bytes]]) -> ArtPr
     if not moving:
         return ArtPreflight(None, None)
     # Item.move silently SKIPS a mover whose source file is missing
-    # (beets/library/models.py:1198), so Album.move's "first item whose path
+    # (beets/library/models.py:1196), so Album.move's "first item whose path
     # changed" is really the first mover that exists on disk — predict from
     # exactly that one.
     present = next(
@@ -298,7 +298,7 @@ def art_preflight(lib: Any, album: Any, dests: list[tuple[Any, bytes]]) -> ArtPr
     if not os.path.exists(syspath(key)):
         return ArtPreflight(None, key)  # free name; the move will land there
     # No samefile(key, old) exemption: beets' Album.move_art (beets/library/
-    # models.py:424-480) has NO samefile guard — only the byte-equal
+    # models.py:425-481) has NO samefile guard — only the byte-equal
     # new_art == old_art short-circuit above runs before util.unique_path
     # diverts, so an occupant that is merely an ALIAS (e.g. symlink) of the
     # album's own art still gets diverted to a .N sibling. The normpath
@@ -437,7 +437,7 @@ def _describe_unit(
     preview must not offer a refusal as an ordinary relocation."""
     if not items:
         return None
-    dests = _unit_dests(lib, items)
+    dests = _unit_dests(items)
     moving = [i for i, dest in dests if bytes(i.path) != dest]
     if not moving:
         return None
@@ -501,7 +501,7 @@ def _disc_dir_levels(item: Any) -> int:
     protection, never more.
 
     The second render runs on ``Model.copy()``, which duplicates the field values
-    but keeps ``_db`` AND the row id (beets ``dbcore/db.py:410-423``) — the probe is
+    but keeps ``_db`` AND the row id (beets ``dbcore/db.py:408-421``) — the probe is
     DB-ATTACHED, not a detached value object. Only ``destination()`` may ever be
     called on it: ``store()`` on the copy would write the fake disc number to the
     real row.
@@ -643,7 +643,7 @@ def live_album_roots(lib: Any) -> frozenset[str]:
     album, an untracked art folder left behind in the VACATED dir is still sweepable
     — the set is read after the moves, and the vacated dir is no longer any album's.
     """
-    music_dir = os.path.normpath(_abs_path(lib, lib.directory))
+    music_dir = _music_dir(lib)
     item_paths: dict[int, list[bytes]] = {}
     reps: dict[int, Any] = {}
     for item in lib.items():
@@ -782,7 +782,7 @@ def reorganize_album(lib: Any, album: Any) -> ReorganizeOutcome:
             items = list(album.items())
             if not items:
                 return ReorganizeOutcome(status="skipped", label=label)
-            dests = _unit_dests(lib, items)
+            dests = _unit_dests(items)
             if not any(bytes(i.path) != dest for i, dest in dests):
                 return ReorganizeOutcome(status="skipped", label=label)
             collisions = _collisions(lib, dests)
@@ -869,7 +869,7 @@ def reorganize_singleton(lib: Any, item: Any) -> ReorganizeOutcome:
     with lib.music_dir_context():
         try:
             old_path = bytes(item.path)
-            dest = bytes(item.destination(basedir=lib.directory))
+            dest = bytes(item.destination())
             if old_path == dest:
                 return ReorganizeOutcome(status="skipped", label=label)
             collisions = _collisions(lib, [(item, dest)])

@@ -99,7 +99,7 @@ def test_validate_flags_a_library_key_that_would_sit_under_trash(
     """
     trash = beets_library.beets_dir.parent / "bin"
     monkeypatch.setattr("app.config.settings.trash_dir", str(trash))
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     text = f"directory: {music}\nlibrary: {trash / 'library.db'}\n"
 
     r = client.post("/api/config/validate", json={"yaml_text": text})
@@ -115,7 +115,7 @@ def test_validate_accepts_the_directory_the_library_already_uses(
     client: TestClient, beets_library: LibraryHandle
 ) -> None:
     """The control. Same route, same shape of document, no containment row."""
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     r = client.post("/api/config/validate", json={"yaml_text": _yaml_pointing_at(music)})
     assert r.status_code == 200
     assert r.json()["errors"] == []
@@ -131,7 +131,7 @@ def test_validate_flags_a_symlinked_component_below_the_music_root(
     the music root through a symlinked component painted a healthy Settings page
     while every delete, restore and Empty-Trash answered 503.
     """
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     holder = music / "a"
     holder.mkdir()
     elsewhere = beets_library.beets_dir.parent / "somewhere-else"
@@ -156,7 +156,7 @@ def test_validate_accepts_a_trash_below_the_music_root_that_is_reachable(
     parts do not have to exist yet — the walk stops at the first one that is
     absent without a row.
     """
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     monkeypatch.setattr("app.config.settings.trash_dir", str(music / "a" / "b" / ".trash"))
 
     assert _layout_rows(client, _yaml_pointing_at(music)) == []
@@ -174,7 +174,7 @@ def test_validate_flags_a_file_in_the_operators_chain_outside_the_library(
     painted nothing — the walk returned on the OSError. The wording is the
     destructive routes' own, because that is the answer the next delete gives.
     """
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     chain = beets_library.beets_dir.parent / "chain"
     chain.write_bytes(b"not a directory")
     monkeypatch.setattr("app.config.settings.trash_dir", str(chain / "trash"))
@@ -199,7 +199,7 @@ def test_validate_flags_an_attackers_link_at_the_operators_link_target(
     (``<M>/a -> elsewhere``), which used to read HEALTHY here exactly when the
     Trash escaped the library.
     """
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     elsewhere = beets_library.beets_dir.parent / "somewhere-else"
     elsewhere.mkdir()
     (music / "a").symlink_to(elsewhere)
@@ -230,7 +230,7 @@ def test_validate_flags_a_trash_chain_the_walk_cannot_climb(
     EACCES. The control is the document itself — the same YAML saves with 200 in
     ``test_save_still_writes_an_acceptable_document``.
     """
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     unsearchable = beets_library.beets_dir.parent / "srv-trash"
     unsearchable.mkdir()
     os.chmod(unsearchable, 0o400)
@@ -388,7 +388,7 @@ def test_save_still_writes_an_acceptable_document(
 ) -> None:
     """The control: the check is a filter, not a wall."""
     config_path = beets_library.config_path
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     text = _yaml_pointing_at(music) + "# a comment the save must keep\n"
 
     r = client.post(
@@ -419,7 +419,7 @@ def test_apply_refuses_a_violating_on_disk_config_and_keeps_the_old_handle(
     """
     from app.main import app
 
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     monkeypatch.setattr("app.config.settings.trash_dir", str(music))
     beets_library.config_path.write_text(_yaml_pointing_at(music), encoding="utf-8")
     handle_before = app.state.beets_library
@@ -532,7 +532,7 @@ def test_validate_flags_a_directory_an_include_overrides(
     wrote the file, Apply reloaded it, and the process was left serving a layout
     the next start refuses.
     """
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     overlay = beets_library.beets_dir / "overlay.yaml"
     overlay.write_text(f"directory: {beets_library.beets_dir}\n", encoding="utf-8")
 
@@ -551,7 +551,7 @@ def test_validate_accepts_a_dangerous_directory_an_include_replaces(
     the wrong direction, fails here — the effective root is the included file's
     music dir and the document is acceptable.
     """
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     overlay = beets_library.beets_dir / "overlay.yaml"
     overlay.write_text(f"directory: {music}\n", encoding="utf-8")
 
@@ -565,12 +565,12 @@ def test_the_last_include_wins_when_two_of_them_disagree(
 ) -> None:
     """Order inside ``include:`` decides, and the LAST entry is the one that does.
 
-    ``set_file`` inserts at the front of the source list (``confuse/core.py:415``
+    ``set_file`` inserts at the front of the source list (``confuse/core.py:430``
     — ``RootView.set`` is ``sources.insert(0, ...)``), so each successive include
     outranks the one before it. Both directions are asserted from one fixture,
     because a merge that ignored order would satisfy either half alone.
     """
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     (beets_library.beets_dir / "safe.yaml").write_text(f"directory: {music}\n", encoding="utf-8")
     (beets_library.beets_dir / "unsafe.yaml").write_text(
         f"directory: {beets_library.beets_dir}\n", encoding="utf-8"
@@ -589,7 +589,7 @@ def test_an_include_naming_a_file_that_is_not_there_is_refused_and_the_document_
     document's own value: a document whose OWN ``directory:`` is refused stays
     refused when its include is missing.
     """
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     text = _with_include(music, "not-written-yet.yaml")
 
     assert _layout_rows(client, text) == []
@@ -619,7 +619,7 @@ def test_an_include_beets_raises_on_answers_a_lint_row_rather_than_nothing(
     is the ``except confuse.ConfigError`` that swallowed them, ``ConfigTypeError``
     being a subclass. The test was named for the row it did not assert.
     """
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     text = f"directory: {music}\nlibrary: library.db\n{include_block}"
 
     r = client.post("/api/config/validate", json={"yaml_text": text})
@@ -651,7 +651,7 @@ def test_an_include_the_gate_will_not_read_answers_a_lint_row(
       a ``RuntimeError`` the old arm missed: a bare 500 at all three routes,
       where a real ``setup_beets`` over the same file does not come up.
     """
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     name = "overlay.yaml"
     target = beets_library.beets_dir / name
     if shape == "fifo":
@@ -698,7 +698,7 @@ def test_an_include_that_makes_directory_a_non_path_answers_a_lint_row(
     """
     overlay = beets_library.beets_dir / "overlay.yaml"
     overlay.write_text(f"{key}: {value}\n", encoding="utf-8")
-    text = _with_include(Path(beets_library.lib.directory.decode()), "overlay.yaml")
+    text = _with_include(beets_library.lib.directory, "overlay.yaml")
     before = beets_library.config_path.read_bytes()
 
     r = client.post("/api/config/validate", json={"yaml_text": text})
@@ -762,9 +762,7 @@ def test_an_include_just_under_the_size_cap_is_still_read(
     )
     assert 900_000 < overlay.stat().st_size < (1 << 20)
 
-    rows = _layout_rows(
-        client, _with_include(Path(beets_library.lib.directory.decode()), "overlay.yaml")
-    )
+    rows = _layout_rows(client, _with_include(beets_library.lib.directory, "overlay.yaml"))
 
     assert len(rows) == 1, rows
     assert "The beets data directory is the music library" in str(rows[0]["msg"]), rows
@@ -774,7 +772,7 @@ def test_save_refuses_a_document_whose_include_moves_the_directory(
     client: TestClient, beets_library: LibraryHandle
 ) -> None:
     """Save takes the same helper, so the write is refused before it happens."""
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     (beets_library.beets_dir / "overlay.yaml").write_text(
         f"directory: {beets_library.beets_dir}\n", encoding="utf-8"
     )
@@ -801,7 +799,7 @@ def test_apply_refuses_an_on_disk_include_that_moves_the_directory(
     """Apply reads the file, and the file's ``include:`` is part of what it reads."""
     from app.main import app
 
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     (beets_library.beets_dir / "overlay.yaml").write_text(
         f"directory: {beets_library.beets_dir}\n", encoding="utf-8"
     )
@@ -827,7 +825,7 @@ def test_the_apply_headline_names_the_pair_that_was_refused(
     """
     from app.main import app
 
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     beets_library.config_path.write_text(
         _yaml_pointing_at(beets_library.beets_dir), encoding="utf-8"
     )
@@ -1118,7 +1116,7 @@ def test_a_library_value_beets_cannot_open_is_refused_at_validate(
     ``Path(".")`` — the beets data directory itself — and a directory is a
     directory; SQLite opens neither.
     """
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     written = value.format(beets_dir=beets_library.beets_dir)
     r = client.post(
         "/api/config/validate",
@@ -1138,7 +1136,7 @@ def test_the_library_value_beets_actually_ships_still_passes(
     A validator that refused every relative value, or every value whose parent is
     a directory, would refuse the shipped config on the first Save.
     """
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     r = client.post("/api/config/validate", json={"yaml_text": _yaml_pointing_at(music)})
     assert r.status_code == 200, r.text
     assert r.json()["errors"] == []
@@ -1268,7 +1266,7 @@ def test_an_include_beets_drops_is_an_error_at_validate(
     and boot refuse the three beets prints; since 2026-09-25 Validate and Save
     do too. None of them is a store-layout row.
     """
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     name = "overlay.yaml"
     target = beets_library.beets_dir / name
     if shape == "directory":
@@ -1318,7 +1316,7 @@ def test_a_skipped_include_names_why_at_validate(
     bad.write_text("a: 1\nfoo: [unclosed\n", encoding="utf-8")
     if shape == "permission":
         bad.chmod(0)
-    text = _with_include(Path(beets_library.lib.directory.decode()), "bad.yaml")
+    text = _with_include(beets_library.lib.directory, "bad.yaml")
 
     assert _skipped_rows(client, text) == [f"beets would skip the include 'bad.yaml': {reason}"]
 
@@ -1336,7 +1334,7 @@ def test_a_skipped_include_is_named_escaped_at_validate(
 ) -> None:
     """Named raw before: a newline and an ESC reached the row, and an empty
     entry read "the include  (Is a directory)"."""
-    text = _with_include(Path(beets_library.lib.directory.decode()), entry)
+    text = _with_include(beets_library.lib.directory, entry)
 
     assert _skipped_rows(client, text) == [f"beets would skip the include {shown}: {reason}"]
 
@@ -1351,7 +1349,7 @@ def test_a_symlinked_include_is_followed_the_way_beets_follows_it(
     would hide the override the gate exists to catch, which is the opposite of
     safe.
     """
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     (beets_library.beets_dir / "real.yaml").write_text(
         f"directory: {beets_library.beets_dir}\n", encoding="utf-8"
     )
@@ -1380,7 +1378,7 @@ def test_the_gate_reads_an_include_through_one_descriptor(
         raise AssertionError("the gate re-opened the include by name")
 
     monkeypatch.setattr(confuse.Configuration, "set_file", _refuse)
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     (beets_library.beets_dir / "overlay.yaml").write_text(
         f"directory: {beets_library.beets_dir}\n", encoding="utf-8"
     )
@@ -1399,7 +1397,7 @@ def test_the_cap_bounds_the_read_and_not_the_reported_size(
     read 22,162,180 bytes through a 1,048,576-byte ``st_size`` check, at +34 MiB
     of RSS per authenticated request. The read is what has to stop.
     """
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
 
     rows = _layout_rows(client, _with_include(music, "/dev/zero"))
 
@@ -1416,7 +1414,7 @@ def test_one_request_reads_a_bounded_number_of_includes(
     200 after 12.5 seconds of threadpool CPU, from a 2,964-byte body. The control
     is the same document one entry shorter, which still merges.
     """
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     for index in range(33):
         (beets_library.beets_dir / f"o{index}.yaml").write_text("x: 1\n", encoding="utf-8")
     names = [f"o{index}.yaml" for index in range(33)]
@@ -1438,7 +1436,7 @@ def test_one_request_reads_a_bounded_total_of_include_bytes(
     parsing, so what has to be bounded is the sum. The control is the first file
     alone, which is well inside it.
     """
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     for name in ("big1.yaml", "big2.yaml"):
         (beets_library.beets_dir / name).write_text(
             f"{name[:4]}: {'x' * (600 * 1024)}\n", encoding="utf-8"
@@ -1465,7 +1463,7 @@ def test_an_include_the_gate_cannot_use_is_named_as_written(
     client: TestClient, beets_library: LibraryHandle, shape: str, reason: str
 ) -> None:
     """Round 8 named these four by the resolved absolute path; the others as written."""
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     target = beets_library.beets_dir / "overlay.yaml"
     terminal: tuple[int, int] | None = None
     if shape == "fifo":
@@ -1504,7 +1502,7 @@ def test_a_repeated_include_entry_is_read_once(
     """
     from app.beets import store_layout
 
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     (beets_library.beets_dir / "first.yaml").write_text("directory: /tmp/first\n", encoding="utf-8")
     (beets_library.beets_dir / "again.yaml").write_text(
         f"directory: {beets_library.beets_dir}\n", encoding="utf-8"
@@ -1548,7 +1546,7 @@ def test_apply_refuses_an_on_disk_library_that_names_a_directory(
     """
     from app.main import app
 
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     spelling = f"library: {value}\n" if value else "library: ''\n"
     beets_library.config_path.write_text(f"directory: {music}\n{spelling}", encoding="utf-8")
     handle_before = app.state.beets_library
@@ -1572,7 +1570,7 @@ def test_a_library_that_is_a_directory_draws_one_row_at_validate(
     saying the same thing. ``unusable_value`` is what marks a refusal about ONE
     value as droppable; a layout refusal (two paths, one loss) never is.
     """
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     text = f"directory: {music}\nlibrary: {beets_library.beets_dir}\n"
 
     r = client.post("/api/config/validate", json={"yaml_text": text})
@@ -1605,7 +1603,7 @@ def test_a_mistyped_bool_tag_in_an_include_is_a_row_at_validate_and_a_422_at_sav
     """PyYAML reads the include; the ``KeyError`` was a bare 500 on both routes."""
     bad = beets_library.beets_dir / "bad.yaml"
     bad.write_text("x: !!bool ture\n", encoding="utf-8")
-    text = _with_include(Path(beets_library.lib.directory.decode()), "bad.yaml")
+    text = _with_include(beets_library.lib.directory, "bad.yaml")
     row = (
         "`include:` in config.yaml could not be read: 'bad.yaml' raised KeyError."
         " Fix the include: list."

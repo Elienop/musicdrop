@@ -153,7 +153,7 @@ def fetch_cover_candidate(lib: Library, *, album_id: int) -> FetchedCover | None
         if album is None:
             raise AlbumNotFoundError(f"album {album_id} not found")
         plugin = _make_fetchart_plugin()
-        candidate = plugin.art_for_album(album, [album.path], local_only=False)
+        candidate = plugin.art_for_album(album, [album.filepath], local_only=False)
         if candidate is None:
             return None
         path = os.fsdecode(candidate.path)

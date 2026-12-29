@@ -12,7 +12,7 @@ from app.models.artist_art import ArtistArtOutcome
 
 
 class _Lib:
-    directory = b"/music"
+    directory = Path("/music")
 
 
 @pytest.mark.anyio

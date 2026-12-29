@@ -82,7 +82,7 @@ def load_config_text(text: str) -> dict[str, Any]:
     """``text`` read the way beets reads ``config.yaml``.
 
     beets' loader (``beets.config.loader``, confuse's ``Loader``:
-    ``beets/__init__.py:24,51`` → ``confuse/core.py:510,525``), then YamlSource's
+    ``beets/__init__.py:24,51`` → ``confuse/core.py:525,540``), then YamlSource's
     ``or {}`` and mapping check (``confuse/sources.py:101-107``): an empty, ``~``,
     ``[]`` or ``false`` top level is no settings, as beets reads it.
 
@@ -123,7 +123,7 @@ class ReadFailure(NamedTuple):
 
 
 def _compile_replacements(cfg: confuse.Configuration) -> None:
-    """``Library.get_replacements`` (``beets/library/library.py:61-71``) asked of ``cfg``.
+    """``Library.get_replacements`` (``beets/library/library.py:77-87``) asked of ``cfg``.
 
     beets' own reads the global config, so it cannot be called on a candidate.
     """
@@ -142,17 +142,17 @@ def _is_list_section(view: confuse.ConfigView) -> bool:
 def beets_read_failures(cfg: confuse.Configuration) -> list[ReadFailure]:
     """Replay on ``cfg`` the typed reads that can stop a start, and the ``import.*`` ones.
 
-    Line by line from beets 2.14.0; re-check this list on every beets upgrade:
+    Line by line from beets 2.15.0; re-check this list on every beets upgrade:
 
     * start-up, in the order beets makes them:
-      ``beets/plugins.py:472-473,485-489`` (``get_plugin_names``, replayed
+      ``beets/plugins.py:486-487,499-503`` (``get_plugin_names``, replayed
       because it changes ``sys.path``, ``beetsplug.__path__`` and the global
-      config); ``:196-198`` (``_verify_config``, sent on ``pluginload``), asked
-      of every enabled plugin; ``:265`` (``verbose``, read by every plugin
-      listener); ``app/beets/setup.py:278-279``; ``beets/library/library.py:84``
-      and ``:64-71``; ``beets/dbcore/db.py:1064`` (on a migration).
-    * import: MusicDrop's pre-check (``app/beets/import_session.py:2444-2445``);
-      ``beets/importer/stages.py:385``; ``beets/importer/tasks.py:509-511,1475``;
+      config); ``:204-206`` (``_verify_config``, sent on ``pluginload``), asked
+      of every enabled plugin; ``:273`` (``verbose``, read by every plugin
+      listener); ``app/beets/setup.py:278-279``; ``beets/library/library.py:104``
+      and ``:80-87``; ``beets/dbcore/db.py:1061`` (on a migration).
+    * import: MusicDrop's pre-check (``app/beets/import_session.py:2510-2511``);
+      ``beets/importer/stages.py:380``; ``beets/importer/tasks.py:499-501,1453``;
       ``beets/importer/session.py:109-112,140,179-181``; and
       ``beets/autotag/match.py:285,288`` for the two thresholds MusicDrop limits.
 

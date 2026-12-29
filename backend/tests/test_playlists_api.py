@@ -96,8 +96,7 @@ def test_malformed_id_is_404_not_500(client: TestClient) -> None:
 
 
 def _add_track(handle: LibraryHandle, title: str, *, length: float | None = None) -> int:
-    music = handle.lib.directory  # bytes
-    folder = os.path.join(os.fsdecode(music), "Seed")
+    folder = os.path.join(handle.lib.directory, "Seed")
     os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, f"{title}.flac")
     with open(path, "wb") as fh:

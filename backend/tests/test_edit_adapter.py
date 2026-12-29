@@ -871,7 +871,7 @@ def test_preview_plans_moves_only_for_files_apply_will_move(edit_lib: Library) -
 
     aid = _album_id(edit_lib)
     stray = _sorted_items(edit_lib, aid)[0]
-    outside = Path(os.fsdecode(bytes(edit_lib.directory))).parent / "elsewhere"
+    outside = edit_lib.directory.parent / "elsewhere"
     outside.mkdir()
     new_home = outside / "01 15 Step.flac"
     Path(os.fsdecode(bytes(stray.path))).rename(new_home)

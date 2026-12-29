@@ -17,7 +17,7 @@ from app.models.album import ReleaseIdentity
 def _attr(obj: Any, key: str) -> object:
     """Read ``obj.key``, or ``None`` when absent. A beets ``Album`` and an
     ``AlbumInfo`` (an ``AttrDict``) both raise ``AttributeError`` for a missing
-    key (2.14.0 ``dbcore/db.py:570-576``, ``util/__init__.py:1232-1238``), which
+    key (2.15.0 ``dbcore/db.py:567-573``, ``util/__init__.py:1267-1273``), which
     the ``getattr`` default absorbs."""
     return getattr(obj, key, None)
 
