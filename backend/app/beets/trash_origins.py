@@ -72,8 +72,9 @@ whatever takes that name next — and two mechanisms narrow it:
   that check. That is the whole of what it covers. An entry that reaches
   ``trash_dir`` by ANOTHER route — a hand copy, a restored backup, a sync
   client writing into the volume — asks the allocator nothing, so it can land
-  on a name whose record outlived its entry and inherit it: the listing offers
-  "Exact restore" to a stranger's origin and Restore renames the folder there.
+  on a name whose record outlived its entry and inherit it: the listing shows
+  the stranger's trashed time, offers "Exact restore" to its origin, and Restore
+  renames the folder there.
   Nothing here detects that today; it is a stated residual, not a closed hazard.
 * **The record names its own entry.** ``name`` is in the payload and
   :func:`read_trash_origin` refuses a record whose ``name`` is not the entry it

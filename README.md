@@ -179,7 +179,7 @@ beets and MusicDrop are co-located on the same host: beets' library (`library.db
   cannot use does not send that name out again either — it refuses the delete instead (the
   503 above). A folder that arrives in Trash by some *other* route — a hand copy, a
   restored backup, a sync client writing into the volume — asks nothing, so it can land on that name and its
-  row will then offer an exact restore to the *previous* folder's path. Nothing detects
+  row will then show the *previous* folder's trashed time and offer an exact restore to its path. Nothing detects
   that today; if you put folders into the Trash directory by hand, check what the row
   promises before clicking Restore. Removing the entry through the app clears both together
   — except for a link entry, which only **Empty all** can remove, and which has no record to

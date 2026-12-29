@@ -663,8 +663,10 @@ entry carries a dated correction block where the pass changed it._
     Differences from the native control, by design of the primitive: the open list is a popup
     as wide as its longest option (the candidate list measured 673 px under a 448 px trigger;
     at 320 px its options wrap inside the screen), the Browse, Review and page-size triggers
-    have fixed widths, and clicking a field's label opens its list. The Review page's two
-    filters share a wrapper so a narrow row wraps them as a pair.
+    have fixed widths, and clicking a field's label opens its list until the trigger has
+    been pressed with a mouse; after that the label only focuses it (Radix's own
+    `pointerType` check in `SelectTrigger`). The Review page's two filters share a wrapper
+    so a narrow row wraps them as a pair.
 
 11. **Release notes owed for the beets 2.14 port** (`fix/beets-2.14`, 2026-09-23; the pin is now
     `beets==2.14.*`). **Shipped as v0.52.1** (#230, 2026-09-24). The short form of these notes is
@@ -1341,7 +1343,7 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
 - **Medium: on a phone the ALBUM page's track table scrolls sideways too** (2026-12-08, UI/UX
   seat on `fix/playlist-phone-track-rows`, measured in Orca at 375 px). Same cause as the
   playlist list fixed there: `truncate` cannot narrow an auto-layout column
-  (`AlbumDetailPage.tsx:440,442`).
+  (the track title and artist spans in `AlbumDetailPage.tsx`).
   The table has six columns (#, Title, Format, Length, Lyrics, Add to playlist). Measured: 341 px
   in a 327 px area on a short album (14 px of sideways scroll), 621 px on a long-title album (294
   px; its Add to playlist control ends 286 px past the edge). Needs a layout choice first.
@@ -1520,7 +1522,8 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   `test_protected_trees.py::test_a_library_moved_in_after_the_walk_is_still_refused[all|one]`,
   where a Trash delete racing the library being moved in answers 500 "Directory not empty"
   (`app/api/trash.py:324-325`) instead of the 503 refusal (the library survives only because
-  `rmdir` refuses a non-empty folder; `trash_manage.py:1701`, `:1810`, `:1817`), and
+  `rmdir` refuses a non-empty folder; the `os.rmdir` calls in `trash_manage.py`'s
+  `_directory` and `_remove_checked_entry`), and
   `test_playlists_atomic.py::test_a_write_that_swept_still_publishes_through_the_same_dir_fd`
   (its own `os.listdir(fd)`; the production write does publish). Why btrfs does this is
   unconfirmed against kernel source. The seat's suggested fix: list through a fresh handle. Search
@@ -2145,7 +2148,7 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   padding comes out of the content. It is that pair PLUS `md:w-61` (15.25rem = `w-60` + the 4px),
   so the fixed width pays for the padding: `pl-1` moves the CLIP 4px left, `-ml-1` gives the 4px
   back to the layout, the width keeps the content box at 224px. The rail is
-  `BrowsePage.tsx:364` on the branch (`:346` below was its line when this was found).
+  the `md:w-61` element in `BrowsePage.tsx` (`:346` below was its line when this was found).
   Re-swept 320→1920 in steps of 8 with a real 15px scrollbar, against the same sweep on the
   merge base: the facet label's box, the legends, the album grid's box and grid-template, the
   rail's vertical scrolling, the rail's content width and the absence of any horizontal
@@ -3375,8 +3378,8 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   both sides would close that and break a legitimate symlinked-subtree layout in the same
   stroke, so the check answers "is this still my library", not "is this safe". It survives
   the move to a trusted store on CONTRACT grounds rather than threat-model ones: deleting it
-  would start offering a `move_back` on rows that today carry the "not inside the current
-  music library" note, which is a wire change. (The 2026-08-31 audit note this replaces —
+  would start offering a `move_back` on rows that today carry the "Its old folder is outside
+  the library now." note, which is a wire change. (The 2026-08-31 audit note this replaces —
   about a `chmod 444` plant in the MUSIC library winning against the app's failed overwrite —
   is moot: there is no plantable filename left. It is kept in the git history, not here.)
 
@@ -4990,7 +4993,7 @@ the condition it names has changed.
   A record stores the folder's absolute path at trash time (`trash._record_origin`), and
   `trash_origins.move_back_target` tests containment lexically against the current music root, so
   after a `directory:` move those rows lose their move-back and restore by re-import, with the
-  "not inside the current music library" note. Library item paths follow `directory:` (beets
+  "Its old folder is outside the library now." note. Library item paths follow `directory:` (beets
   stores them relative). The slskd inbox ledger (`acquisition/ledger.py`) also keys on absolute
   paths, but on the INBOX folder's path: `seen` matches `str(folder)`, so it follows
   `MUSICDROP_INBOX_DIR`, not `directory:`, and changing that mount makes earlier drops read as
@@ -5517,6 +5520,40 @@ the condition it names has changed.
   not reproduced; end state is a refusal with an honest message, not damage.
 
 ## Deferred minors (cosmetic / self-healing — carried from earlier waves)
+
+### From the review seats on `feat/small-and-visible` (2026-12-29)
+
+Recorded, not built. None is a regression unless it says so.
+
+- **The open dropdown list has no accessible name.** Radix sets none
+  (`@radix-ui/react-select` 2.4.1, `dist/index.mjs:515`); the trigger's name is read before
+  the list opens. Naming it is a new mechanism.
+- **The highlighted option is 1.19:1 against the list** (WCAG 1.4.11 asks 3:1) and is the
+  list's only focus cue. It is shadcn's default and matches `dropdown-menu.tsx`; change both
+  or neither. A design call for the owner.
+- **`OptionSelect` inside a `<form>` could jump to the first option:** Radix's hidden native
+  select can report `""`, and `Number("")` is 0. Read from source, not run; none of the six
+  sites is in a form.
+- **A value that is not among the options leaves the trigger blank,** where the native
+  select showed the first option. No lasting way to reach it was found at the six sites.
+- **Every Trash row's Restore button is named just "Restore",** while Empty names its album.
+  Predates the branch.
+- **A link row that points at ANOTHER Trash entry:** "its files were never moved. Empty all
+  removes only the link" is false there, since Empty all also deletes the entry the link
+  points at (as its own row). The old long sentence made the same claim. The old sentence's
+  advice to import the folder the link points at is no longer on the row; README has it.
+- **Two texts say an album whose own folder is a link is trashed as a link**
+  (`trash_manage.py`, the comment above `_SYMLINKED_ENTRY_NOTE`; README "Can't be
+  restored"). The security seat measured `trash_album` moving the files and leaving an
+  ordinary folder: the function, not the whole delete route. Check the route, then describe
+  such rows as old or placed by hand.
+- **Two untimed Trash rows with the same artist and album** fall back to disk-walk order, as
+  before the branch.
+- **Long hostile Soulseek paths cost more to draw** with a `<wbr>` after each `\`: 1,000
+  worst-case folders went from 65 to 242 ms in the security seat's server-side render;
+  ordinary paths are unchanged. A cap would be a new mechanism.
+- **Could not confirm:** whether a screen reader pauses at a `<wbr>` in a folder path; the
+  Plex settings dropdown in a browser (no Plex on the scratch server).
 
 ### Seen on a scratch server (2026-12-08)
 
