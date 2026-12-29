@@ -33,10 +33,9 @@
  * destructive). */
 :root {
   /* Tell the UA the theme is dark, since our tokens only paint what WE draw.
-   * Everything the browser draws itself reads this: native <select> popups
-   * (the page-size and sort selects), scrollbars, form-control internals,
-   * spellcheck underlines, and the canvas behind an overscroll. Without it
-   * they render light on our dark surfaces. */
+   * Everything the browser draws itself reads this: scrollbars, form-control
+   * internals, spellcheck underlines, and the canvas behind an overscroll.
+   * Without it they render light on our dark surfaces. */
   color-scheme: dark;
 
   --radius: 0.625rem;
@@ -72,10 +71,10 @@
    *   --card / --popover 20.5%    /50 2.57:1   /70 3.85:1
    *   --surface-hover 24%         /50 2.51:1   /70 3.65:1
    *   --muted/--secondary/--accent 26.9%  /50 2.43:1  /70 3.46:1  <- worst
-   * So /70 clears 3:1 on all five and /50 clears none. The four ui/ primitives
-   * diverge from their canonical class string for that reason. Raising the
-   * token's lightness instead would have split this violet from
-   * --primary-light — owner's call 2026-09-20: keep one violet.
+   * So /70 clears 3:1 on all five and /50 clears none. The ui/ primitives
+   * that draw a ring diverge from their canonical class string for that
+   * reason. Raising the token's lightness instead would have split this violet
+   * from --primary-light — owner's call 2026-09-20: keep one violet.
    * Re-derive: composite --ring over the ground in sRGB, then WCAG ratio. */
   --ring: oklch(70.9% 0.165 293.5deg);
 

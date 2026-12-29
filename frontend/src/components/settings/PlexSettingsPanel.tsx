@@ -11,6 +11,7 @@ import {
 import type { components } from "@/api/schema";
 import { Spinner, Success, Warning } from "@/components/icons";
 import { ErrorState } from "@/components/system/ErrorState";
+import { OptionSelect } from "@/components/system/OptionSelect";
 import { SettingsSection } from "@/components/system/SettingsSection";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -383,19 +384,16 @@ function PlexSettingsEditor({ initial }: Readonly<{ initial: PlexSettings }>) {
           <label htmlFor="plex-library-section" className="text-sm font-medium">
             Library section
           </label>
-          <select
+          <OptionSelect
             id="plex-library-section"
-            className="border-input bg-background h-9 max-w-md rounded-md border px-2 text-sm"
+            className="w-full max-w-md"
+            options={[
+              { value: "", label: "Auto: the only music library" },
+              ...sectionOptions.map((title) => ({ value: title, label: title })),
+            ]}
             value={librarySection}
-            onChange={(e) => handleSectionChange(e.target.value)}
-          >
-            <option value="">Auto: the only music library</option>
-            {sectionOptions.map((title) => (
-              <option key={title} value={title}>
-                {title}
-              </option>
-            ))}
-          </select>
+            onChange={handleSectionChange}
+          />
           <p className="text-muted-foreground text-xs">
             which Plex music library playlists sync into; Auto works only if
             Plex has exactly one

@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 
 import { BankReviewPage } from "@/pages/review/BankReviewPage";
 import { renderWithProviders } from "@/test/render";
+import { pickOption } from "@/test/select";
 import { server } from "@/test/msw-server";
 
 const { mockNavigate } = vi.hoisted(() => ({ mockNavigate: vi.fn() }));
@@ -150,7 +151,7 @@ describe("BankReviewPage", () => {
     );
     renderRow();
     await screen.findByRole("heading", { name: /Music Has the Right/ });
-    await userEvent.selectOptions(screen.getByLabelText("Candidate release"), "1");
+    await pickOption(screen.getByLabelText("Candidate release"), "64% · MusicBrainz · remaster");
     // The preview re-renders for the selected release (the Remaster diff).
     expect(
       await screen.findByText("Music Has the Right to Children (Remaster)"),
@@ -351,14 +352,16 @@ describe("BankReviewPage", () => {
       // Default selection (index 0) has an id: no note.
       expect(screen.queryByText(OPTION_NOTE)).not.toBeInTheDocument();
       // Switch to the id-less option: the note follows the SELECTION.
-      fireEvent.change(screen.getByRole("combobox", { name: /candidate release/i }), {
-        target: { value: "1" },
-      });
+      await pickOption(
+        screen.getByRole("combobox", { name: /candidate release/i }),
+        "64% · MusicBrainz · remaster",
+      );
       expect(screen.getByText(OPTION_NOTE)).toBeInTheDocument();
       // And back: it clears again.
-      fireEvent.change(screen.getByRole("combobox", { name: /candidate release/i }), {
-        target: { value: "0" },
-      });
+      await pickOption(
+        screen.getByRole("combobox", { name: /candidate release/i }),
+        "71% · MusicBrainz",
+      );
       expect(screen.queryByText(OPTION_NOTE)).not.toBeInTheDocument();
     });
   });
@@ -1168,8 +1171,11 @@ describe("BankReviewPage", () => {
     );
     renderRow();
     await screen.findAllByText(/after import/i);
+    await userEvent.click(screen.getByRole("combobox", { name: /candidate release/i }));
     expect(
-      screen.getByRole("option", { name: "64% · MusicBrainz · Deezer, 2024, Hit Wave Music" }),
+      await screen.findByRole("option", {
+        name: "64% · MusicBrainz · Deezer, 2024, Hit Wave Music",
+      }),
     ).toBeInTheDocument();
   });
 

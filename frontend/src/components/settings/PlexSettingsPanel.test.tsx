@@ -1,10 +1,11 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, test } from "vitest";
 
 import { PlexSettingsPanel } from "@/components/settings/PlexSettingsPanel";
 import { renderWithProviders } from "@/test/render";
+import { pickOption } from "@/test/select";
 import { server } from "@/test/msw-server";
 
 const SETTINGS = `${window.location.origin}/api/plex/settings`;
@@ -168,10 +169,14 @@ describe("PlexSettingsPanel", () => {
     const select = await screen.findByLabelText(/library section/i);
     // The server's music sections are offered as options (alongside the
     // always-present "Auto" empty option).
-    expect(
-      await within(select).findByRole("option", { name: /musicdrop/i }),
-    ).toBeInTheDocument();
-    await userEvent.selectOptions(select, "MusicDrop");
+    await userEvent.click(select);
+    const drop = await screen.findByRole("option", { name: "MusicDrop" });
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "Auto: the only music library",
+      "Music",
+      "MusicDrop",
+    ]);
+    await userEvent.click(drop);
     await userEvent.click(screen.getByRole("button", { name: /^save$/i }));
 
     await waitFor(() => expect(body).not.toBeNull());
@@ -193,8 +198,10 @@ describe("PlexSettingsPanel", () => {
     renderWithProviders(<PlexSettingsPanel />);
 
     const select = await screen.findByLabelText(/library section/i);
-    expect(within(select).getByRole("option", { name: "Vinyl" })).toBeInTheDocument();
-    expect(select).toHaveValue("Vinyl");
+    expect(select).toHaveTextContent("Vinyl");
+    await userEvent.click(select);
+    expect(await screen.findByRole("option", { name: "Vinyl" })).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
     // Nothing is known about the section's folders, so the panel claims nothing:
     // an unreachable Plex must not produce a mismatch scare. `findBy` + rejects,
     // not `queryBy`: a failed probe has no positive signal to wait on, so a bare
@@ -229,8 +236,7 @@ describe("PlexSettingsPanel", () => {
     const path = await screen.findByLabelText(/library path/i);
     expect(path).toHaveValue("");
     const select = await screen.findByLabelText(/library section/i);
-    await within(select).findByRole("option", { name: /shared/i });
-    await userEvent.selectOptions(select, "Shared");
+    await pickOption(select, "Shared");
 
     // Blank is not an empty slot to fill helpfully — it is the setting that
     // means "Plex sees the same paths I do", and it is CORRECT when the two
@@ -257,8 +263,7 @@ describe("PlexSettingsPanel", () => {
 
     const path = await screen.findByLabelText(/library path/i);
     const select = await screen.findByLabelText(/library section/i);
-    await within(select).findByRole("option", { name: /musicdrop/i });
-    await userEvent.selectOptions(select, "MusicDrop");
+    await pickOption(select, "MusicDrop");
 
     // "/data/music" was the OLD section's folder, so it is a leftover of that
     // pick, not a deliberate value — leaving it would be the original bug.
@@ -278,14 +283,13 @@ describe("PlexSettingsPanel", () => {
 
     const path = await screen.findByLabelText(/library path/i);
     const select = await screen.findByLabelText(/library section/i);
-    await within(select).findByRole("option", { name: /musicdrop/i });
-    await userEvent.selectOptions(select, "MusicDrop");
+    await pickOption(select, "MusicDrop");
     expect(path).toHaveValue("/musicdrop");
 
     // "/musicdrop" is now the panel's own fill, so it is still the panel's to
     // replace: shopping through libraries must not strand you on the folder of
     // whichever one you happened to try second.
-    await userEvent.selectOptions(select, "Shared");
+    await pickOption(select, "Shared");
     expect(path).toHaveValue("/data");
   });
 
@@ -304,18 +308,17 @@ describe("PlexSettingsPanel", () => {
 
     const path = await screen.findByLabelText(/library path/i);
     const select = await screen.findByLabelText(/library section/i);
-    await within(select).findByRole("option", { name: /shared/i });
-    await userEvent.selectOptions(select, "Shared");
+    await pickOption(select, "Shared");
     expect(path).toHaveValue("/data");
 
     // Split spans two folders, so it fills nothing and leaves "/data" standing.
-    await userEvent.selectOptions(select, "Split");
+    await pickOption(select, "Split");
     expect(path).toHaveValue("/data");
 
     // "/data" is STILL the panel's own fill, never something the user touched.
     // Recognising it only as "a folder of the library selected a moment ago"
     // loses it here — the library selected a moment ago is Split.
-    await userEvent.selectOptions(select, "MusicDrop");
+    await pickOption(select, "MusicDrop");
     expect(path).toHaveValue("/musicdrop");
   });
 
@@ -331,8 +334,7 @@ describe("PlexSettingsPanel", () => {
     const path = await screen.findByLabelText(/library path/i);
     await userEvent.type(path, "/mnt/spill");
     const select = await screen.findByLabelText(/library section/i);
-    await within(select).findByRole("option", { name: /musicdrop/i });
-    await userEvent.selectOptions(select, "MusicDrop");
+    await pickOption(select, "MusicDrop");
 
     // Reading "equals a folder of the library selected a moment ago" as
     // leftover spends this on MusicDrop's "/musicdrop" — a value the user never
@@ -353,8 +355,7 @@ describe("PlexSettingsPanel", () => {
     const path = await screen.findByLabelText(/library path/i);
     await userEvent.type(path, "/musicdrop");
     const select = await screen.findByLabelText(/library section/i);
-    await within(select).findByRole("option", { name: /^music$/i });
-    await userEvent.selectOptions(select, "Music");
+    await pickOption(select, "Music");
 
     // Changing library does not license overwriting what the user typed: the
     // path now disagrees with the new library, and the warning says so.
@@ -373,8 +374,7 @@ describe("PlexSettingsPanel", () => {
 
     const path = await screen.findByLabelText(/library path/i);
     const select = await screen.findByLabelText(/library section/i);
-    await within(select).findByRole("option", { name: /musicdrop/i });
-    await userEvent.selectOptions(select, "MusicDrop");
+    await pickOption(select, "MusicDrop");
 
     // Same value, arriving from the server instead of the keyboard: the panel
     // cannot have authored it (it fills nothing for a multi-folder library), so
@@ -392,8 +392,7 @@ describe("PlexSettingsPanel", () => {
     const path = await screen.findByLabelText(/library path/i);
     await userEvent.type(path, "/mnt/odd-mount");
     const select = await screen.findByLabelText(/library section/i);
-    await within(select).findByRole("option", { name: /musicdrop/i });
-    await userEvent.selectOptions(select, "MusicDrop");
+    await pickOption(select, "MusicDrop");
 
     expect(path).toHaveValue("/mnt/odd-mount");
     // Warned, not blocked — and the warning names the consequence, because
@@ -478,8 +477,7 @@ describe("PlexSettingsPanel", () => {
 
     const path = await screen.findByLabelText(/library path/i);
     const select = await screen.findByLabelText(/library section/i);
-    await within(select).findByRole("option", { name: /split/i });
-    await userEvent.selectOptions(select, "Split");
+    await pickOption(select, "Split");
 
     // "/data/music" is a leftover of the previous pick, so a single-folder
     // library would replace it — but Split spans two, and only the user knows
@@ -527,7 +525,8 @@ describe("PlexSettingsPanel", () => {
     // exists — it never takes the first. Copy that promises otherwise sends the
     // user off to meet an unexplained sync failure.
     const select = await screen.findByLabelText(/library section/i);
-    const auto = within(select).getByRole("option", { name: /auto/i });
+    await userEvent.click(select);
+    const auto = await screen.findByRole("option", { name: /auto/i });
     expect(auto).toHaveTextContent(/only music library/i);
     expect(auto).not.toHaveTextContent(/first/i);
     const hint = screen.getByText(/which plex music library playlists sync into/i);
@@ -546,7 +545,8 @@ describe("PlexSettingsPanel", () => {
     // the probe resolved — or the assertions below would pass on a panel that
     // simply hadn't fetched yet.
     const select = await screen.findByLabelText(/library section/i);
-    await within(select).findByRole("option", { name: /musicdrop/i });
+    await userEvent.click(select);
+    await screen.findByRole("option", { name: /musicdrop/i });
     // The backend REFUSES to guess between two music libraries, so the panel
     // must not name one either.
     await expect(screen.findByText(/plex reports/i)).rejects.toThrow();
@@ -677,8 +677,7 @@ describe("PlexSettingsPanel", () => {
 
     const path = await screen.findByLabelText(/library path/i);
     const select = await screen.findByLabelText(/library section/i);
-    await within(select).findByRole("option", { name: /^music$/i });
-    await userEvent.selectOptions(select, "Music");
+    await pickOption(select, "Music");
 
     expect(path).toHaveValue("/musicdrop/sub");
   });

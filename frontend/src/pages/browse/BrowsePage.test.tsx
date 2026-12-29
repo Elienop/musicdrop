@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, test } from "vitest";
 
 import { BrowsePage } from "@/pages/browse/BrowsePage";
 import { renderWithProviders } from "@/test/render";
+import { pickOption } from "@/test/select";
 import { server } from "@/test/msw-server";
 
 const O = window.location.origin;
@@ -328,7 +329,7 @@ describe("BrowsePage", () => {
   test("the sort select drives the sort param and resets the offset", async () => {
     renderWithProviders(<BrowsePage />, { route: "/browse?offset=48" });
     const select = await screen.findByRole("combobox", { name: /sort albums/i });
-    await userEvent.selectOptions(select, "added");
+    await pickOption(select, "Recently added");
     await waitFor(() => {
       expect(lastQuery.get("sort")).toBe("added");
       // useBrowseAlbums always threads offset; the reset lands as "0" (page 1),
@@ -403,9 +404,9 @@ describe("BrowsePage", () => {
     );
     renderWithProviders(<BrowsePage />, { route: "/browse" });
     await screen.findByText("First");
-    await userEvent.selectOptions(
+    await pickOption(
       screen.getByRole("combobox", { name: "Results per page" }),
-      "96",
+      "96 per page",
     );
     await waitFor(() => expect(lastQuery.get("limit")).toBe("96"));
   });

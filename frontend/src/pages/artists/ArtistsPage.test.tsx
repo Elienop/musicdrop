@@ -6,6 +6,7 @@ import { describe, expect, test } from "vitest";
 import type { components } from "@/api/schema";
 import { ArtistsPage } from "@/pages/artists/ArtistsPage";
 import { renderWithProviders } from "@/test/render";
+import { pickOption } from "@/test/select";
 import { server } from "@/test/msw-server";
 
 type Artist = components["schemas"]["Artist"];
@@ -217,9 +218,9 @@ describe("ArtistsPage", () => {
 
     // Switching to 96 per page shows the whole roster and drops the pagers
     // (60 < 96) while the selector stays (60 > 48).
-    await userEvent.selectOptions(
+    await pickOption(
       screen.getByRole("combobox", { name: "Results per page" }),
-      "96",
+      "96 per page",
     );
     expect(await screen.findByText("Artist 59")).toBeInTheDocument();
     expect(screen.queryByRole("navigation")).not.toBeInTheDocument();

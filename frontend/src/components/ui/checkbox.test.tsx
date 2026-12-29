@@ -192,9 +192,9 @@ describe("focus ring contrast", () => {
   test("every focus ring in the app is drawn at /70, never shadcn's /50", () => {
     const rings = focusRingAlphas();
     // Control: a sweep that matched nothing would pass vacuously, which is the
-    // failure mode this test exists to prevent. The four ui/ primitives plus
-    // styles.css plus the hand-rolled selects were 13 sites when written.
-    expect(rings.length).toBeGreaterThanOrEqual(10);
+    // failure mode this test exists to prevent. It found 13 when
+    // written and 9 since the five hand-rolled selects became ui/select.tsx.
+    expect(rings.length).toBeGreaterThanOrEqual(7);
     expect(
       rings.filter((r) => r.alpha !== 70).map((r) => `${r.where} @ /${r.alpha}`),
     ).toEqual([]);

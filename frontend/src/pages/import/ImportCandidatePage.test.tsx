@@ -26,6 +26,7 @@ import {
   unwiredContainerQueries,
 } from "@/test/containerQuery";
 import { renderWithProviders } from "@/test/render";
+import { pickOption } from "@/test/select";
 import { server } from "@/test/msw-server";
 
 const CANDIDATE_URL = `${window.location.origin}/api/import/job-1/albums/1`;
@@ -574,7 +575,11 @@ describe("ImportCandidatePage", () => {
       ),
     ).toBeInTheDocument();
 
-    await user.selectOptions(screen.getByLabelText(/candidate release/i), "1");
+    await pickOption(
+      screen.getByLabelText(/candidate release/i),
+      "71% · MusicBrainz · 2008 reissue",
+      user,
+    );
 
     // The header %, album, and tracklist now reflect the SELECTED release.
     expect(
@@ -631,7 +636,11 @@ describe("ImportCandidatePage", () => {
     renderAt();
 
     await screen.findByRole("heading", { name: /Radiohead - OK Computer$/i });
-    await user.selectOptions(screen.getByLabelText(/candidate release/i), "1");
+    await pickOption(
+      screen.getByLabelText(/candidate release/i),
+      "71% · MusicBrainz · 2008 reissue",
+      user,
+    );
 
     // (b) the legacy note explains the fallback (role=status).
     const note = await screen.findByText(/Showing the top match/i);
@@ -665,9 +674,10 @@ describe("ImportCandidatePage", () => {
     const user = userEvent.setup();
     renderAt();
 
-    await user.selectOptions(
+    await pickOption(
       await screen.findByLabelText(/candidate release/i),
-      "1",
+      "71% · MusicBrainz · 2008 reissue",
+      user,
     );
     await user.click(screen.getByRole("button", { name: /^Apply/i }));
     await waitFor(() =>
@@ -1853,6 +1863,7 @@ describe("ImportCandidatePage — the next question after Apply", () => {
       expect(screen.getByRole("button", { name: /^Skip/i })).toBeDisabled();
       expect(screen.getByRole("button", { name: /use as-is/i })).toBeDisabled();
       expect(screen.getByRole("button", { name: /rescan folder/i })).toBeDisabled();
+      expect(screen.getByRole("combobox", { name: /candidate release/i })).toBeDisabled();
       expect(reviewRenders).toBe(0);
 
       // The bound is five ticks of the active-import poll (1s), so the

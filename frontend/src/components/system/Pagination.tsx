@@ -2,12 +2,12 @@ import { useEffect, useRef, useState } from "react";
 
 import {
   Back,
-  Expand,
   Forward,
   SkipBack,
   SkipForward,
   Spinner,
 } from "@/components/icons";
+import { OptionSelect } from "@/components/system/OptionSelect";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { pageWindow } from "@/lib/pageWindow";
@@ -21,6 +21,11 @@ export const PAGE_SIZE_OPTIONS = [48, 96, 192] as const;
 
 /** One of the selectable page sizes. */
 export type PageSize = (typeof PAGE_SIZE_OPTIONS)[number];
+
+const PAGE_SIZE_CHOICES = PAGE_SIZE_OPTIONS.map((n) => ({
+  value: n,
+  label: `${n} per page`,
+}));
 
 /**
  * The single pagination control. Buttons disable at BOUNDS only — never
@@ -378,9 +383,8 @@ function PageJumpInput({
 }
 
 /**
- * Page-size picker for the paginated grids — a native select (matches the
- * Browse sort select's anatomy) over PAGE_SIZE_OPTIONS. The caller persists
- * the choice (see usePageSize); this is a controlled dumb control.
+ * Page-size picker for the paginated grids, over PAGE_SIZE_OPTIONS. The caller
+ * persists the choice (see usePageSize); this is a controlled dumb control.
  */
 export function PageSizeSelect({
   value,
@@ -390,26 +394,13 @@ export function PageSizeSelect({
   onChange: (n: PageSize) => void;
 }> ) {
   return (
-    // The CandidateReview select anatomy: appearance-none + reserved right
-    // padding + our own caret, because Blink draws the UA arrow flush
-    // against the edge (cramped at toolbar size).
-    <span className="relative shrink-0">
-      <select
-        aria-label="Results per page"
-        className="border-input bg-background focus-visible:border-ring focus-visible:ring-ring/70 h-8 appearance-none rounded-md border px-2 pr-7 text-sm shadow-xs focus-visible:ring-[3px] focus-visible:outline-none"
-        value={value}
-        onChange={(e) => onChange(Number(e.target.value) as PageSize)}
-      >
-        {PAGE_SIZE_OPTIONS.map((n) => (
-          <option key={n} value={n}>
-            {n} per page
-          </option>
-        ))}
-      </select>
-      <Expand
-        className="text-muted-foreground pointer-events-none absolute top-1/2 right-2 size-4 -translate-y-1/2"
-        aria-hidden="true"
-      />
-    </span>
+    <OptionSelect
+      size="sm"
+      aria-label="Results per page"
+      className="w-36"
+      options={PAGE_SIZE_CHOICES}
+      value={value}
+      onChange={onChange}
+    />
   );
 }

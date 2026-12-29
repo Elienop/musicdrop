@@ -18,6 +18,7 @@ import { Albums, Remove, Warning } from "@/components/icons";
 import { AlbumRow } from "@/components/system/AlbumRow";
 import { EmptyState } from "@/components/system/EmptyState";
 import { ErrorState } from "@/components/system/ErrorState";
+import { OptionSelect } from "@/components/system/OptionSelect";
 import { Pagination, PAGE_SIZE } from "@/components/system/Pagination";
 import { SectionLabel } from "@/components/system/SectionLabel";
 import {
@@ -81,8 +82,8 @@ const BANK_REASON_FILTERS: { value: BankReasonFilter; label: string }[] = [
   { value: "no_match", label: BANK_REASON_LABEL.no_match },
 ];
 
-/** Narrows a select value back into the reason-filter space (no cast — the
- * option values all come from BANK_REASON_FILTERS). Unknown falls to default. */
+/** Narrows the `bank_reason` param into the reason-filter space. Unknown falls
+ * to default. */
 function toBankReason(value: string | null): BankReasonFilter {
   return BANK_REASON_FILTERS.find((f) => f.value === value)?.value ?? "";
 }
@@ -94,8 +95,8 @@ function isBankStatus(value: string | null): value is BankStatus {
   );
 }
 
-/** Narrows a select value back into the filter space (no cast — the option
- * values all come from BANK_FILTERS). Unknown values fall to the default. */
+/** Narrows the `bank_status` param into the filter space. Unknown values fall
+ * to the default. */
 function toBankFilter(value: string | null): BankFilter {
   return BANK_FILTERS.find((f) => f.value === value)?.value ?? "";
 }
@@ -399,38 +400,24 @@ export function BankSection() {
           </AlertDialog>
           {/* aria-label names the control (no room for a visible label in the
               toolbar row) — one accessible name, no redundant sr-only twin. */}
-          <select
+          <OptionSelect
+            size="sm"
             aria-label="Filter by status"
+            className="w-44"
+            options={BANK_FILTERS}
             value={filter}
-            onChange={(e) =>
-              setParams({
-                filter: toBankFilter(e.target.value),
-                reason: reasonFilter,
-                offset: 0,
-              })
+            onChange={(next) =>
+              setParams({ filter: next, reason: reasonFilter, offset: 0 })
             }
-            className="border-input bg-background focus-visible:border-ring focus-visible:ring-ring/70 h-8 appearance-none rounded-md border px-2 pr-7 text-sm shadow-xs focus-visible:ring-[3px] focus-visible:outline-none"
-          >
-            {BANK_FILTERS.map((f) => (
-              <option key={f.value} value={f.value}>
-                {f.label}
-              </option>
-            ))}
-          </select>
-          <select
+          />
+          <OptionSelect
+            size="sm"
             aria-label="Filter by reason"
+            className="w-44"
+            options={BANK_REASON_FILTERS}
             value={reasonFilter}
-            onChange={(e) =>
-              setParams({ filter, reason: toBankReason(e.target.value), offset: 0 })
-            }
-            className="border-input bg-background focus-visible:border-ring focus-visible:ring-ring/70 h-8 appearance-none rounded-md border px-2 pr-7 text-sm shadow-xs focus-visible:ring-[3px] focus-visible:outline-none"
-          >
-            {BANK_REASON_FILTERS.map((f) => (
-              <option key={f.value} value={f.value}>
-                {f.label}
-              </option>
-            ))}
-          </select>
+            onChange={(next) => setParams({ filter, reason: next, offset: 0 })}
+          />
         </div>
       </div>
 
