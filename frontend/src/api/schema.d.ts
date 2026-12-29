@@ -3022,12 +3022,18 @@ export interface components {
         };
         /** Body_install_album_cover_endpoint_api_albums__album_id__cover_post */
         Body_install_album_cover_endpoint_api_albums__album_id__cover_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         };
         /** Body_upload_artist_image_override_endpoint_api_artists_image_override_post */
         Body_upload_artist_image_override_endpoint_api_artists_image_override_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         };
         /**
