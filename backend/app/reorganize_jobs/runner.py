@@ -131,6 +131,7 @@ def sweep(
             _reexport_playlists(reg, handle, moved_ids, playlists_dir)
             reg.finish("stopped" if stopped else "done")
     except Exception as exc:  # any crash becomes a failed job, never a lost thread
+        _log.exception("reorganize crashed")
         reg.fail(str(exc) or exc.__class__.__name__)
     finally:
         if on_complete is not None:

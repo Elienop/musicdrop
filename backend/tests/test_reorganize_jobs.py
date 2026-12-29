@@ -1,4 +1,5 @@
 # backend/tests/test_reorganize_jobs.py
+import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -262,3 +263,31 @@ def test_sweep_failure_marks_failed(
     s = reg.state()
     assert s.phase == "failed"
     assert "kaboom" in (s.error or "")
+
+
+def test_sweep_crash_is_logged_once_with_its_traceback(
+    reorganize_lib: Library,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from app.reorganize_jobs import runner
+
+    reg = ReorganizeRegistry()
+    reg.start(scope="library", artist=None, album_id=None, scope_label="library")
+    crash = RuntimeError("kaboom")
+
+    def boom(*a: object, **k: object) -> None:
+        raise crash
+
+    monkeypatch.setattr(runner, "collect_units", boom)
+    handle = make_test_handle(reorganize_lib, beets_dir_for(tmp_path))
+    with caplog.at_level(logging.ERROR):
+        sweep(reg, handle, scope="library", artist=None, album_id=None)
+    s = reg.state()
+    assert (s.phase, s.error) == ("failed", "kaboom")
+    [record] = [r for r in caplog.records if r.levelno >= logging.ERROR]
+    assert (record.name, record.levelname) == ("app.reorganize_jobs.runner", "ERROR")
+    assert record.getMessage() == "reorganize crashed"
+    assert record.exc_info
+    assert record.exc_info[1] is crash  # the traceback of THIS crash

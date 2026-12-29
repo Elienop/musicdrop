@@ -10,6 +10,7 @@ service/client are bound to the MAIN loop and must NOT be reused here.
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable
 from functools import partial
 from pathlib import Path
@@ -27,6 +28,8 @@ from app.beets.artist_art import ArtTrashStore, has_background, write_artist_art
 from app.beets.library import get_artist_mbid, list_artists
 from app.config import Settings
 from app.models.artist_art import ArtistArtOutcome
+
+_log = logging.getLogger(__name__)
 
 
 async def _default_fetch_one(
@@ -135,6 +138,7 @@ async def sweep_async(
 
             await _run_loop(reg, names, real, delay)
     except Exception as exc:  # any crash becomes a failed job, never a lost thread
+        _log.exception("artist art backfill crashed")
         reg.fail(str(exc) or exc.__class__.__name__)
     finally:
         # Fire once on termination (done/stopped/fail) so open tabs repaint the
