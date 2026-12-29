@@ -87,6 +87,20 @@ updates:
           - "eslint-plugin-testing-library"
           - "typescript-eslint"
           - "@typescript-eslint/*"
+      # jsdom gets its own PR, by the owner's choice (2026-09-27, restored 2026-12-29). vitest's
+      # jsdom environment loads a jsdom internal by file path, and jsdom 31.3.0 renamed that
+      # file, so any fetch whose body is a File throws before it is sent (the five
+      # playlist-artwork upload tests; vitest 5.1.2 measured). vitest PR 12353 fixes it, merged
+      # 2026-12-21 and in no release yet. Expect this PR to stay red until then; once a vitest
+      # with the fix has landed through frontend-deps, comment `@dependabot rebase` and merge it
+      # green. Check the RELEASE, the issue is already closed (prints a file name once the fix
+      # is in):
+      #   cd "$(mktemp -d)" && npm pack vitest@latest --silent | xargs tar -xzf && grep -rl webidl2js-api package/dist
+      # This is the second time (jsdom 30.1 in September): leave the group in place after the
+      # merge unless the owner says to delete it.
+      jsdom-waits-for-vitest:
+        patterns:
+          - "jsdom"
       frontend-deps:
         patterns: ["*"]
 

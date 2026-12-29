@@ -654,8 +654,8 @@ entry carries a dated correction block where the pass changed it._
    outcomes, plus a readable log. Depends on the done-row dismiss under Open bugs, which is the
    small half of the same complaint.
 
-10. ~~**Replace the six native `<select>`s with the shadcn Select**~~ — **BUILT 2026-12-29 on
-    `feat/small-and-visible`** (owner, 2026-09-19, on the candidate page: *"the check button is
+10. ~~**Replace the six native `<select>`s with the shadcn Select**~~ — **SHIPPED 2026-12-29, PR #296 = v0.59.0,
+    built on `feat/small-and-visible`** (owner, 2026-09-19, on the candidate page: *"the check button is
     blue as well"*). All six sites (`CandidateReview.tsx`, `BankSection.tsx` twice,
     `BrowsePage.tsx`, `Pagination.tsx`, `PlexSettingsPanel.tsx`) go through one wrapper,
     `frontend/src/components/system/OptionSelect.tsx`, over the new
@@ -742,7 +742,7 @@ entry carries a dated correction block where the pass changed it._
       `docs/superpowers/reports/2026-09-24-bank-sqlite/task-writer-report.md` (gitignored, local).
 
 14. ~~**Trash rows: show when each was trashed, newest first, and shorten their sentences**~~ —
-    **BUILT 2026-12-29 on `feat/small-and-visible`** (owner, 2026-09-24: record now, build
+    **SHIPPED 2026-12-29, PR #296 = v0.59.0, built on `feat/small-and-visible`** (owner, 2026-09-24: record now, build
     later; *"also the sentences are too long for those rows"*).
     - **Time.** `TrashedAlbum.trashed_at` (UTC, nullable) is read from the origin record
       `write_trash_origin` already wrote (`app/beets/trash_origins.py`, `_trashed_at`). The row
@@ -1474,6 +1474,21 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   plexapi exposes an account's share filter as an opaque string, `MyPlexUser.filterMusic`
   (`myplex.py:1236`; `app/plex/service.py` already loads `account.users()`). Display only: the
   sync must keep asking Plex as the user rather than evaluating the filter itself.
+- **Frontend test environment: jsdom waits for vitest again** (2026-12-29, measured on
+  Dependabot's frontend group of 16 updates). jsdom 31.3.0 renamed `lib/generated/idl/utils.js`
+  to `webidl2js-api.js`; vitest 5.1.2 loads the old name by path (its `dist/chunks/index.*.js`),
+  so a `fetch` with a File body throws "Vitest cannot read the bytes of a jsdom Blob" before it
+  is sent. The same five playlist-artwork upload tests fail, and nothing else: supplying that
+  one path makes all 2353 pass, and so does jsdom 31.2.0. The other 15 updates pass every gate
+  with jsdom left at 31.0.1 (Node 22 and 26). Fixed by vitest PR 12353 (merged 2026-12-21), in
+  no release up to 5.2.0-beta.3. The `jsdom-waits-for-vitest` Dependabot group is back
+  (`.github/dependabot.yml`, the owner's 2026-09-27 choice): a red jsdom PR, a green shared
+  group. **To lift:** when a published vitest names `webidl2js-api` in `dist/` (the command is
+  in the group's comment; do not go by vitest issue 12288, closed before any release), let it
+  land through `frontend-deps`, comment `@dependabot rebase` on the jsdom PR and merge it green.
+  When jsdom reaches 31.1 or later, two comments in `frontend/src/test/setup.ts` stop being
+  true (jsdom then has its own `matchMedia` and pointer capture; the stand-ins still override
+  both).
 - ~~**Frontend test environment: jsdom waits for vitest, and one upload assertion proves nothing
   (2026-09-27, from diagnosing Dependabot PR #241).**~~ — **CLOSED 2026-12-07.** jsdom 31.0.1
   merged on PR #244 over vitest 5.1.2, and the `jsdom-waits-for-vitest` group was deleted the
