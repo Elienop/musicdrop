@@ -5,6 +5,7 @@ import { http, HttpResponse } from "msw";
 import { describe, expect, test } from "vitest";
 
 import type { TrashedAlbum } from "@/api/useTrash";
+import { formatTimestamp } from "@/lib/format";
 import { SettingsTrashPage } from "@/pages/settings/SettingsTrashPage";
 import { server } from "@/test/msw-server";
 
@@ -29,7 +30,7 @@ const album: TrashedAlbum = {
 };
 
 /** The backend writes three distinct why-sentences for an IMPORT row
- * (`_NO_RECORD_NOTE` / `_SHARED_FOLDER_NOTE` / `_OUTSIDE_LIBRARY_NOTE`), a
+ * (`_NO_RECORD_NOTE` / `_MOVED_ITEMS_NOTE` / `_OUTSIDE_LIBRARY_NOTE`), a
  * fourth for the `refused` mode (`REFUSED_NOTE` below) and a fifth for
  * `by_hand` (`MOVED_ASIDE_NOTE`) — five sentences out of
  * `trash_manage._restore_fields`, of which this file's fixtures carry three.
@@ -39,16 +40,12 @@ const album: TrashedAlbum = {
  * fail this one.
  *
  * It is NOT a contract — it is a hand-kept COPY of a runtime string that never
- * crosses the OpenAPI schema, so nothing across the boundary can check it. This
- * copy has gone stale twice (the backend widened the sentence to admit a failed
- * write, then widened it again to admit an unusable record, and nothing here
- * noticed, because the fixture defines its own input). Refresh it by hand
- * whenever `trash_manage._NO_RECORD_NOTE` changes. */
+ * crosses the OpenAPI schema, so nothing across the boundary can check it, and
+ * it has gone stale before with nothing here red, because the fixture defines
+ * its own input. Refresh it by hand whenever `trash_manage._NO_RECORD_NOTE`
+ * changes. */
 const NO_RECORD_NOTE =
-  "MusicDrop has no usable record of where this came from: it may predate origin" +
-  " records, its record may have failed to write, or that record may be unusable now" +
-  " (the server log says which). Restoring re-imports it, so beets files it under your" +
-  " current naming rules rather than putting it back.";
+  "Origin unknown. Re-imported under your naming rules.";
 
 /** The other arm. Shared, because several tests need to assert that the two
  * arms differ — an assertion one fixture cannot make on its own. */
@@ -69,12 +66,10 @@ const importedAlbum: TrashedAlbum = {
  * `trash_manage._SYMLINKED_ENTRY_NOTE` for the same reason the import note is:
  * a page that ignored `restore_note` and printed its own copy would satisfy a
  * shape assertion. Same caveat too: this is a hand-kept COPY, not a contract.
- * The assertions around it are regexes over fragments (`/will not restore it/`,
- * `/own Empty both refuse it/`, `/never moved/`), so they keep passing while
- * this drifts — and they did: this fixture sat a rewording behind the backend
- * for a whole slice with nothing red. Refresh it by hand whenever
- * `trash_manage._SYMLINKED_ENTRY_NOTE` changes; the comment beside that string
- * asks for the same thing from the other side.
+ * The assertions around it compare the page with THIS string, so they keep
+ * passing while it drifts from the backend — and they did, for a whole slice.
+ * Refresh it by hand whenever `trash_manage._SYMLINKED_ENTRY_NOTE` changes; the
+ * comment beside that string asks for the same thing from the other side.
  *
  * The rest of the shape is not decoration. Every symlinked entry MusicDrop
  * itself creates is an album's own FOLDER, which reaches the listing through
@@ -86,7 +81,7 @@ const importedAlbum: TrashedAlbum = {
  * media file is walked as a file and lists refused with real tags and a track
  * count (measured: ('linked.flac', 'refused', 1)). MusicDrop's own trashing
  * moves a FOLDER — `trash._album_root`, or the container it makes for a shared
- * one — so it does not produce that row. The two take the same HEDGE arm —
+ * one — so it does not produce that row. Neither gets the no-tags line —
  * `noTracks` is false for a refused row whatever its track count — but they do
  * not render alike: the META line above it reads `track_count`, so the same
  * fixture with track_count 1 / format FLAC renders "1 track · FLAC" where this
@@ -95,12 +90,7 @@ const importedAlbum: TrashedAlbum = {
  * produces, and what that costs is one line — a meta line with tags on a
  * REFUSED row; `album` and `importedAlbum` render that line with tags here. */
 const REFUSED_NOTE =
-  "This Trash entry is a link to a folder or file elsewhere, so MusicDrop will not" +
-  " restore it — following the link would import files that were never in Trash. The" +
-  " album's own files were never moved: they are still where the link points, and" +
-  " adding that folder through Import is what puts the album back in the library." +
-  " Restore and this row's own Empty both refuse it; Empty all removes the link, and" +
-  " only the link.";
+  "A link; its files were never moved. Empty all removes only the link.";
 
 /** The fifth arm: loose files MusicDrop moved aside to replace them — a
  * portrait `Reset to auto` removed, or art a `Save art to library` run
@@ -110,8 +100,7 @@ const REFUSED_NOTE =
  * regular files, so no audio group, so null artist/album/format and
  * track_count 0 — and `origin` is the cache dir they came out of. */
 const MOVED_ASIDE_NOTE =
-  "MusicDrop replaced these files; they are not an album, so there is nothing to" +
-  " restore. To put one back, copy it out of this entry into the folder it was at.";
+  "Not an album. Copy a file back by hand to use it.";
 
 const movedAsideAlbum: TrashedAlbum = {
   folder: "ABBA - artist image",
@@ -175,6 +164,116 @@ describe("SettingsTrashPage", () => {
     expect(await screen.findByText(/2 Brothers - Dreams/)).toBeInTheDocument();
     expect(screen.getByText("2 tracks · FLAC · 1994")).toBeInTheDocument();
     expect(screen.getByText("/data/beets/trash")).toBeInTheDocument();
+  });
+
+  test("a row says when it was trashed, beside a meta line that cannot cut it off", async () => {
+    const trashedAt = "2026-09-24T13:18:05.123456Z";
+    server.use(
+      http.get(TRASH_URL, () =>
+        HttpResponse.json({
+          albums: [{ ...album, trashed_at: trashedAt }],
+          trash_path: "/t",
+        }),
+      ),
+    );
+    renderPage();
+
+    const row = (await screen.findByText("2 Brothers - Dreams")).closest("li");
+    const time = row?.querySelector("time");
+    expect(time).toHaveAttribute("datetime", trashedAt);
+    // The zone and locale belong to the reader, so the expected text comes from
+    // the formatter. Compared raw: en-US puts U+202F before "PM".
+    const when = time?.parentElement;
+    expect(when?.textContent).toBe(` · Trashed ${formatTimestamp(trashedAt)}`);
+    // jsdom computes no layout, so these pin the classes: one line when the
+    // text column has room, two below that with no dot left over, and it is the
+    // META that gives ground (`truncate`), never the time (`shrink-0`).
+    const meta = screen.getByText("2 tracks · FLAC · 1994");
+    expect(meta).toHaveClass("truncate");
+    expect(meta.nextElementSibling).toBe(when);
+    expect(meta.parentElement).toHaveClass("flex-col", "@sm:flex-row");
+    expect(meta.parentElement?.parentElement).toHaveClass("@container");
+    expect(when).toHaveClass("shrink-0");
+    expect(time?.closest(".truncate")).toBeNull();
+    expect(when?.firstElementChild).toHaveClass(
+      "hidden",
+      "whitespace-pre",
+      "@sm:inline",
+    );
+  });
+
+  test("a row with no meta still says when, and a row with no time says nothing", async () => {
+    const trashedAt = "2026-09-24T13:18:05.123456Z";
+    server.use(
+      http.get(TRASH_URL, () =>
+        HttpResponse.json({
+          albums: [{ ...movedAsideAlbum, trashed_at: trashedAt }, album],
+          trash_path: "/t",
+        }),
+      ),
+    );
+    renderPage();
+
+    // No tags were read, so the title is the folder and there is no meta: the
+    // time sits directly under the title, with no separator in front of it.
+    const title = await screen.findByText("ABBA - artist image");
+    expect(title.nextElementSibling?.textContent).toBe(
+      `Trashed ${formatTimestamp(trashedAt)}`,
+    );
+
+    // The null row: no <time>, no word, no separator, and no empty element
+    // holding a gap open — its line is the meta and nothing else.
+    const untimed = screen.getByText("2 Brothers - Dreams").closest("li");
+    expect(untimed?.querySelector("time")).toBeNull();
+    expect(untimed).not.toHaveTextContent(/trashed|unknown/i);
+    const meta = screen.getByText("2 tracks · FLAC · 1994");
+    expect(meta.nextElementSibling).toBeNull();
+    expect(meta.parentElement?.textContent).toBe("2 tracks · FLAC · 1994");
+  });
+
+  test("a row with neither meta nor time has no line for them", async () => {
+    server.use(
+      http.get(TRASH_URL, () =>
+        HttpResponse.json({ albums: [movedAsideAlbum], trash_path: "/t" }),
+      ),
+    );
+    renderPage();
+
+    const title = await screen.findByText("ABBA - artist image");
+    expect(title.nextElementSibling).toContainElement(
+      screen.getByText("Files moved aside."),
+    );
+  });
+
+  test("rows render in the order the API sent, never re-sorted", async () => {
+    // The order is the backend's. This one is no sort's output: not by time or
+    // by name, in either direction, nor with the untimed row first or last.
+    const sent: [string, string | null][] = [
+      ["M", "2026-09-22T10:00:00Z"],
+      ["Z", null],
+      ["A", "2026-09-23T10:00:00Z"],
+      ["K", "2026-09-21T10:00:00Z"],
+    ];
+    server.use(
+      http.get(TRASH_URL, () =>
+        HttpResponse.json({
+          albums: sent.map(([name, trashed_at]) => ({
+            ...album,
+            folder: name,
+            album_artist: name,
+            album: name,
+            trashed_at,
+          })),
+          trash_path: "/t",
+        }),
+      ),
+    );
+    renderPage();
+
+    await screen.findByText("M - M");
+    expect(
+      screen.getAllByText(/^[A-Z] - [A-Z]$/).map((title) => title.textContent),
+    ).toEqual(["M - M", "Z - Z", "A - A", "K - K"]);
   });
 
   test("shows an empty state when Trash is empty", async () => {
@@ -266,11 +365,11 @@ describe("SettingsTrashPage", () => {
     expect(message).not.toHaveClass("text-warning");
   });
 
-  test("a zero-track row keeps Restore enabled and explains the uncertainty", async () => {
+  test("a zero-track row keeps Restore enabled and warns that Empty is permanent", async () => {
     // track_count === 0 means "nothing here produced a readable media Item",
     // NOT "no audio" (see the comment in trash_manage.py) — beets' importer
-    // reads more than Item.from_path does, so Restore may genuinely work. The
-    // row must say so without taking the button away.
+    // reads more than Item.from_path does, so Restore may genuinely work and
+    // the button stays.
     const emptyAlbum: TrashedAlbum = {
       folder: "No Audio - Ghost",
       album_artist: null,
@@ -293,9 +392,11 @@ describe("SettingsTrashPage", () => {
     const restore = await screen.findByRole("button", { name: /^Restore$/ });
     expect(restore).toBeEnabled();
     expect(
-      await screen.findByText(/couldn.t read audio tags here/i),
+      screen.getByText("No readable audio tags. Empty is permanent."),
     ).toBeInTheDocument();
-    expect(restore).toHaveAccessibleDescription(/restore may still work/i);
+    expect(restore).toHaveAccessibleDescription(
+      /No readable audio tags\. Empty is permanent\.$/,
+    );
   });
 
   test("a move-back row names the folder Restore returns it to", async () => {
@@ -332,23 +433,19 @@ describe("SettingsTrashPage", () => {
     expect(screen.getByText(NO_RECORD_NOTE)).toBeInTheDocument();
     // origin survives an import row so the user can put it back by hand.
     expect(screen.getByText("/old-library/Old Band/Demos")).toBeInTheDocument();
-    // A distinctive FRAGMENT, not the whole sentence and not a phrase the
-    // backend is likely to reword: this assertion pinned "no record of where
-    // this came from" and silently stopped matching the day the backend widened
-    // it to "no usable record of…". What it needs to prove is that the note
+    // A FRAGMENT is enough here: what it needs to prove is that the note
     // reaches the button's accessible description at all.
-    expect(restore).toHaveAccessibleDescription(/where this came from/i);
+    expect(restore).toHaveAccessibleDescription(/origin unknown/i);
     expect(restore).toHaveAccessibleDescription(
       /Was at\s+\/old-library\/Old Band\/Demos/,
     );
     expect(screen.queryByText("Exact restore.")).not.toBeInTheDocument();
   });
 
-  test("a zero-track move-back row drops the hedge that would contradict it", async () => {
+  test("a zero-track move-back row only says why it has no track details", async () => {
     // The row this feature exists for: an audio-free husk WITH a recorded
-    // origin is moved back whole. "Restore may still work" next to an exact
-    // promise would be two different answers to the same question, so the
-    // zero-track line explains the empty meta instead.
+    // origin is moved back whole, so its line explains the missing meta and
+    // adds no warning beside the exact promise.
     const husk: TrashedAlbum = {
       folder: "Scans (LP)",
       album_artist: null,
@@ -370,21 +467,19 @@ describe("SettingsTrashPage", () => {
 
     const restore = await screen.findByRole("button", { name: /^Restore$/ });
     expect(restore).toBeEnabled();
-    expect(await screen.findByText(/no track details/i)).toBeInTheDocument();
-    expect(screen.queryByText(/may still work/i)).not.toBeInTheDocument();
-    expect(restore).toHaveAccessibleDescription(/Goes back to/);
+    // The whole string, so the other arm's "Empty is permanent." fails it.
+    expect(screen.getByText("No readable audio tags.")).toBeInTheDocument();
     expect(restore).toHaveAccessibleDescription(
-      /not a sign Restore won’t work/,
+      /Goes back to .*No readable audio tags\.$/,
     );
   });
 
   test("a row that has tracks is not told its tags were unreadable", async () => {
     // The other direction of the same guard, and the direction nothing pinned:
     // dropping `album.track_count === 0` from it left the whole frontend suite
-    // green (measured on this branch: 1338 passed) while this row rendered
-    // "2 tracks · FLAC · 1994" directly above "MusicDrop couldn't read audio
-    // tags here — that's why there are no track details". The hint explains an
-    // EMPTY meta line; on a row that has one it contradicts what it sits under.
+    // green while this row rendered "2 tracks · FLAC · 1994" above "No readable
+    // audio tags." The hint explains an EMPTY meta line; on a row that has one
+    // it contradicts what it sits under.
     server.use(
       http.get(TRASH_URL, () =>
         HttpResponse.json({ albums: [album], trash_path: "/t" }),
@@ -395,9 +490,9 @@ describe("SettingsTrashPage", () => {
     const restore = await screen.findByRole("button", { name: /^Restore$/ });
     expect(screen.getByText("2 tracks · FLAC · 1994")).toBeInTheDocument();
     expect(
-      screen.queryByText(/couldn.t read audio tags here/i),
+      screen.queryByText(/no readable audio tags/i),
     ).not.toBeInTheDocument();
-    expect(restore).not.toHaveAccessibleDescription(/no track details/i);
+    expect(restore).not.toHaveAccessibleDescription(/no readable audio tags/i);
     // Positive control for the matcher: this row IS described — by its outlook
     // line — so the assertion above cannot be passing on an empty description.
     expect(restore).toHaveAccessibleDescription(/Goes back to/);
@@ -420,18 +515,12 @@ describe("SettingsTrashPage", () => {
     renderPage();
 
     await user.click(await screen.findByRole("button", { name: /^Restore$/ }));
+    // The whole string: README quotes it, and the backend answers this one
+    // reason for every occupant, including a DANGLING symlink — so it must not
+    // say "folder", nor that something is "in" it.
     const message = await screen.findByText(
-      /something is at its original path again/i,
+      "Something is at the original path. Clear it, then retry.",
     );
-    expect(message).toHaveTextContent(/still in Trash/i);
-    // The backend answers this one reason for every occupant, including a
-    // DANGLING symlink at the origin — nothing is "in" that and it is not a
-    // folder, so a message promising a "folder" with something "in" it is false
-    // for it and sends the user to clear a path `ls` shows as a dead link. The
-    // word is what the previous wording got wrong, so pin its absence, and pin
-    // the instruction that has to name the same thing.
-    expect(message).not.toHaveTextContent(/folder/i);
-    expect(message).toHaveTextContent(/Clear that path/i);
     expect(screen.queryByText(/^Couldn’t restore$/)).not.toBeInTheDocument();
     // A refusal must not be painted like the success it replaces.
     expect(message).toHaveClass("text-warning");
@@ -538,7 +627,7 @@ describe("SettingsTrashPage", () => {
 
     await user.click(await screen.findByRole("button", { name: /^Restore$/ }));
     expect(
-      await screen.findByText(/something is at its original path again/i),
+      await screen.findByText(/something is at the original path/i),
     ).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /^Restore$/ }));
@@ -546,7 +635,7 @@ describe("SettingsTrashPage", () => {
       /Server fell over/,
     );
     expect(
-      screen.queryByText(/something is at its original path again/i),
+      screen.queryByText(/something is at the original path/i),
     ).not.toBeInTheDocument();
   });
 
@@ -676,8 +765,8 @@ describe("SettingsTrashPage", () => {
     // The reason is visible, in the same place the import note is shown...
     expect(screen.getByText(REFUSED_NOTE)).toBeInTheDocument();
     // ...and reaches BOTH controls, not only the one it renders beside.
-    expect(restore).toHaveAccessibleDescription(/will not restore it/i);
-    expect(empty).toHaveAccessibleDescription(/own Empty both refuse it/i);
+    expect(restore).toHaveAccessibleDescription(/never moved/i);
+    expect(empty).toHaveAccessibleDescription(/Empty all removes only the link/i);
     // The heading must not keep promising a restore that cannot happen.
     expect(screen.getByText("Can’t be restored.")).toBeInTheDocument();
     expect(screen.queryByText("Approximate restore.")).not.toBeInTheDocument();
@@ -734,11 +823,11 @@ describe("SettingsTrashPage", () => {
     ).toBeEnabled();
   });
 
-  test("a refused row drops the zero-track hedge both its buttons would make false", async () => {
-    // The hedge goes on `refused` alone, not on the track count: "Restore may
-    // still work; Empty removes it permanently" is two promises under two
-    // disabled buttons, and it names the wrong cause — nothing under the link
-    // was unreadable, nothing under it was read — so the backend's note is left
+  test("a refused row drops the zero-track line, which would be false on it", async () => {
+    // The line goes on `refused` alone, not on the track count: "Empty is
+    // permanent." would sit beside a disabled Empty, and "No readable audio
+    // tags." names the wrong cause — nothing under the link was unreadable,
+    // nothing under it was read — so the backend's note is left
     // to explain the row. The fixture is zero-track because the rows MusicDrop
     // itself creates are (see `REFUSED_NOTE`), which makes this the rendered
     // default rather than a corner; a refused row that did arrive with tracks
@@ -752,9 +841,9 @@ describe("SettingsTrashPage", () => {
 
     const restore = await screen.findByRole("button", { name: /^Restore$/ });
     expect(
-      screen.queryByText(/couldn.t read audio tags here/i),
+      screen.queryByText(/no readable audio tags/i),
     ).not.toBeInTheDocument();
-    expect(restore).not.toHaveAccessibleDescription(/may still work/i);
+    expect(restore).not.toHaveAccessibleDescription(/no readable audio tags/i);
     // Positive control for the matcher itself: without it the assertion above
     // also passes on a button that is described by nothing at all.
     expect(restore).toHaveAccessibleDescription(/never moved/i);
@@ -785,13 +874,13 @@ describe("SettingsTrashPage", () => {
     // promises an approximate one, the other describes a disabled button.
     expect(screen.queryByText("Approximate restore.")).not.toBeInTheDocument();
     expect(screen.queryByText("Can’t be restored.")).not.toBeInTheDocument();
-    // The zero-track hedge hints at a Restore this row does not have.
+    // Loose files are not an album, so missing audio tags explain nothing here.
     expect(
-      screen.queryByText(/couldn.t read audio tags here/i),
+      screen.queryByText(/no readable audio tags/i),
     ).not.toBeInTheDocument();
     // The note is the only control-level explanation left, so it has to reach
     // the one control that remains.
-    expect(empty).toHaveAccessibleDescription(/nothing to restore/i);
+    expect(empty).toHaveAccessibleDescription(/copy a file back by hand/i);
     expect(screen.getByRole("button", { name: "Empty all" })).toBeEnabled();
   });
 

@@ -140,19 +140,19 @@ beets and MusicDrop are co-located on the same host: beets' library (`library.db
 - **Restore knows where things came from.** When MusicDrop moves a folder to Trash it
   records where that folder came from in a small JSON file alongside — one per Trash entry,
   under `<beets dir>/trash-origins/`, deliberately outside the trashed folder and outside
-  your music library — so each row in **Settings → Trash** says what Restore will do before
-  you click:
+  your music library. In **Settings → Trash**, rows are newest first, each with the date and
+  time it was trashed; a row with no usable record has no time and comes last. Each row also
+  says what Restore will do before you click:
   - **Exact restore** — the folder goes straight back to its own path. This is the only way
     back for an art/booklet leftover the reorganize sweep collected, which has no audio and
     therefore cannot be re-imported at all.
   - **Approximate restore** — no usable origin, so beets re-imports the folder and files it
-    under your *current* naming rules rather than putting it back. The row says which of the
-    three reasons applies: there is no record MusicDrop can use (it may predate origin
-    records, its record may have failed to write, or that record may be unusable now — the
-    server log says which), its files were moved to Trash one by one — which is every album
-    you delete — or its origin is no longer inside the library. Restore stays available in all
-    three; the row just tells you it will not be exact. Restoring brings back the album's
-    tracks; what else the entry holds is what the entry lists.
+    under your *current* naming rules rather than putting it back. There are three reasons:
+    there is no record MusicDrop can use (it may predate origin records, or the record failed
+    to write or is unusable now — the server log has those two), its files were moved to Trash
+    one by one — which is every album you delete — or its origin is no longer inside the
+    library. Restore stays available in all three; the row just tells you it will not be exact.
+    Restoring brings back the album's tracks; what else the entry holds is what the entry lists.
   - **Files moved aside** — loose files MusicDrop moved out of the way when it replaced them:
     art a **Save art to library** run overwrote, or a portrait **Reset to auto** removed. They are
     not an album, so there is no Restore button — copy them out of the entry into the folder the row
@@ -184,14 +184,14 @@ beets and MusicDrop are co-located on the same host: beets' library (`library.db
   promises before clicking Restore. Removing the entry through the app clears both together
   — except for a link entry, which only **Empty all** can remove, and which has no record to
   clear because MusicDrop never writes one for a link.) And a Restore is refused rather than
-  merged when *something is at the album's original path again* — a folder with anything in
+  merged when *something is at the original path* — a folder with anything in
   it, a file, or a symlink including a broken one — nothing moves, the files stay in Trash,
   and the row tells you to clear that path first; an empty leftover folder is not in the way
-  and gets replaced. A Trash row listed at zero tracks only means MusicDrop couldn't read
-  audio tags there; beets' importer reads more formats than the listing does, so Restore may
+  and gets replaced. *No readable audio tags* on a Trash row only means MusicDrop couldn't
+  read any there; beets' importer reads more formats than the listing does, so Restore may
   still work — except on a link entry, which says outright that it can’t be restored. A link
   to a *folder* lists at zero tracks too, because nothing under it is read; a link a hand has
-  placed at a media *file* is listed as that file and shows its tags. The hedge is dropped on
+  placed at a media *file* is listed as that file and shows its tags. That line is dropped on
   the refusal, not on the count.
 - **beets config** — viewer + writable editor, with advisory notices for import keys MusicDrop forces (a saved value that only affects CLI runs is flagged, not silently accepted). `import.delete` is one of them: MusicDrop forces it off, so a copy-mode import leaves your download where it was; a source already inside the library is moved instead. `duplicate_action: upgrade` saves too; in-app imports ignore it, and a CLI `beet import` that upgrades deletes the replaced files outright, not to Trash. Validate and Save read your text the way beets does, and refuse most of what would stop beets starting and bad `import:` switches (`musicbrainz: no`, a bad `replace:` pattern, an include beets would skip, `write: 1`), in beets' own words. Save writes the text exactly as you typed it, comments and `yes`/`no` included. Any plugin name saves; beets decides. **Apply** changes nothing and says what to fix when `config.yaml` is missing, has a YAML error (with its line), lists an `include:` beets would skip (and why), or sets a store layout MusicDrop refuses; if beets rejects a value while loading, Apply puts the running config back. MusicDrop won't start with a skipped include, or with more than 32 includes or 1 MiB of them. Saving a symlinked `config.yaml` writes the file it points to: the link stays, that file keeps its mode, and its folder must be writable. The read-only view hides every setting beets marks secret, whether or not its plugin is on; a copy made with a YAML anchor is not hidden.
 - **Naming** — edit beets path/replace rules with a live preview. When your replace rules leave out beets' own, the page warns, and **Add recommended rules** puts them back; nothing is written until you Save. **Reorganize** — re-apply your naming rules to existing files, and sweep emptied leftover folders into the Trash — the sweep offers only folders the walk found no audio beneath (it does not look inside dot-folders or through symlinks), and skips a live album's own art folder. A move that would silently rename an album's cover (a stray file already holds the cover's name at the destination) is refused instead: the preview flags it as an art conflict, and apply holds back just that album.

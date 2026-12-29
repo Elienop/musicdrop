@@ -2188,7 +2188,7 @@ def test_a_dangling_symlink_at_the_origin_keeps_the_files_in_trash(tmp_path: Pat
     used to say a "folder exists again with anything in it", which for this
     shape is false twice — nothing is in it and it is not a folder — and sent
     the user to clear a path ``ls`` shows as broken. It now says something is at
-    the original path again, which is true here too; ``SettingsTrashPage``
+    the original path, which is true here too; ``SettingsTrashPage``
     carries the same sentence and the reasoning.
 
     The premise is asserted on :func:`occupied` itself rather than on ``exists``

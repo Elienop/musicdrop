@@ -112,7 +112,7 @@ class RestoreResult(BaseModel):
     """Outcome of a restore.
 
     ``already_in_library`` = a matching album is already present, so beets safely
-    skipped; ``origin_occupied`` = something is at the path it came from again —
+    skipped; ``origin_occupied`` = something is at the original path —
     a folder with anything in it, a file, or a symlink INCLUDING a broken one —
     so the move-back would have had to overwrite it, merge into it, or land
     beside it. In both cases the files are back in Trash, untouched.
