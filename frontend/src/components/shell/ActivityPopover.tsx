@@ -74,7 +74,10 @@ export function ActivityButton() {
       </Tooltip>
       <PopoverContent
         align="end"
-        className="w-96"
+        // 16px: the topbar's own side padding on a phone. Radix reports the
+        // width left inside it, so the popover narrows below 416px of viewport.
+        collisionPadding={16}
+        className="w-96 max-w-(--radix-popover-content-available-width)"
         onClickCapture={(event) => {
           // A row's "View" link navigates — close alongside it.
           if ((event.target as HTMLElement).closest("a") !== null) {
@@ -105,8 +108,17 @@ export function ActivityButton() {
                     variant="ghost"
                     size="icon-xs"
                     aria-label={`Dismiss ${row.label}`}
-                    className="mt-3 mr-2 shrink-0"
-                    onClick={() => dismiss(row.id)}
+                    // Centres on the status/View line of a row with a scope
+                    // line, which every finished row has: 12 + 36/2 - 24/2.
+                    className="mt-4.5 mr-2 shrink-0"
+                    onClick={(event) => {
+                      // A dismissed row's neighbour moves up under the pointer,
+                      // so the second click of a double-click would take that
+                      // one too. `detail` is the click count; a key press is 0.
+                      if (event.detail <= 1) {
+                        dismiss(row.id);
+                      }
+                    }}
                   >
                     {/* The button keeps its icon-xs box; only the glyph moves
                         to the spec's inline 16 step. Owner's call 2026-09-20:
@@ -120,9 +132,6 @@ export function ActivityButton() {
             ))}
           </ul>
         )}
-        <p className="text-muted-foreground border-t px-4 py-2 text-xs">
-          Downloads will appear here when Soulseek search ships.
-        </p>
       </PopoverContent>
     </Popover>
   );

@@ -743,7 +743,8 @@ describe("AlbumDetailPage", () => {
     const SUBGRID = [at("col-span-full"), at("grid"), at("grid-cols-subgrid")];
 
     /** One of every row the table draws: two disc headers, a track with its
-     * own artist, an instrumental, and a track missing from the library. */
+     * own artist, an instrumental with no format or length, and a track missing
+     * from the library. */
     async function renderEveryRowKind() {
       server.use(
         http.get(DETAIL_URL, () =>
@@ -752,7 +753,13 @@ describe("AlbumDetailPage", () => {
               mb_albumid: "rel-1",
               tracks: [
                 makeTrack({ id: 1, title: "Guested", artist: "Someone Else", format: "FLAC" }),
-                makeTrack({ id: 2, title: "Wordless", disc: 2, instrumental: true }),
+                makeTrack({
+                  id: 2,
+                  title: "Wordless",
+                  disc: 2,
+                  instrumental: true,
+                  duration_seconds: null,
+                }),
               ],
             }),
           ),
@@ -764,7 +771,7 @@ describe("AlbumDetailPage", () => {
             present_count: 2,
             source: "MusicBrainz",
             missing: [
-              { index: 2, disc: 2, title: "Gone", duration_seconds: 100, mb_trackid: "t3" },
+              { index: 2, disc: 2, title: "Gone", duration_seconds: null, mb_trackid: "t3" },
             ],
           }),
         ),
@@ -815,10 +822,34 @@ describe("AlbumDetailPage", () => {
       expect(add.closest("td")).toHaveClass(at("col-start-5"));
     });
 
-    test("a title and its artist wrap, and a badge drops under a long title", async () => {
+    test("Add to playlist is at the right edge while stacked", async () => {
+      await renderEveryRowKind();
+      const add = screen.getByRole("button", { name: "Add Guested to playlist" });
+      expect(add.closest("td")).toHaveClass("text-center", at("text-right"));
+    });
+
+    test("the '-' of an empty second-line cell is drawn on the wide table only", async () => {
+      const table = await renderEveryRowKind();
+      const dashes = (title: string) => {
+        const row = screen.getByText(title).closest("tr") as HTMLElement;
+        return within(row).getAllByText("-");
+      };
+      // Guested: lyrics. The other two: format, length and lyrics.
+      expect(dashes("Guested")).toHaveLength(1);
+      expect(dashes("Wordless")).toHaveLength(3);
+      expect(dashes("Gone")).toHaveLength(3);
+      for (const dash of within(table).getAllByText("-")) {
+        expect(dash).toHaveClass(at("sr-only"));
+        expect(dash).not.toHaveClass("sr-only");
+      }
+      expect(within(table).getAllByText("No lyrics")).toHaveLength(1);
+    });
+
+    test("a title and its artist wrap at every width, and a badge drops under a long title", async () => {
       await renderEveryRowKind();
       for (const text of ["Guested", "Someone Else", "Gone"]) {
-        expect(screen.getByText(text)).toHaveClass(at("whitespace-normal"), at("wrap-anywhere"));
+        expect(screen.getByText(text)).toHaveClass("whitespace-normal", "wrap-anywhere");
+        expect(screen.getByText(text)).not.toHaveClass("truncate");
       }
       for (const badge of ["instrumental", "missing"]) {
         expect(screen.getByText(badge).parentElement).toHaveClass(at("flex-wrap"));

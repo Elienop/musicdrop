@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -134,16 +134,46 @@ describe("ActivityButton", () => {
     expect(dismiss).toHaveBeenLastCalledWith("reorganize:r1");
   });
 
-  it("shows the empty state and the Soulseek footer hint", async () => {
+  it("dismisses one row per press: not on the second click of a double-click", async () => {
+    // Only the click count: jsdom has no layout, so the row that moves up under
+    // the pointer (the reason for this) can only be seen in a browser.
+    rows = [failedReorganize, doneArtistArt];
+    const user = userEvent.setup();
+    renderWithProviders(<ActivityButton />);
+
+    await user.click(screen.getByRole("button", { name: /^Activity/ }));
+    const button = await screen.findByRole("button", { name: "Dismiss Reorganize" });
+
+    fireEvent.click(button, { detail: 2 });
+    expect(dismiss).not.toHaveBeenCalled();
+    fireEvent.click(button, { detail: 1 });
+    expect(dismiss).toHaveBeenCalledTimes(1);
+
+    // A key press is a click with a count of 0.
+    button.focus();
+    await user.keyboard("{Enter}");
+    expect(dismiss).toHaveBeenCalledTimes(2);
+    await user.keyboard(" ");
+    expect(dismiss).toHaveBeenCalledTimes(3);
+  });
+
+  it("is never wider than the room Radix reports", async () => {
+    // Class wiring only: whether it fits a phone is for a browser to say.
+    renderWithProviders(<ActivityButton />);
+    await userEvent.click(screen.getByRole("button", { name: /^Activity/ }));
+    expect(await screen.findByRole("dialog")).toHaveClass(
+      "w-96",
+      "max-w-(--radix-popover-content-available-width)",
+    );
+  });
+
+  it("shows the empty state and nothing under it", async () => {
     renderWithProviders(<ActivityButton />);
 
     await userEvent.click(screen.getByRole("button", { name: /^Activity/ }));
 
-    expect(await screen.findByText("Nothing running.")).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "Downloads will appear here when Soulseek search ships.",
-      ),
-    ).toBeInTheDocument();
+    const popover = await screen.findByRole("dialog");
+    expect(popover).toHaveTextContent(/^Nothing running\.$/);
+    expect(popover.children).toHaveLength(1);
   });
 });

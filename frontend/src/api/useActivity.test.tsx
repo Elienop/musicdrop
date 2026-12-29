@@ -396,6 +396,24 @@ describe("useActivity", () => {
     expect(result.current.activity.rows).toEqual([]);
   });
 
+  it("stops listening for other tabs' writes once unmounted", () => {
+    const added = vi.spyOn(window, "addEventListener");
+    const removed = vi.spyOn(window, "removeEventListener");
+    const storageListeners = (spy: typeof added | typeof removed) =>
+      spy.mock.calls.filter(([type]) => type === "storage").map(([, listener]) => listener);
+    try {
+      const { unmount } = renderActivity();
+      expect(storageListeners(added)).not.toEqual([]);
+      expect(storageListeners(removed)).toEqual([]);
+
+      unmount();
+      expect(storageListeners(removed)).toEqual(storageListeners(added));
+    } finally {
+      added.mockRestore();
+      removed.mockRestore();
+    }
+  });
+
   it("keeps another tab's dismissal when this tab dismisses its own row", () => {
     const { result } = renderActivity();
     // No storage event: the write must re-read storage, not trust its cache.

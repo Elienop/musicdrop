@@ -58,10 +58,6 @@ const STACKED_TABLE =
   "@max-[28rem]/tracks:grid @max-[28rem]/tracks:grid-cols-[auto_auto_auto_auto_1fr]";
 const STACKED_ROW = cn(STACKED_SUBGRID, "@max-[28rem]/tracks:items-center");
 const STACKED_TITLE = "@max-[28rem]/tracks:col-[2/-1]";
-// `truncate` cannot narrow an auto-layout table column, and on a phone the
-// whole title matters more than one line: wrap, at any character if need be.
-const STACKED_WRAP =
-  "@max-[28rem]/tracks:whitespace-normal @max-[28rem]/tracks:wrap-anywhere";
 // Lets a badge drop under a long title instead of narrowing it.
 const STACKED_TITLE_LINE = "@max-[28rem]/tracks:flex-wrap @max-[28rem]/tracks:gap-y-1";
 // The second-line cells name their row AND their column: a cell with only its
@@ -76,11 +72,12 @@ const STACKED_LENGTH = cn(STACKED_LINE_2, "@max-[28rem]/tracks:col-start-3");
 const STACKED_LYRICS = cn(STACKED_LINE_2, "@max-[28rem]/tracks:col-start-4");
 const STACKED_ADD = cn(
   STACKED_LINE_2,
-  "@max-[28rem]/tracks:col-start-5 @max-[28rem]/tracks:text-left",
+  "@max-[28rem]/tracks:col-start-5 @max-[28rem]/tracks:text-right",
 );
-// Read, not seen: the second line's values speak for themselves, and a hidden
-// header is out of the grid, so it does not widen its column.
-const STACKED_HIDDEN_HEAD = "@max-[28rem]/tracks:sr-only";
+// Read, not seen: the second line's values speak for themselves, so its column
+// headers and the "-" of an empty cell are hidden from sight. Both are then out
+// of flow and do not widen their column.
+const STACKED_UNSEEN = "@max-[28rem]/tracks:sr-only";
 
 export function AlbumDetailPage() {
   const { albumId } = useParams<{ albumId: string }>();
@@ -361,10 +358,10 @@ function AlbumDetailView({ album }: Readonly<{ album: AlbumDetail }>) {
                     #
                   </TableHead>
                   <TableHead className={cn(STACKED_TITLE, STACKED_HEAD)}>Title</TableHead>
-                  <TableHead className={cn("w-16", STACKED_HIDDEN_HEAD)}>Format</TableHead>
-                  <TableHead className={cn("w-20 text-right", STACKED_HIDDEN_HEAD)}>Length</TableHead>
-                  <TableHead className={cn("w-16 text-center", STACKED_HIDDEN_HEAD)}>Lyrics</TableHead>
-                  <TableHead className={cn("w-12 text-center", STACKED_HIDDEN_HEAD)}>
+                  <TableHead className={cn("w-16", STACKED_UNSEEN)}>Format</TableHead>
+                  <TableHead className={cn("w-20 text-right", STACKED_UNSEEN)}>Length</TableHead>
+                  <TableHead className={cn("w-16 text-center", STACKED_UNSEEN)}>Lyrics</TableHead>
+                  <TableHead className={cn("w-12 text-center", STACKED_UNSEEN)}>
                     <span className="sr-only">Add to playlist</span>
                   </TableHead>
                 </TableRow>
@@ -453,16 +450,19 @@ function TrackRow({
   return (
     <TableRow className={STACKED_ROW}>
       <TableCell className="text-muted-foreground pr-4 text-right tabular-nums">
-        {/* Untagged track number comes through as 0 — show an en-dash instead,
+        {/* Untagged track number comes through as 0 — show a hyphen instead,
             matching the duration fallback. */}
         {track.track || "-"}
       </TableCell>
       <TableCell className={STACKED_TITLE}>
         <div className={cn("flex min-w-0 items-center gap-2", STACKED_TITLE_LINE)}>
           <div className="flex min-w-0 flex-col">
-            <span className={cn("truncate", STACKED_WRAP)}>{track.title}</span>
+            {/* Wraps rather than truncates: `truncate` cannot narrow an
+                auto-layout table column, so a long title made the table scroll
+                sideways (the playlist page's rows do the same). */}
+            <span className="whitespace-normal wrap-anywhere">{track.title}</span>
             {showArtist && (
-              <span className={cn("text-muted-foreground truncate text-sm", STACKED_WRAP)}>
+              <span className="text-muted-foreground text-sm whitespace-normal wrap-anywhere">
                 {track.artist}
               </span>
             )}
@@ -488,10 +488,10 @@ function TrackRow({
         </div>
       </TableCell>
       <TableCell className={cn("text-muted-foreground", STACKED_FORMAT)}>
-        {track.format ?? "-"}
+        {track.format ?? <NoValue />}
       </TableCell>
       <TableCell className={cn("text-muted-foreground text-right tabular-nums", STACKED_LENGTH)}>
-        {formatDuration(track.duration_seconds)}
+        {track.duration_seconds === null ? <NoValue /> : formatDuration(track.duration_seconds)}
       </TableCell>
       <TableCell className={cn("text-center", STACKED_LYRICS)}>
         {/* sr-only state text (the MissingTrackRow idiom): aria-label on a
@@ -505,6 +505,16 @@ function TrackRow({
         />
       </TableCell>
     </TableRow>
+  );
+}
+
+/** The "-" of a second-line cell with nothing to show: seen on the wide table,
+ * not while stacked. A screen reader gets the same text at every width. */
+function NoValue(props: Readonly<{ "aria-hidden"?: true }>) {
+  return (
+    <span className={cn("text-muted-foreground", STACKED_UNSEEN)} {...props}>
+      -
+    </span>
   );
 }
 
@@ -528,17 +538,11 @@ function LyricsCell({
     );
   }
   if (instrumental) {
-    return (
-      <span className="text-muted-foreground" aria-hidden="true">
-        -
-      </span>
-    );
+    return <NoValue aria-hidden />;
   }
   return (
     <>
-      <span className="text-muted-foreground" aria-hidden="true">
-        -
-      </span>
+      <NoValue aria-hidden />
       <span className="sr-only">No lyrics</span>
     </>
   );
@@ -562,7 +566,7 @@ function MissingTrackRow({ track }: Readonly<{ track: MissingReleaseTrack }>) {
               qualifier and an aria-labelled badge so the state announces as a
               distinct phrase, not a stray word beside the title. */}
           <span className="sr-only">Not in your library: </span>
-          <span className={cn("text-muted-foreground truncate italic", STACKED_WRAP)}>
+          <span className="text-muted-foreground italic whitespace-normal wrap-anywhere">
             {track.title}
           </span>
           <Badge
@@ -575,16 +579,16 @@ function MissingTrackRow({ track }: Readonly<{ track: MissingReleaseTrack }>) {
         </div>
       </TableCell>
       <TableCell aria-hidden="true" className={cn("text-muted-foreground", STACKED_FORMAT)}>
-        -
+        <NoValue />
       </TableCell>
       <TableCell className={cn("text-muted-foreground text-right tabular-nums", STACKED_LENGTH)}>
-        {formatDuration(track.duration_seconds)}
+        {track.duration_seconds === null ? <NoValue /> : formatDuration(track.duration_seconds)}
       </TableCell>
       <TableCell
         aria-hidden="true"
         className={cn("text-muted-foreground text-center", STACKED_LYRICS)}
       >
-        -
+        <NoValue />
       </TableCell>
       {/* No add-to-playlist for a track that isn't in the library. */}
       <TableCell aria-hidden="true" className={STACKED_ADD} />
