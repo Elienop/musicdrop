@@ -399,25 +399,29 @@ export function BankSection() {
             </AlertDialogContent>
           </AlertDialog>
           {/* aria-label names the control (no room for a visible label in the
-              toolbar row) — one accessible name, no redundant sr-only twin. */}
-          <OptionSelect
-            size="sm"
-            aria-label="Filter by status"
-            className="w-44"
-            options={BANK_FILTERS}
-            value={filter}
-            onChange={(next) =>
-              setParams({ filter: next, reason: reasonFilter, offset: 0 })
-            }
-          />
-          <OptionSelect
-            size="sm"
-            aria-label="Filter by reason"
-            className="w-44"
-            options={BANK_REASON_FILTERS}
-            value={reasonFilter}
-            onChange={(next) => setParams({ filter, reason: next, offset: 0 })}
-          />
+              toolbar row) — one accessible name, no redundant sr-only twin.
+              The two filters share a wrapper so a narrow row wraps them as a
+              pair, not one alone under the bulk buttons. */}
+          <div className="flex flex-wrap items-center gap-2">
+            <OptionSelect
+              size="sm"
+              aria-label="Filter by status"
+              className="w-44"
+              options={BANK_FILTERS}
+              value={filter}
+              onChange={(next) =>
+                setParams({ filter: next, reason: reasonFilter, offset: 0 })
+              }
+            />
+            <OptionSelect
+              size="sm"
+              aria-label="Filter by reason"
+              className="w-44"
+              options={BANK_REASON_FILTERS}
+              value={reasonFilter}
+              onChange={(next) => setParams({ filter, reason: next, offset: 0 })}
+            />
+          </div>
         </div>
       </div>
 
