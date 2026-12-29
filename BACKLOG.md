@@ -1074,11 +1074,12 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
         `DownloadService.cs:424`, `:548-558`, not run): a file the other person has not queued
         within 3 minutes, mainly when `transfers.download.slots` is set (the owner's slskd does
         not set it, read 2026-12-29). Such a folder reads "Cancelled" and goes behind Show more
-        like one cancelled by hand; slskd's reply does not tell the two apart. Keeping every
-        cancelled folder on screen is one condition in `arrangeDownloads`: the owner's call.
+        like one cancelled by hand; slskd's reply does not tell the two apart. Owner,
+        2026-12-29: *"cancelled stay behind show more"*. Settled; not a defect.
       - *The "opened folder stays" rule goes past the owner's three rulings* (code seat): it
         is what the `next` arithmetic in `arrangeDownloads` exists for. Kept so a folder being
-        read does not vanish when another finishes; told to the owner, theirs to drop.
+        read does not vanish when another finishes. Owner, 2026-12-29: *"keep the opened folder
+        rule"*. Settled.
     - **Person and folder names in the Downloads list keep the same weight** (both `text-sm
       font-medium`): owner, 2026-12-15, *"name and folder name same weight i think that is
       proper"*. Settled; not a defect.
