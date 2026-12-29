@@ -112,7 +112,8 @@ class Transfer(_SlskdModel):
 
     ``ended_at`` is UTC: 0.26.2 marks it so as it reads it back
     (``TransfersDbContext.cs:84-86``), and leaves it out until it is set. Kept as
-    text, so a time in some other form cannot make the whole list unreadable.
+    text, so a time written some other way cannot make the whole list unreadable.
+    A value that is not text (a number, an object) still does; 0.26.2 sends text.
     """
 
     id: str

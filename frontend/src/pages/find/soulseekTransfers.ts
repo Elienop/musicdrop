@@ -119,12 +119,15 @@ export function isFinished(state: TransferState): boolean {
 
 /** When a folder's downloads ended: its latest file's time, in milliseconds,
  * or null when no file has one that reads. Never compared as text: slskd trims
- * trailing zeros, so "…13Z" would sort after "…13.5Z". */
+ * trailing zeros, so "…13Z" would sort after "…13.5Z". Folded, not spread into
+ * `Math.max`: a spread of some 125,000 times throws. */
 export function endedAt(files: readonly SoulseekTransfer[]): number | null {
   const times = files
     .map((file) => (file.ended_at === null ? Number.NaN : Date.parse(file.ended_at)))
     .filter((time) => !Number.isNaN(time));
-  return times.length === 0 ? null : Math.max(...times);
+  return times.length === 0
+    ? null
+    : times.reduce((latest, time) => Math.max(latest, time), Number.NEGATIVE_INFINITY);
 }
 
 /** Newest first; an unknown time after every known one. Ties, and the unknown

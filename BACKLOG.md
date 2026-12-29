@@ -1070,6 +1070,12 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
       - *Which folders were opened and how many are shown are never pruned* while the list is
         mounted: a folder cleared in slskd and downloaded again comes back open, and after one
         Show more the cap stays at 10. Leaving Find music resets both.
+      - *slskd cancels some downloads itself* (security seat, read in 0.26.2
+        `DownloadService.cs:424`, `:548-558`, not run): a file the other person has not queued
+        within 3 minutes, mainly when `transfers.download.slots` is set (the owner's slskd does
+        not set it, read 2026-12-29). Such a folder reads "Cancelled" and goes behind Show more
+        like one cancelled by hand; slskd's reply does not tell the two apart. Keeping every
+        cancelled folder on screen is one condition in `arrangeDownloads`: the owner's call.
       - *The "opened folder stays" rule goes past the owner's three rulings* (code seat): it
         is what the `next` arithmetic in `arrangeDownloads` exists for. Kept so a folder being
         read does not vanish when another finishes; told to the owner, theirs to drop.

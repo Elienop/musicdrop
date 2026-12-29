@@ -167,6 +167,9 @@ describe("when a folder's downloads ended", () => {
     const latest = Date.UTC(2026, 11, 15, 10, 5);
     expect(endedAt([early, late, at(null)])).toBe(latest);
     expect(endedAt([late, at("soon"), early])).toBe(latest);
+    // More files than a spread into `Math.max` can take.
+    const many = Array.from({ length: 130_000 }, () => early);
+    expect(endedAt([...many, late])).toBe(latest);
   });
 
   test("unknown when no file has a readable time", () => {
@@ -257,7 +260,9 @@ describe("the Downloads list, arranged", () => {
     const arranged = arrangeDownloads(
       [
         by("ann", folder("a1", 1), folder("a2", 2, "done", "failed"), folder("a3", 3, "failed")),
-        // Cancelled is the owner's own act: an ordinary finished folder.
+        // Cancelled is not a failure: an ordinary finished folder. (Usually the
+        // owner's own act in slskd; slskd also cancels a file the other person
+        // never queued, see BACKLOG.)
         by("bob", folder("b1", 4, "cancelled"), folder("b2", 5, "done", "cancelled"), folder("b3", 6)),
         by("cat", ...[1, 2, 3, 4, 5, 6].map((n) => folder(`c${n}`, null, "queued"))),
       ],
