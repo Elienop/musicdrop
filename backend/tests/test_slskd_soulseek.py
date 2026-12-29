@@ -972,6 +972,7 @@ def test_downloads_keep_slskd_s_grouping_and_order(monkeypatch: pytest.MonkeyPat
                             state="done",
                             percent=50.0,
                             speed=1234.5,
+                            ended_at=None,
                         ),
                         SoulseekTransfer(
                             id="id-music\\A\\01.flac",
@@ -980,6 +981,7 @@ def test_downloads_keep_slskd_s_grouping_and_order(monkeypatch: pytest.MonkeyPat
                             state="downloading",
                             percent=12.5,
                             speed=1234.5,
+                            ended_at=None,
                         ),
                     ],
                 )
@@ -998,11 +1000,34 @@ def test_downloads_keep_slskd_s_grouping_and_order(monkeypatch: pytest.MonkeyPat
                             state="queued",
                             percent=50.0,
                             speed=1234.5,
+                            ended_at=None,
                         )
                     ],
                 )
             ],
         ),
+    ]
+
+
+def test_downloads_say_when_slskd_says_each_one_ended(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each file carries its own ``endedAt``, whatever its state.
+
+    The third is a download between two attempts: slskd words it queued again and
+    keeps the failed attempt's time until the next attempt starts.
+    """
+    transfers = [
+        _transfer("Completed, Succeeded", "m\\1.flac", endedAt="2026-12-15T10:00:13.1234567Z"),
+        _transfer("InProgress", "m\\2.flac"),
+        _transfer("Queued, Locally", "m\\3.flac", endedAt="2026-12-15T10:00:14Z"),
+        _transfer("Completed, Errored", "m\\4.flac", endedAt="2026-12-15T10:00:12.5Z"),
+    ]
+    _serve(monkeypatch, lambda request: _downloads_reply(transfers))
+    files = soulseek.downloads(_CONFIG).people[0].folders[0].files
+    assert [(file.name, file.state, file.ended_at) for file in files] == [
+        ("1.flac", "done", "2026-12-15T10:00:13.1234567Z"),
+        ("2.flac", "downloading", None),
+        ("3.flac", "queued", "2026-12-15T10:00:14Z"),
+        ("4.flac", "failed", "2026-12-15T10:00:12.5Z"),
     ]
 
 

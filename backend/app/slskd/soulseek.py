@@ -396,6 +396,7 @@ def _transfer(transfer: client.Transfer) -> SoulseekTransfer:
         state=_state(transfer.state),
         percent=transfer.percent_complete,
         speed=transfer.average_speed,
+        ended_at=transfer.ended_at,
     )
 
 

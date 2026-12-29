@@ -129,7 +129,13 @@ class SoulseekQueued(BaseModel):
 
 
 class SoulseekTransfer(BaseModel):
-    """One download. ``percent`` is 0 to 100; ``speed`` is bytes per second."""
+    """One download. ``percent`` is 0 to 100; ``speed`` is bytes per second.
+
+    ``ended_at`` is when slskd says it ended: an ISO 8601 UTC time with 0 to 7
+    fractional digits, so compare it as a time, not as text. Null until slskd
+    sets it. ``state`` says whether it is finished: a ``queued`` download waiting
+    to be retried keeps the time its last attempt ended.
+    """
 
     id: str
     name: str
@@ -137,6 +143,7 @@ class SoulseekTransfer(BaseModel):
     state: SoulseekTransferState
     percent: float
     speed: float
+    ended_at: str | None
 
 
 class SoulseekTransferFolder(BaseModel):

@@ -6,7 +6,8 @@ import { formatBytes, formatDuration, SEGMENT_SEP } from "@/lib/format";
 export type SoulseekSort = "speed" | "queue";
 
 /** The cards shown before "Show more", and how many more each press adds
- * (slskd's page: 5, then 5 at a time). */
+ * (slskd's page: 5, then 5 at a time). The Downloads list shows its finished
+ * folders the same way. */
 export const PAGE_SIZE = 5;
 
 /** A file's key within one person's results: slskd's own filename, the folder

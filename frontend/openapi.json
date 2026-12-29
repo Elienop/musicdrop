@@ -18584,6 +18584,17 @@
           "speed": {
             "type": "number",
             "title": "Speed"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
           }
         },
         "type": "object",
@@ -18593,10 +18604,11 @@
           "size",
           "state",
           "percent",
-          "speed"
+          "speed",
+          "ended_at"
         ],
         "title": "SoulseekTransfer",
-        "description": "One download. ``percent`` is 0 to 100; ``speed`` is bytes per second."
+        "description": "One download. ``percent`` is 0 to 100; ``speed`` is bytes per second.\n\n``ended_at`` is when slskd says it ended: an ISO 8601 UTC time with 0 to 7\nfractional digits, so compare it as a time, not as text. Null until slskd\nsets it. ``state`` says whether it is finished: a ``queued`` download waiting\nto be retried keeps the time its last attempt ended."
       },
       "SoulseekTransferFolder": {
         "properties": {

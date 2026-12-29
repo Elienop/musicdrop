@@ -468,6 +468,43 @@ def test_list_downloads_reads_the_grouped_transfers(monkeypatch: pytest.MonkeyPa
 
 
 @pytest.mark.parametrize(
+    "sent",
+    [
+        "2026-12-15T10:00:13.1234567Z",
+        "2026-12-15T10:00:13.12Z",
+        "2026-12-15T10:00:13Z",
+        "2026-12-15T10:00:13.1234567",
+    ],
+    ids=["seven digits", "trailing zeros trimmed", "whole second", "no offset"],
+)
+def test_list_downloads_reads_when_a_transfer_ended_as_sent(
+    sent: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``endedAt`` is text, kept whole.
+
+    .NET writes 0 to 7 fractional digits. 0.26.2 marks this time as UTC, so it
+    sends the ``Z``; one without it still reads.
+    """
+    body = _downloads_body("100", "0").replace(
+        '"elapsedTime"', f'"endedAt": "{sent}", "elapsedTime"'
+    )
+    _serve(monkeypatch, lambda request: httpx.Response(200, content=body.encode()))
+    downloads = client.list_downloads(_BASE, _TOKEN)
+    assert downloads[0].directories[0].files[0].ended_at == sent
+
+
+@pytest.mark.parametrize("sent", ["", '"endedAt": null, '], ids=["left out", "null"])
+def test_list_downloads_reads_a_transfer_that_has_not_ended(
+    sent: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """0.26.2 leaves a null field out of its JSON; a null reads the same."""
+    body = _downloads_body("40", "0").replace('"elapsedTime"', f'{sent}"elapsedTime"')
+    _serve(monkeypatch, lambda request: httpx.Response(200, content=body.encode()))
+    downloads = client.list_downloads(_BASE, _TOKEN)
+    assert downloads[0].directories[0].files[0].ended_at is None
+
+
+@pytest.mark.parametrize(
     ("name", "call"),
     _ALL_CALLS,
     ids=[name for name, _ in _ALL_CALLS],

@@ -55,7 +55,16 @@ function person(username: string, overrides: Partial<Person> = {}): Person {
 }
 
 function transfer(name: string, state: Transfer["state"], overrides: Partial<Transfer> = {}): Transfer {
-  return { id: `${name}-id`, name, size: 1_000_000, state, percent: 0, speed: 0, ...overrides };
+  return {
+    id: `${name}-id`,
+    name,
+    size: 1_000_000,
+    state,
+    percent: 0,
+    speed: 0,
+    ended_at: null,
+    ...overrides,
+  };
 }
 
 /** Wait, in real time, inside `act`: for "nothing more happens" checks. */
@@ -788,10 +797,17 @@ describe("the results", () => {
       "Attributes",
       "Length",
     ]);
+    // A header cell has no padding above its word: top-aligned, the word sits
+    // on the table's top edge (owner, 2026-12-29). Only body cells align top.
+    for (const th of within(rossi).getAllByRole("columnheader")) {
+      expect(th).toHaveClass("align-middle");
+      expect(th).not.toHaveClass("align-top");
+    }
     const flac = within(rossi).getByRole("row", { name: /01 Petit Papa Noël\.flac/ });
-    expect(within(flac).getByText("16/44.1kHz")).toBeInTheDocument();
-    expect(within(flac).getByText("8.6 MB")).toBeInTheDocument();
-    expect(within(flac).getByText("3:07")).toBeInTheDocument();
+    // A body cell of those columns keeps to the name's first line.
+    for (const words of ["16/44.1kHz", "8.6 MB", "3:07"]) {
+      expect(within(flac).getByText(words).closest("td")).toHaveClass("align-top");
+    }
     const mp3 = within(rossi).getByRole("row", { name: /02 Marinella\.mp3/ });
     expect(within(mp3).getByText("245 kbps, VBR")).toBeInTheDocument();
   });
@@ -1501,7 +1517,7 @@ describe("the Soulseek Downloads list", () => {
     );
   }
 
-  test("slskd's downloads per person, in slskd's order; each folder one line until opened", async () => {
+  test("slskd's downloads per person, unfinished first; each folder one line until opened", async () => {
     serve({
       lists: [
         {
@@ -1535,7 +1551,7 @@ describe("the Soulseek Downloads list", () => {
       within(downloads)
         .getAllByRole("heading", { level: 3 })
         .map((heading) => heading.textContent),
-    ).toEqual(["zed", "amy"]);
+    ).toEqual(["amy", "zed"]);
 
     // A folder is named by the peer's full path, as slskd's page and the
     // result cards name it, and closed.
@@ -1567,6 +1583,172 @@ describe("the Soulseek Downloads list", () => {
     );
     expect(within(rowA).getByText("02.mp3").parentElement).toHaveTextContent("02.mp3Queued");
   });
+
+  /** A folder of one finished file, ended at `minute` past ten. */
+  function ended(path: string, minute: number, state: Transfer["state"] = "done") {
+    const ended_at = `2026-12-15T10:${String(minute).padStart(2, "0")}:00.5Z`;
+    return { path, files: [transfer(`${path}.mp3`, state, { ended_at })] };
+  }
+
+  /** The list as it reads down the page: each person's name, then their folders. */
+  function rows(region: HTMLElement): (string | null)[] {
+    return Array.from(region.querySelectorAll("h3, button[aria-expanded]")).map(
+      (row) => row.textContent,
+    );
+  }
+
+  test("five finished folders, then Show more; focus moves to the first folder it adds", async () => {
+    serve({
+      lists: [
+        {
+          people: [
+            // Oldest of all, so no folder of hers shows, and no name.
+            { username: "old", folders: [ended("o1", 1), ended("o2", 2)] },
+            {
+              username: "amy",
+              folders: [
+                ended("a1", 3),
+                ended("a2", 4),
+                ended("a3", 5),
+                { path: "a4", files: [transfer("a4.mp3", "queued")] },
+              ],
+            },
+            {
+              username: "zed",
+              folders: [
+                // Failed: always shown, and not one of the five.
+                ended("z0", 0, "failed"),
+                ...[6, 7, 8, 9, 10].map((minute) => ended(`z${minute}`, minute)),
+              ],
+            },
+          ],
+          active: false,
+        },
+      ],
+    });
+    renderPage();
+    const downloads = await downloadsRegion();
+    const more = await within(downloads).findByRole("button", { name: "Show more (5 left)" });
+    expect(rows(downloads)).toEqual(["amy", "a4", "zed", "z10", "z9", "z8", "z7", "z6", "z0"]);
+
+    more.focus();
+    const user = userEvent.setup();
+    await user.keyboard("{Enter}");
+    expect(rows(downloads)).toEqual([
+      "amy", "a4", "a3", "a2", "a1",
+      "zed", "z10", "z9", "z8", "z7", "z6", "z0",
+      "old", "o2", "o1",
+    ]);
+    // The first new row, which is above folders already on screen.
+    expect(within(downloads).getByRole("button", { name: "a3" })).toHaveFocus();
+    expect(within(downloads).queryByRole("button", { name: /Show more/ })).not.toBeInTheDocument();
+  });
+
+  test("a folder that finishes stays on screen, an opened one stays open, and no other row's words change", async () => {
+    const finished = [1, 2, 3, 4, 5, 6].map((minute) => ended(`a${minute}`, minute));
+    serve({
+      lists: [
+        {
+          people: [
+            { username: "amy", folders: finished },
+            { username: "bob", folders: [{ path: "b1", files: [transfer("b1.mp3", "downloading")] }] },
+          ],
+          active: true,
+        },
+        {
+          people: [
+            // One more queued from amy, and cat arrives: amy's block goes
+            // above bob's, whose folder has finished.
+            {
+              username: "amy",
+              folders: [...finished, { path: "a9", files: [transfer("a9.mp3", "queued")] }],
+            },
+            { username: "bob", folders: [ended("b1", 30)] },
+            { username: "cat", folders: [{ path: "c1", files: [transfer("c1.mp3", "queued")] }] },
+          ],
+          active: true,
+        },
+      ],
+    });
+    renderPage();
+    const downloads = await downloadsRegion();
+    const oldest = await within(downloads).findByRole("button", { name: "a2" });
+    expect(rows(downloads)).toEqual(["bob", "b1", "amy", "a6", "a5", "a4", "a3", "a2"]);
+    await userEvent.setup().click(oldest);
+
+    // Each row's live region, and what changes inside it.
+    const said: (string | null | undefined)[] = [];
+    const observer = new MutationObserver((records) => {
+      for (const { target } of records) {
+        const element = target instanceof Element ? target : target.parentElement;
+        said.push(element?.closest("output")?.textContent);
+      }
+    });
+    const regions = within(downloads).getAllByRole("status");
+    for (const region of regions) {
+      observer.observe(region, { childList: true, characterData: true, subtree: true });
+    }
+
+    // b1 took a place among the five; a2 was the one pushed out, but it is
+    // open, so it stays, as the same row.
+    await findStatus(downloads, "b1: Done", DOWNLOADS_POLL_MS + 1000);
+    expect(rows(downloads)).toEqual([
+      "amy", "a9", "a6", "a5", "a4", "a3", "a2",
+      "cat", "c1",
+      "bob", "b1",
+    ]);
+    // Named apart from the results' own "Show more", which can read the same.
+    expect(
+      within(downloads).getByRole("button", { name: "Show more (1 left)" }),
+    ).toHaveAccessibleDescription("Downloads");
+    expect(oldest).toBeInTheDocument();
+    expect(oldest).toHaveAttribute("aria-expanded", "true");
+    expect(oldest).toHaveFocus();
+    expect(within(downloads).getByText("a2.mp3")).toBeInTheDocument();
+
+    await act(async () => {});
+    observer.disconnect();
+    expect(new Set(said)).toEqual(new Set(["b1: Done"]));
+    // The same elements, moved: none was taken down and built again.
+    for (const region of regions) expect(region).toBeInTheDocument();
+  }, 15_000);
+
+  test("a failed read and Retry keep how many are shown and which folders are open", async () => {
+    const list = {
+      people: [
+        {
+          username: "amy",
+          folders: [
+            ...[1, 2, 3, 4, 5, 6].map((minute) => ended(`a${minute}`, minute)),
+            { path: "a7", files: [transfer("a7.mp3", "queued")] },
+          ],
+        },
+      ],
+      active: true,
+    };
+    serve();
+    let reads = 0;
+    server.use(
+      http.get(DOWNLOADS, () => {
+        reads += 1;
+        return reads === 2 ? new HttpResponse(null, { status: 502 }) : HttpResponse.json(list);
+      }),
+    );
+    renderPage();
+    const user = userEvent.setup();
+    const downloads = await downloadsRegion();
+    await user.click(await within(downloads).findByRole("button", { name: "Show more (1 left)" }));
+    await user.click(within(downloads).getByRole("button", { name: "a1" }));
+    const alert = await within(downloads).findByRole("alert", undefined, {
+      timeout: DOWNLOADS_POLL_MS + 1000,
+    });
+    await user.click(within(alert).getByRole("button", { name: "Retry" }));
+    expect(await within(downloads).findByRole("button", { name: "a1" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(within(downloads).queryByRole("button", { name: /Show more/ })).not.toBeInTheDocument();
+  }, 15_000);
 
   test("a folder that finished with failures reads Done with how many arrived, and keeps only what did not", async () => {
     serve({

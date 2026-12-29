@@ -1,5 +1,6 @@
-import type { SoulseekTransfer } from "@/api/useSoulseek";
+import type { SoulseekDownloads, SoulseekTransfer } from "@/api/useSoulseek";
 import { formatBytes, plural, SEGMENT_SEP } from "@/lib/format";
+import { PAGE_SIZE } from "@/pages/find/soulseekFiles";
 
 export type TransferState = SoulseekTransfer["state"];
 
@@ -109,4 +110,115 @@ export function folderSummary(files: readonly SoulseekTransfer[]): FolderSummary
     .filter((file) => file.state === "downloading")
     .reduce((sum, file) => sum + file.speed, 0);
   return { state, detail, percent: size === 0 ? 0 : wholePercent((got / size) * 100), speed };
+}
+
+/** Whether a folder in this state has nothing queued or downloading. */
+export function isFinished(state: TransferState): boolean {
+  return state !== "queued" && state !== "downloading";
+}
+
+/** When a folder's downloads ended: its latest file's time, in milliseconds,
+ * or null when no file has one that reads. Never compared as text: slskd trims
+ * trailing zeros, so "…13Z" would sort after "…13.5Z". Folded, not spread into
+ * `Math.max`: a spread of some 125,000 times throws. */
+export function endedAt(files: readonly SoulseekTransfer[]): number | null {
+  const times = files
+    .map((file) => (file.ended_at === null ? Number.NaN : Date.parse(file.ended_at)))
+    .filter((time) => !Number.isNaN(time));
+  return times.length === 0
+    ? null
+    : times.reduce((latest, time) => Math.max(latest, time), Number.NEGATIVE_INFINITY);
+}
+
+/** Newest first; an unknown time after every known one. Ties, and the unknown
+ * among themselves, keep their order. */
+function newestFirst<T extends Readonly<{ ended: number | null }>>(items: readonly T[]): T[] {
+  return [...items].sort((a, b) => {
+    if (a.ended === null || b.ended === null) {
+      return Number(a.ended === null) - Number(b.ended === null);
+    }
+    return b.ended - a.ended;
+  });
+}
+
+/** One person's folder, across the whole list: two people can share a path. */
+export function folderKey(username: string, path: string): string {
+  return JSON.stringify([username, path]);
+}
+
+export type ArrangedDownloads = Readonly<{
+  /** The people and folders on screen, in order. */
+  people: SoulseekDownloads["people"];
+  /** How many folders "Show more" still holds back. */
+  left: number;
+  /** The `shown` that reveals the next `PAGE_SIZE` of them. */
+  next: number;
+}>;
+
+/**
+ * slskd's downloads as the page shows them (owner, 2026-12-29). slskd lists
+ * them oldest first and keeps them until they are cleared there.
+ *
+ * - One block per person. People with a folder queued or downloading come
+ *   first, in slskd's order; then the rest, by their newest finished folder,
+ *   on screen or not (so Show more never reorders the blocks).
+ * - In a block, unfinished folders in slskd's order, then finished ones,
+ *   newest first.
+ * - Of the finished folders, the `shown` newest across everyone are on screen,
+ *   wherever their blocks are: a folder that just finished is among the
+ *   newest, so it stays (unless more than `shown` finish in one read, or
+ *   slskd gave it no time that reads). A folder with a failed file is always
+ *   on screen and takes none of those places.
+ * - A folder the owner has opened here (`opened`, by `folderKey`; open now or
+ *   not) stays when newer ones push it past `shown`.
+ * - A person with no folder on screen is left out.
+ */
+export function arrangeDownloads(
+  people: SoulseekDownloads["people"],
+  shown: number,
+  opened: ReadonlyMap<string, boolean>,
+): ArrangedDownloads {
+  const blocks = people.map(({ username, folders }) => {
+    const read = folders.map((folder) => ({
+      folder,
+      key: folderKey(username, folder.path),
+      finished: isFinished(folderSummary(folder.files).state),
+      failed: folder.files.some((file) => file.state === "failed"),
+      ended: endedAt(folder.files),
+    }));
+    const unfinished = read.filter((folder) => !folder.finished);
+    const finished = newestFirst(read.filter((folder) => folder.finished));
+    return {
+      username,
+      unfinished,
+      finished,
+      ended: finished[0]?.ended ?? null,
+    };
+  });
+
+  const capped = newestFirst(
+    blocks.flatMap((block) => block.finished.filter((folder) => !folder.failed)),
+  );
+  const held = capped.filter((folder, rank) => rank >= shown && !opened.has(folder.key));
+  const heldKeys = new Set(held.map((folder) => folder.key));
+  // Past any opened folder among them, so a press adds its full five.
+  const last = held[Math.min(PAGE_SIZE, held.length) - 1];
+  const next = Math.max(shown + PAGE_SIZE, last === undefined ? 0 : capped.indexOf(last) + 1);
+
+  const ordered = [
+    ...blocks.filter((block) => block.unfinished.length > 0),
+    ...newestFirst(blocks.filter((block) => block.unfinished.length === 0)),
+  ];
+  return {
+    people: ordered
+      .map(({ username, unfinished, finished }) => ({
+        username,
+        folders: [...unfinished, ...finished]
+          .filter((folder) => !heldKeys.has(folder.key))
+          .map((folder) => folder.folder),
+      }))
+      .filter((person) => person.folders.length > 0),
+    left: held.length,
+    next,
+  };
 }
