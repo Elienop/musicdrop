@@ -44,10 +44,15 @@ import {
 } from "@/pages/find/soulseekFiles";
 
 /** Hidden below `sm`, where the file cell carries them on a line of its own.
- * `align-top` (over the primitive's `align-middle`): a row is two lines or
- * more on a phone, and every cell keeps to the name's first line rather than
- * centring on the whole row. */
-const WIDE_ONLY = "hidden align-top sm:table-cell";
+ * The header's cells take this alone and keep the primitive's `align-middle`:
+ * a header cell is 40 px tall with no padding above its word, so `align-top`
+ * would put the word on the table's top edge. */
+const WIDE_ONLY = "hidden sm:table-cell";
+
+/** A body cell of those columns. `align-top` (over the primitive's
+ * `align-middle`): a row is two lines or more when a name wraps, and every
+ * cell keeps to the name's first line rather than centring on the whole row. */
+const WIDE_CELL = cn(WIDE_ONLY, "align-top");
 
 /**
  * One person who answered a Soulseek search, as slskd's page shows them: the
@@ -266,11 +271,11 @@ function FolderTable({
                       {fileFacts(file)}
                     </span>
                   </TableCell>
-                  <TableCell className={cn(WIDE_ONLY, "tabular-nums")}>
+                  <TableCell className={cn(WIDE_CELL, "tabular-nums")}>
                     {formatBytes(file.size)}
                   </TableCell>
-                  <TableCell className={WIDE_ONLY}>{formatAttributes(file)}</TableCell>
-                  <TableCell className={cn(WIDE_ONLY, "tabular-nums")}>
+                  <TableCell className={WIDE_CELL}>{formatAttributes(file)}</TableCell>
+                  <TableCell className={cn(WIDE_CELL, "tabular-nums")}>
                     {formatLength(file.length)}
                   </TableCell>
                 </TableRow>

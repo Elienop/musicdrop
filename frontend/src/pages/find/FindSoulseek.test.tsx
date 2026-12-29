@@ -788,6 +788,12 @@ describe("the results", () => {
       "Attributes",
       "Length",
     ]);
+    // A header cell has no padding above its word: top-aligned, the word sits
+    // on the table's top edge (owner, 2026-12-29). Only body cells align top.
+    for (const th of within(rossi).getAllByRole("columnheader")) {
+      expect(th).toHaveClass("align-middle");
+      expect(th).not.toHaveClass("align-top");
+    }
     const flac = within(rossi).getByRole("row", { name: /01 Petit Papa Noël\.flac/ });
     expect(within(flac).getByText("16/44.1kHz")).toBeInTheDocument();
     expect(within(flac).getByText("8.6 MB")).toBeInTheDocument();
