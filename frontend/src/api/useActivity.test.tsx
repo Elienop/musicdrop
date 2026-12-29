@@ -68,6 +68,28 @@ vi.mock("@/api/useDiskSync", () => ({
   useDiskSyncStatus: () => ({ data: diskSyncData }),
 }));
 
+const DISMISSED_KEY = "md.activity.dismissed";
+
+function storedDismissals(): unknown {
+  return JSON.parse(localStorage.getItem(DISMISSED_KEY) ?? "[]");
+}
+
+/** Run `body` with `localStorage` replaced by `descriptor`, then restore it. */
+function withLocalStorage(descriptor: PropertyDescriptor, body: () => void) {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    ...descriptor,
+  });
+  try {
+    body();
+  } finally {
+    if (original) {
+      Object.defineProperty(globalThis, "localStorage", original);
+    }
+  }
+}
+
 function renderActivity() {
   return renderHook(() => ({
     activity: useActivity(),
@@ -83,7 +105,7 @@ describe("useActivity", () => {
     artistArtData = idleArtistArt;
     reorganizeData = idleReorganize;
     diskSyncData = idleDiskSync;
-    sessionStorage.clear();
+    localStorage.clear();
   });
 
   it("returns no rows and zero running when everything is idle", () => {
@@ -304,7 +326,7 @@ describe("useActivity", () => {
     expect(result.current.activity.rows).toEqual([]);
   });
 
-  it("carries the error on failed rows and removes them on dismiss, persisting to sessionStorage", () => {
+  it("carries the error on failed rows and removes them on dismiss, persisting to localStorage", () => {
     reorganizeData = {
       ...idleReorganize, phase: "failed", job_id: "r1", error: "library locked",
     };
@@ -324,29 +346,129 @@ describe("useActivity", () => {
     act(() => result.current.dismissals.dismiss("reorganize:r1"));
 
     expect(result.current.activity.rows).toEqual([]);
-    expect(
-      JSON.parse(sessionStorage.getItem("md.activity.dismissed") ?? "[]"),
-    ).toEqual(["reorganize:r1"]);
+    expect(storedDismissals()).toEqual(["reorganize:r1"]);
   });
 
-  it("excludes failed rows whose id was dismissed in an earlier mount (sessionStorage round-trip)", () => {
-    sessionStorage.setItem(
-      "md.activity.dismissed",
-      JSON.stringify(["artist-art:a1"]),
-    );
-    artistArtData = {
-      ...idleArtistArt, phase: "failed", job_id: "a1", error: "disk full",
+  it("removes a done row on dismiss and leaves the other rows", () => {
+    lyricsData = { ...idleLyrics, phase: "done", job_id: "L1", found: 5 };
+    // A stopped disk sync is a "done" row too.
+    diskSyncData = {
+      ...idleDiskSync, phase: "stopped", job_id: "d1", processed: 3, total: 10,
     };
+    const { result } = renderActivity();
+    const ids = () => result.current.activity.rows.map((row) => row.id);
+    expect(ids()).toEqual(["lyrics:L1", "disk-sync:d1"]);
+
+    act(() => result.current.dismissals.dismiss("lyrics:L1"));
+    expect(ids()).toEqual(["disk-sync:d1"]);
+
+    act(() => result.current.dismissals.dismiss("disk-sync:d1"));
+    expect(ids()).toEqual([]);
+  });
+
+  it("shows the next run of a kind whose last run was dismissed", () => {
+    reorganizeData = {
+      ...idleReorganize, phase: "done", job_id: "r1", moved: 8,
+    };
+    const { result, rerender } = renderActivity();
+    act(() => result.current.dismissals.dismiss("reorganize:r1"));
+    expect(result.current.activity.rows).toEqual([]);
+
+    reorganizeData = {
+      ...idleReorganize, phase: "done", job_id: "r2", moved: 1,
+    };
+    rerender();
+    expect(result.current.activity.rows.map((row) => row.id)).toEqual([
+      "reorganize:r2",
+    ]);
+  });
+
+  it("drops a row another tab dismissed, without a reload", () => {
+    lyricsData = { ...idleLyrics, phase: "done", job_id: "L1", found: 5 };
+    const { result } = renderActivity();
+    expect(result.current.activity.rows).toHaveLength(1);
+
+    act(() => {
+      localStorage.setItem(DISMISSED_KEY, JSON.stringify(["lyrics:L1"]));
+      window.dispatchEvent(new StorageEvent("storage", { key: DISMISSED_KEY }));
+    });
+
+    expect(result.current.activity.rows).toEqual([]);
+  });
+
+  it("keeps another tab's dismissal when this tab dismisses its own row", () => {
+    const { result } = renderActivity();
+    // No storage event: the write must re-read storage, not trust its cache.
+    localStorage.setItem(DISMISSED_KEY, JSON.stringify(["lyrics:L1"]));
+
+    act(() => result.current.dismissals.dismiss("reorganize:r1"));
+
+    expect(storedDismissals()).toEqual(["lyrics:L1", "reorganize:r1"]);
+  });
+
+  it.each([
+    ["broken JSON", "{not json"],
+    ["a non-array", '{"lyrics:L1":true}'],
+    ["null", "null"],
+    ["an array of non-strings", '[1,null,["lyrics:L1"]]'],
+  ])("reads %s in storage as nothing dismissed", (_, stored) => {
+    localStorage.setItem(DISMISSED_KEY, stored);
+    lyricsData = { ...idleLyrics, phase: "done", job_id: "L1", found: 5 };
+    const { result } = renderActivity();
+    expect(result.current.activity.rows).toHaveLength(1);
+    expect(result.current.dismissals.dismissed.size).toBe(0);
+  });
+
+  // The two storage failures are different: a browser that blocks site data
+  // throws on the `localStorage` property itself, a full store only on write.
+  // Either way the dismissal still holds until the page reloads. (The module
+  // keeps it in memory, so these two use job ids no other test uses.)
+  it.each<[string, string, PropertyDescriptor]>([
+    [
+      "blocked",
+      "blocked-1",
+      {
+        get() {
+          throw new DOMException("The operation is insecure.", "SecurityError");
+        },
+      },
+    ],
+    [
+      "full",
+      "full-1",
+      {
+        value: {
+          getItem: () => null,
+          setItem: () => {
+            throw new DOMException("Quota exceeded.", "QuotaExceededError");
+          },
+        },
+      },
+    ],
+  ])("still dismisses a row while storage is %s", (_, jobId, descriptor) => {
+    lyricsData = { ...idleLyrics, phase: "done", job_id: jobId, found: 5 };
+    withLocalStorage(descriptor, () => {
+      const { result, rerender, unmount } = renderActivity();
+      expect(result.current.activity.rows).toHaveLength(1);
+
+      act(() => result.current.dismissals.dismiss(`lyrics:${jobId}`));
+      rerender();
+
+      expect(result.current.activity.rows).toEqual([]);
+      unmount();
+    });
+  });
+
+  it.each(["failed", "done"] as const)("excludes a %s row whose id was dismissed in an earlier mount (localStorage round-trip)", (phase) => {
+    localStorage.setItem(DISMISSED_KEY, JSON.stringify(["artist-art:a1"]));
+    artistArtData = { ...idleArtistArt, phase, job_id: "a1" };
     const { result } = renderActivity();
     expect(result.current.activity.rows).toEqual([]);
     expect(result.current.dismissals.dismissed.has("artist-art:a1")).toBe(true);
   });
 
-  it("never filters running rows by dismissal — only failed ones", () => {
-    sessionStorage.setItem(
-      "md.activity.dismissed",
-      JSON.stringify(["artist-art:a1"]),
-    );
+  it("never filters running rows by dismissal — only finished ones", () => {
+    localStorage.setItem(DISMISSED_KEY, JSON.stringify(["artist-art:a1"]));
     artistArtData = {
       ...idleArtistArt, phase: "running", job_id: "a1",
       processed: 1, total: 4,

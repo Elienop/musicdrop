@@ -1,11 +1,11 @@
 // frontend/src/components/shell/activityToasts.ts
 //
 // Cross-page job-outcome toasts (spec §2). ONE effect, called exactly once —
-// in App, as useActivityToasts(useActivity().rows) — that diffs each row's
+// in App, as useActivityToasts(useActivityRows()) — that diffs each row's
 // state against the previous render via a ref. Only transitions this hook
 // has itself OBSERVED fire: running→done → toast.success, running→failed →
 // toast.error. The first render after a mount/reload only baselines (rows
-// may already be terminal — failed rows persist in the popover — and
+// may already be terminal — finished rows persist in the popover — and
 // re-announcing them would be a toast storm). Rows that vanish without a
 // terminal state (the import probe has no phase) stay silent.
 import { useEffect, useRef } from "react";

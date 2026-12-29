@@ -2,10 +2,10 @@
 //
 // The topbar activity entry point (spec §2) — replaces the three deleted
 // app-wide banners as the ONE place running/failed/done jobs surface.
-// Failed rows persist here with an explicit dismiss (✕), never as permanent
-// chrome. Stop actions are deliberately absent in Phase 2: the stop
-// mutations stay on their settings panels until Phase 3, so JobProgress's
-// onStop simply isn't passed.
+// Finished rows (done or failed) persist here with an explicit dismiss (✕),
+// never as permanent chrome. Stop actions are deliberately absent in Phase 2:
+// the stop mutations stay on their settings panels until Phase 3, so
+// JobProgress's onStop simply isn't passed.
 import { useState } from "react";
 
 import { useActivity, useActivityDismissals } from "@/api/useActivity";
@@ -100,7 +100,7 @@ export function ActivityButton() {
                     href={row.href}
                   />
                 </div>
-                {row.state === "failed" && (
+                {row.state !== "running" && (
                   <Button
                     variant="ghost"
                     size="icon-xs"

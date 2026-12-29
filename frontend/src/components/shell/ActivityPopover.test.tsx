@@ -46,6 +46,16 @@ const failedReorganize: ActivityRow = {
   href: "/settings",
 };
 
+const doneArtistArt: ActivityRow = {
+  id: "artist-art:a1",
+  kind: "artist-art",
+  label: "Writing artist art",
+  scope: "library",
+  state: "done",
+  countsText: "4 written",
+  href: "/settings/metadata",
+};
+
 describe("ActivityButton", () => {
   beforeEach(() => {
     rows = [];
@@ -104,25 +114,24 @@ describe("ActivityButton", () => {
     expect(svg?.getAttribute("class")).toContain("size-4");
   });
 
-  it("offers a Dismiss button on failed rows only, wired to the dismissals store", async () => {
-    rows = [runningLyrics, failedReorganize];
+  it("offers a Dismiss button on done and failed rows, never on running ones, wired to the dismissals store", async () => {
+    rows = [runningLyrics, failedReorganize, doneArtistArt];
     renderWithProviders(<ActivityButton />);
 
     await userEvent.click(screen.getByRole("button", { name: /^Activity/ }));
     await screen.findByText("Reorganize");
 
-    // The accessible name carries the job label so multiple failed rows
+    // The accessible name carries the job label so multiple finished rows
     // stay distinguishable to screen-reader users.
-    const dismissButtons = screen.getAllByRole("button", {
-      name: "Dismiss Reorganize",
-    });
-    expect(dismissButtons).toHaveLength(1);
+    const dismissButtons = screen.getAllByRole("button", { name: /^Dismiss/ });
     expect(
-      screen.queryByRole("button", { name: "Dismiss Lyrics backfill" }),
-    ).not.toBeInTheDocument();
+      dismissButtons.map((button) => button.getAttribute("aria-label")),
+    ).toEqual(["Dismiss Reorganize", "Dismiss Writing artist art"]);
 
+    await userEvent.click(dismissButtons[1]!);
+    expect(dismiss).toHaveBeenLastCalledWith("artist-art:a1");
     await userEvent.click(dismissButtons[0]!);
-    expect(dismiss).toHaveBeenCalledWith("reorganize:r1");
+    expect(dismiss).toHaveBeenLastCalledWith("reorganize:r1");
   });
 
   it("shows the empty state and the Soulseek footer hint", async () => {
