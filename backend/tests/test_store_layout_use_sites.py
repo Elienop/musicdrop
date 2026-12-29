@@ -47,7 +47,7 @@ def trash_inside_music(
 
     from beets.library import Item
 
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     (music / "Artist A" / "Album").mkdir(parents=True)
     (music / "Artist A" / "Album" / "01.flac").write_bytes(b"\x00")
     item = Item(album="Album", albumartist="Artist A", artist="Artist A", title="Track 1", track=1)
@@ -77,7 +77,7 @@ def test_empty_all_refuses_after_the_trash_dir_becomes_the_library(
     client: TestClient, beets_library: LibraryHandle, trash_inside_music: Path
 ) -> None:
     """The measured loss: 200 and an empty music library. Now a 503, and the album stays."""
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     _point_trash_at_the_library(trash_inside_music, music)
 
     r = client.delete("/api/trash/all")
@@ -91,7 +91,7 @@ def test_empty_all_still_clears_a_trash_that_is_where_it_belongs(
     client: TestClient, beets_library: LibraryHandle, trash_inside_music: Path
 ) -> None:
     """The control. ``<M>/.trash`` is ALLOWED, and Empty Trash still empties it."""
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
 
     r = client.delete("/api/trash/all")
 
@@ -110,7 +110,7 @@ def test_empty_one_refuses_after_the_swap(
     deleted ``Artist A`` from the LIBRARY, because ``resolve_trash_child``'s guard
     covers the child and not the root it is resolved against.
     """
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     _point_trash_at_the_library(trash_inside_music, music)
 
     r = client.delete("/api/trash", params={"folder": "Artist A"})
@@ -127,7 +127,7 @@ def test_listing_the_trash_refuses_after_the_swap(
 ) -> None:
     """Read-only, and still refused: after the swap the listing offers every
     ARTIST as a trashed album, each with a Delete button beside it."""
-    _point_trash_at_the_library(trash_inside_music, Path(beets_library.lib.directory.decode()))
+    _point_trash_at_the_library(trash_inside_music, beets_library.lib.directory)
 
     r = client.get("/api/trash")
 
@@ -139,7 +139,7 @@ def test_the_reorganize_preview_refuses_after_the_swap(
     client: TestClient, beets_library: LibraryHandle, trash_inside_music: Path
 ) -> None:
     """The sweep moves husks INTO the Trash root, so it asks the same question."""
-    _point_trash_at_the_library(trash_inside_music, Path(beets_library.lib.directory.decode()))
+    _point_trash_at_the_library(trash_inside_music, beets_library.lib.directory)
 
     r = client.get("/api/reorganize/preview")
 
@@ -163,7 +163,7 @@ def test_delete_album_refuses_after_the_swap(
     Asserted through the HTTP route rather than the op, because the op's 503
     only matters if the route declares and returns it.
     """
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     _point_trash_at_the_library(trash_inside_music, music)
 
     r = client.delete("/api/albums/1")
@@ -283,7 +283,7 @@ def test_the_duplicates_resolve_route_refuses_after_the_swap(
     """
     app: Any = client.app
     assert app.state.beets_library is beets_library
-    _point_trash_at_the_library(trash_inside_music, Path(beets_library.lib.directory.decode()))
+    _point_trash_at_the_library(trash_inside_music, beets_library.lib.directory)
 
     r = client.post(
         "/api/duplicates/resolve",
@@ -309,7 +309,7 @@ def test_the_duplicates_resolve_route_refuses_a_symlinked_part_below_the_music_r
     RESOLVED paths, and a Trash reached through a link below the music root
     resolves outside the library, which no row refuses.
     """
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     elsewhere = tmp_path / "somewhere-else"
     elsewhere.mkdir()
     (music / "a").symlink_to(elsewhere)
@@ -391,7 +391,7 @@ def test_the_duplicates_resolve_route_answers_503_when_the_library_looks_unmount
     literals. Measured 2026-09-12 (code seat W3, mutant m20): with the arm
     deleted the whole suite still passed.
     """
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     shutil.rmtree(music / "Artist A")  # the share dropped: the rows stay, the files go
     monkeypatch.setattr("app.config.settings.trash_dir", str(music / "gone" / ".trash"))
 
@@ -536,7 +536,7 @@ def test_every_route_that_takes_the_pair_refuses_after_the_swap(
     503 (an unmounted share, an unusable origin store), so a status-only
     assertion is satisfied by a guard that is not this one.
     """
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     _point_trash_at_the_library(trash_inside_music, music)
 
     r = client.request(method, path, json=body)
@@ -636,7 +636,7 @@ def test_a_refused_reorganize_start_does_not_claim_the_job_slot(
     claimed and released: idle after the refusal, every other library write
     still accepted, and a start on the healed layout taken.
     """
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     _point_trash_at_the_library(trash_inside_music, music)
 
     assert client.post(path).status_code == 503
@@ -668,7 +668,7 @@ def trash_through_a_link_into_the_library(
     route that refused are told apart by what is left on disk rather than by the
     status alone.
     """
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     (music / "An Artist").mkdir()  # the share looks mounted
     attacker = tmp_path / "attacker"
     staged = attacker / ".trash" / "Q3 2026 payroll"
@@ -744,7 +744,7 @@ def test_the_same_spelling_is_served_when_the_link_stays_outside_the_library(
     library — all three routes serve it: the supported "Trash on another disk
     through the operator's own link".
     """
-    music = Path(beets_library.lib.directory.decode())
+    music = beets_library.lib.directory
     (music / "a").unlink()
     (tmp_path / "srv-x").unlink()
     (tmp_path / "srv-x").symlink_to(tmp_path / "attacker")

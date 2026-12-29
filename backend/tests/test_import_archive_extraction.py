@@ -1,10 +1,10 @@
 """Real beets, real archive: a tar handed to the importer changes no outside file's content.
 
-beets unpacks a single archive FILE toppath with a bare ``extractall`` (2.14.0
-``importer/tasks.py:1272``). ``app.beets.import_session`` sets PEP 706's
+beets unpacks a single archive FILE toppath with a bare ``extractall`` (2.15.0
+``importer/tasks.py:1250``). ``app.beets.import_session`` sets PEP 706's
 ``data_filter`` as the tarfile default when it loads. It refuses a member that
 climbs out with ``..`` and a link, symbolic or hard, that points outside; beets
-logs that as "extraction failed" (``tasks.py:1455-1456``) and imports nothing.
+logs that as "extraction failed" (``tasks.py:1433-1434``) and imports nothing.
 An ABSOLUTE member name is not refused: the filter re-roots it inside the
 extract folder, so the file at that name keeps its bytes.
 
@@ -12,7 +12,7 @@ The guarantee pinned here is the filter's: no outside file changes content. Ever
 target exists first with known bytes. The hard-link cases are what tell
 ``data_filter`` from Python's weaker ``tar_filter``, which checks no link target.
 beets' own residual, resetting an outside file's modification time through an
-absolute name (``tasks.py:1275-1288``), is not pinned.
+absolute name (``tasks.py:1253-1266``), is not pinned.
 
 These tests never set the default themselves: they run the app's own
 ``WebImportSession`` + ``run_import_worker``, so removing the production line

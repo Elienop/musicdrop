@@ -1,17 +1,17 @@
 """What beets' import walk does with a folder's names, for the folder browser.
 
 beets has no listing API, and its walker ``util.sorted_walk``
-(``beets/util/__init__.py:209-263``) calls ``os.path.isdir`` on every entry, so
+(``beets/util/__init__.py:224-278``) calls ``os.path.isdir`` on every entry, so
 the browser lists with ``os.scandir`` instead. What it takes from beets is what
 decides which folders an import skips, so the browser hides the same ones:
 
 * the two keys ``albums_in_dir`` hands the walk, ``ignore`` and
-  ``ignore_hidden`` (``beets/importer/tasks.py:1529-1535``), read here the way it
+  ``ignore_hidden`` (``beets/importer/tasks.py:1507-1512``), read here the way it
   reads them, with the patterns encoded because the walk runs on bytes;
-* the walk's plain ``fnmatch.fnmatch`` on each name (``util/__init__.py:236-237``);
+* the walk's plain ``fnmatch.fnmatch`` on each name (``util/__init__.py:251-252``);
 * beets' own hidden test, ``util.hidden.is_hidden``, which on Linux is a dot-name
-  and takes no ``stat`` (``beets/util/hidden.py:49-51``);
-* the order the walk sorts a level in, ``bytes.lower`` (``util/__init__.py:256-258``);
+  and takes no ``stat`` (``beets/util/hidden.py:52-53``);
+* the order the walk sorts a level in, ``bytes.lower`` (``util/__init__.py:271-273``);
 * and ``util.normpath``, which the import session maps over every source
   (``beets/importer/session.py:79``), so a typed path lists the folder a start
   on it would walk.

@@ -231,6 +231,22 @@ def test_variant_gate_detects_en_dash_on_asis(
     assert [a.album for a in task.find_duplicates(lib)] == ["Greatest Hits - Chapter One"]
 
 
+def test_variant_gate_reads_the_artist_of_an_asis_album_with_no_album_artist(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # As-is data keeps the files' ``artist`` key, and beets matches on it
+    # (importer/tasks.py:563-565). Reading ``albumartist`` alone, the key an
+    # applied match carries, finds nothing here.
+    lib = _lib_album_in("Radiohead", "Greatest Hits - Chapter One", tmp_path)
+    task = _asis_task("Greatest Hits " + _EN_DASH + " Chapter One", "Radiohead", monkeypatch)
+    for item in task.items:
+        item.albumartist = ""
+    del task.source  # cached by the lookup, before the tag was cleared
+    session = _gate_session(ImportBridge(), lib)
+    session._install_dup_guard(task)
+    assert [a.album for a in task.find_duplicates(lib)] == ["Greatest Hits - Chapter One"]
+
+
 def test_variant_gate_detects_case_variant(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     lib = _lib_album_in("Radiohead", "greatest hits - chapter one", tmp_path)
     task = _apply_task(_match("GREATEST HITS - CHAPTER ONE"), monkeypatch)

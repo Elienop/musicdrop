@@ -193,8 +193,8 @@ def test_validate_refuses_a_quoted_and_an_unquoted_string_for_a_filing_flag(
 def test_validate_refuses_a_non_bool_for_every_other_switch_beets_reads_typed(
     client: TestClient, tmp_path: Path, key: str, value: str
 ) -> None:
-    """beets reads these with ``.get(bool)`` (``importer/stages.py:385``,
-    ``importer/tasks.py:510,1475``). Before, MusicDrop's own rule refused ``n``
+    """beets reads these with ``.get(bool)`` (``importer/stages.py:380``,
+    ``importer/tasks.py:500,1453``). Before, MusicDrop's own rule refused ``n``
     and ``'no'`` for ``write`` and ``delete`` but read ``1`` as True, and did not
     check ``remux_mp3_in_wav`` at all, so ``write: 1`` saved and failed every
     import."""

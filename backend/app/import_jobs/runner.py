@@ -310,7 +310,7 @@ class BeetsImportRunner:
         if options is not None and options.operation == "copy":
             # getattr (not attribute access) because self._lib is typed ``object``;
             # direct access would trip mypy attr-defined. noqa: B009 for the same reason.
-            directory: bytes = getattr(self._lib, "directory")  # noqa: B009
+            directory: Path = getattr(self._lib, "directory")  # noqa: B009
             # ANY in-library member refuses the whole start: a partial import
             # would leave the caller believing every path was handled.
             if any(is_in_library_source(directory, path) for path in paths):

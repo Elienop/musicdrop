@@ -209,10 +209,12 @@ entry carries a dated correction block where the pass changed it._
        (`feat/import-keep-downloads`, 2026-09-19) ends it at the question it is on. The
        N-questions half stays true; its remedy is the Stop.
      - **beets' state file fails open, silently.** `ImportState._open` swallows any read error
-       at DEBUG (`importer/state.py:73-85`, a missing file included) and `_save` then
-       overwrites the file, so a truncated `state.pickle` loses the whole history with no
-       signal. The visible result is a duplicate question instead of a skip, not a silent
-       second import. Recorded, not guarded (`decisions` #57): probing the pickle ourselves is
+       at DEBUG (`importer/state.py`, a missing file included) and `_save` then
+       overwrites the file, so an unreadable `state.pickle` loses the whole history with no
+       signal. Since beets 2.15.0 the write is locked and swapped in whole, so beets itself no
+       longer truncates it; the swap replaces a symlinked state file and fails with a log line
+       on a single-file bind mount (security seat, 2026-12-29). The visible result is a
+       duplicate question instead of a skip, not a silent second import. Recorded, not guarded (`decisions` #57): probing the pickle ourselves is
        a layer around beets.
      - **The bank row is deleted when Review now's start returns 202,** not when the import
        ends, and a failed delete is swallowed.
@@ -762,6 +764,38 @@ entry carries a dated correction block where the pass changed it._
       Read alone, the link row's "Empty all removes only the link" is about that entry; Empty
       all still deletes every other row.
 
+15. **Release notes owed for the beets 2.15 port** (Dependabot's beets PR, 2026-12-29; the pin is
+    now `beets==2.15.*`). Operator-facing, for the release that ships it:
+    - **No database migration.** `beets/library/migrations.py` is byte-identical to 2.14.1; a
+      library 2.14 opened gets no new `library.db-before-*.bak`, and a fresh install writes none.
+      Rollback measured by the security seat: one library and history file went 2.14.1, 2.15.0,
+      2.14.1 with identical reads.
+    - **Duplicates.** With `artist_credit: yes`, or `original_date: yes` with `year` among the
+      duplicate keys, an import now asks about a duplicate that 2.14 missed: beets matches on the
+      fields it will write (`importer/tasks.py`, `chosen_info`).
+    - **Editing an album into a title that artist already has.** The apply now lands in the
+      `%aunique{}` folder (`One [2002]`); the preview still shows the plain name (see *Open bugs*).
+    - **Lyrics.** Synced LRCLib lyrics ending in a blank line are kept as synced (2.14 saved the
+      plain text). `lyrics.lrclib.url` can point at your own LRCLib. With the `lyrics` plugin on,
+      imports mark instrumental tracks. beets says the `google` source stops on January 1, 2027;
+      a Google 400 or 403 now reads as "none found", not as a failed fetch.
+    - **Genius, a beets bug.** A refused `genius_api_key` raises `KeyError: 'meta'` when Genius
+      is a source and no earlier source has the track. In the album lyrics job that fails the
+      job; with the `lyrics` plugin enabled it stops an import before files are placed (see
+      *Open bugs*). LRCLib-only setups, the default, are not affected.
+    - **Naming.** New `%tunique{}` tells apart same-titled tracks on one album. New
+      `empty_component_replace` fills an empty folder name. `%aunique{}` follows an edit
+      without a restart. A tag holding a backslash (`AC\DC`) is stored correctly; rows stored
+      wrong before are not repaired.
+    - **MusicBrainz.** Re-importing files prefers the release they were tagged from; skipped
+      data and video tracks no longer count in a disc's total; a hybrid SACD reads
+      `Hybrid SACD`. From the changelog, not run.
+    - **lastgenre.** An empty `whitelist:` or `canonical:` is an error now: use `yes`, `no` or
+      a file path. `lastfm.api_key` is used if set (masked in Settings). From the changelog.
+    - **permissions plugin.** No longer changes the mode of a sibling folder sharing the
+      library's prefix (`music-inbox` beside `music`); measured by the security seat.
+    - **Artwork.** High-resolution iTunes covers download again (changelog).
+
 The 40 banked #143 Plex review Minors stay fully adjudicated (2026-08-25, every item
 re-verified against v0.44.0): 12 shipped as the triage fix slice (see Recently shipped), 12
 recorded below, 3 accepted as deliberate, 3 were already fixed. Of the 12 recorded, the
@@ -769,6 +803,71 @@ three that sat under Open bugs shipped in #184; the nine under Deferred minors r
 Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
 
 ## Open bugs / hardening
+
+- **What the beets 2.15 port leaves open (2026-12-29, from the writer and the two standing
+  seats).** The port followed beets and added no mechanism; these are recorded, not built.
+  One operator behind one password is the threat model for all of them.
+  - **Medium, older than the port: "Fetch from online sources" deletes your own cover image
+    when it is outside the music folder.** `app/beets/cover.py` (`fetch_cover_candidate`)
+    treats any candidate outside `directory:` as a temporary download and unlinks it, but
+    beets looks in the album's own folder first. Measured by both seats on 2.14.1 and
+    2.15.0: an album outside the library loses its `cover.jpg`, a `fetchart.fallback` image
+    is deleted, and so is the cover of an album whose `directory:` is a symlink. Engine:
+    beets cleans up by source, never by location (`beetsplug/fetchart.py`,
+    `LocalArtSource.cleanup` is a no-op), and keeps downloads and resized copies under its
+    own temp folder (`beets.util.get_module_tempdir`). `tests/test_cover_adapter.py` pins
+    the wrong rule (a stand-in download in an ordinary folder must be deleted). A corrected
+    line, next branch.
+  - **Low: with `fetchart.cover_format` set, the same fetch converts the library's cover.**
+    beets writes the converted image beside the original and removes the original
+    (`beets/util/artresizer.py`), so `cover.png` becomes `cover.jpg` while the album row
+    still names `cover.png`. Measured on both versions. Overriding `cover_format` for the
+    fetch stops it and makes a real download ignore the setting: the owner's call.
+  - **Low, beets 2.15.0's bug: a refused Genius token raises `KeyError: 'meta'`.**
+    `beetsplug/lyrics.py` reads `response["meta"]`, which Genius' refusal lacks, and beets'
+    own `handle_request` catches only `RequestException`. Two ways in: the album lyrics job
+    (`app/beets/lyrics.py`, `_try_backend`, fails the job; 2.14.1 read `fetch_failed`), and,
+    with the `lyrics` plugin enabled, beets' own import stage, which stops the import with
+    the album's rows still naming the download folder (measured by the code seat with a
+    faked 401). Needs Genius among `lyrics.sources`, a refused key, and no earlier source
+    having the track. Fix shape for the first: also catch `KeyError` and `TypeError` there
+    (a list, string or null error body raises the second), with a test. The second needs a
+    guard around a beets stage: a new mechanism, or an upstream fix.
+  - **Low: the edit preview and the apply disagree under `%aunique{}`.** Retitle an album to
+    a title that artist already has: the preview says `One` (or refuses the move) and the
+    apply lands in `One [2002]`. 2.15.0 clears its template memo on every `store()`
+    (`beets/library/models.py`); on 2.14.1 the two agreed only because the apply reused the
+    preview's stale answer. The landing is right, the preview is not. `tmpl_aunique` reads
+    the STORED album and beets has no option for unsaved edits (could not find one).
+  - **Low: the review page's duplicate notice can stay silent where the import will ask.**
+    `app/beets/import_mapping.py` passes `match.info.artist` and its year to
+    `find_import_duplicates`; beets 2.15.0 matches on `match.info.item_data`, which honours
+    `artist_credit` and `original_date`. Measured: with either setting on, beets finds the
+    duplicate and the notice shows none. No data is lost: the import asks. Fix shape,
+    untested: read artist, album and year from `item_data` in both places (the page shows
+    the same two fields, so check their readers).
+  - **Low: a bad `empty_component_replace` passes Validate, then every path raises.** A
+    number, `true`, a list, a mapping, and the texts `'\1'` and `'\q'` all save; beets reads
+    the key only when it builds a path (`beets/util/__init__.py`, `get_empty_component_replace`).
+    `path_sep_replace: 5` has always done the same. With a bad value live an import fails
+    with rows naming the download folder (importing again after the fix repairs it), and
+    Reorganize raises although its docstring says "Never raises". Fix shape, untested: one
+    typed read for each key in `config_check.py` that also tries the text once as a
+    replacement.
+  - **Low: a Google 400 or 403 is swallowed by beets.** The track reads `not_found` and is
+    marked checked, where 2.14.1 gave `fetch_failed`. Telling the two apart would be a new
+    mechanism.
+  - **Informational: a password inside `lyrics.lrclib.url` is not masked** in the redacted
+    pane, the lyrics rows or a failed fetch's log line. beets masks whole keys by flag, never
+    values; `lrcmux.url` already behaved so. Same operator, same file.
+  - **Upstream, read only: `%aunique{}` fills a shared table and reads it back**
+    (`beets/library/models.py`), and every `store()` empties it; a `store()` from another
+    thread in between could file an album without its disambiguator. Not measured.
+  - **Could replace code of ours:** `Library.contains` (`beets/library/library.py`) for
+    `_inside_library` and the cover prefix check, once symlink and case behaviour are
+    compared; plain `lib.directory` for the remaining `os.fsdecode(lib.directory)` reads.
+    A `%tunique{}` insert chip in Naming beside `%aunique{}`
+    (`frontend/src/pages/settings/namingFields.ts`).
 
 - **What Find music's backend (S1, `feat/find-music-yubal`) leaves open (2026-12-08, from the
   standing seats).** Each item is a NEW mechanism, so per the triage rule it is recorded here,
@@ -2702,9 +2801,9 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     `Item.destination`). The warning therefore drops its "filed outside your library" clause
     and gives beets' own reason, paraphrasing its `replace` docs ("these replacements are
     used to avoid confusing problems or errors with the filesystem"). The owner chose the
-    wording. The pin `beets==2.14.*` still admits 2.14.0, where the preview's new strip
-    (`naming.py` `_render_one`) would hide the escape. The lock (2.14.1) and `uv sync --frozen`
-    (`Dockerfile:19`) keep 2.14.0 out. The pin names one minor by decisions #71, so it stays.
+    wording. The pin is `beets==2.15.*` since the 2.15 port, so 2.14.0, where the preview's strip
+    (`naming.py` `_render_one`) would hide the escape, can no longer be installed. The pin names
+    one minor by decisions #71.
 
 - **What the Naming rules fix leaves open (2026-09-26).** New mechanisms, not built; from the
   code and UI seats on `fix/naming-beets-path-rules`.

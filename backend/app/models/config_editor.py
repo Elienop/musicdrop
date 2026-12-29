@@ -170,7 +170,7 @@ class ImportSection(BaseModel):
         on the raw view, and a non-empty string is truthy — so ``move: 'no'``
         saved clean, fired no advisory, and handed the user a MOVE they believed
         they had turned off. ``write`` it reads with ``.get(bool)``, which
-        raises on a string (``beets/importer/stages.py:385``). Unquoted ``no``
+        raises on a string (``beets/importer/stages.py:380``). Unquoted ``no``
         parses to a real bool and never reaches this; unquoted ``y`` and
         ``maybe`` are strings, as beets reads them. ``reflink`` keeps
         ``"auto"``, a real beets value.

@@ -573,7 +573,7 @@ def _clear_beets_globals() -> Iterator[None]:
 
     Implementation note: the reset drops every confuse source, ``config.set()``
     override and redaction and re-arms the lazy read (confuse's
-    ``LazyConfig.clear()`` alone leaves ``_materialized`` set, core.py:749).
+    ``LazyConfig.clear()`` alone leaves ``_materialized`` set, core.py:764).
     ``setup_beets()`` re-reads ``config.yaml`` either way; the reset is for the
     tests that read ``beets.config`` without calling it.
 

@@ -1,5 +1,4 @@
 import logging
-import os
 from datetime import datetime
 from pathlib import Path
 
@@ -54,9 +53,9 @@ def test_setup_honors_library_and_directory_from_file(tmp_path: Path) -> None:
     )
     handle = setup_beets(str(tmp_path))
     try:
-        # Library.path and Library.directory are bytes in beets.
-        assert Path(os.fsdecode(handle.lib.path)) == lib_file
-        assert Path(os.fsdecode(handle.lib.directory)) == music_dir
+        # Both are Paths in beets (``directory`` since 2.15).
+        assert handle.lib.path == lib_file
+        assert handle.lib.directory == music_dir
     finally:
         close_library(handle.lib)
 
@@ -100,7 +99,7 @@ def test_fixture_resets_confuse_between_tests(tmp_path: Path) -> None:
     The first two asserts are the fixture's own work: an earlier test's
     sources and ``config.set()`` overrides are gone and confuse is re-armed
     (``LazyConfig.clear()`` alone leaves ``_materialized`` set, confuse
-    core.py:749). Without that, a test reading ``beets.config`` without calling
+    core.py:764). Without that, a test reading ``beets.config`` without calling
     ``setup_beets`` would see the earlier test's config. ``setup_beets`` itself
     re-reads the user file either way (``setup._read_config``).
 
@@ -249,7 +248,7 @@ def test_the_starter_keeps_beets_own_replace_rules_verbatim_and_in_order(tmp_pat
     artist, album artist or album rendered an absolute subpath and
     ``Item.destination`` dropped ``directory`` (``//00 .flac``, measured
     2026-09-26). beets 2.14.1 strips the leading separator itself
-    (``beets/library/models.py:1294``), so that escape is beets' to guard now;
+    (``beets/library/models.py:1292``), so that escape is beets' to guard now;
     this test pins what the starter still owes. Loaded through the real starter.
     """
     import beets

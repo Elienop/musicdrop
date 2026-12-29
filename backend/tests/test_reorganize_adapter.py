@@ -45,9 +45,9 @@ def test_album_label(reorganize_lib: Library) -> None:
 def test_item_moves_detects_misfiled(reorganize_lib: Library) -> None:
     with reorganize_lib.music_dir_context():
         ir = _album(reorganize_lib, "In Rainbows")
-        assert all(_item_moves(reorganize_lib, i) for i in ir.items())
+        assert all(_item_moves(i) for i in ir.items())
         disc = _album(reorganize_lib, "Discovery")
-        assert not any(_item_moves(reorganize_lib, i) for i in disc.items())
+        assert not any(_item_moves(i) for i in disc.items())
 
 
 def test_describe_album_misfiled_has_distinct_dirs(reorganize_lib: Library) -> None:
@@ -142,7 +142,7 @@ def test_reorganize_album_moves_and_prunes(reorganize_lib: Library) -> None:
     # DB paths now point at the new location.
     with reorganize_lib.music_dir_context():
         again = _album(reorganize_lib, "In Rainbows")
-        assert all(not reorg._item_moves(reorganize_lib, i) for i in again.items())
+        assert all(not reorg._item_moves(i) for i in again.items())
 
 
 def test_reorganize_album_already_in_place_skips(reorganize_lib: Library) -> None:
@@ -720,7 +720,7 @@ def test_reorganize_album_allows_a_swap_between_its_own_tracks(tmp_path: Path) -
         os.path.join("X", "Swap", "02 B.mp3"): b"\x00TWO",
     }
     with lib.music_dir_context():
-        assert not any(_item_moves(lib, i) for i in next(iter(lib.albums())).items())
+        assert not any(_item_moves(i) for i in next(iter(lib.albums())).items())
 
 
 def test_reorganize_album_allows_a_destination_that_is_the_same_file(tmp_path: Path) -> None:
@@ -1217,7 +1217,7 @@ def test_art_preflight_reports_the_expected_destination_on_a_free_name(
         art.write_bytes(b"real art")
         album.artpath = os.fsencode(str(art))
         album.store()
-        dests = reorg._unit_dests(lib, list(album.items()))
+        dests = reorg._unit_dests(list(album.items()))
         result = reorg.art_preflight(lib, album, dests)
     assert result.collision is None
     assert result.expected_dest is not None
@@ -1394,10 +1394,10 @@ def _two_disc_lib(tmp_path: Path) -> tuple[Library, int, list[Item], Path]:
     return lib, _require_id(album.id), items, music
 
 
-def _settle_disc1(lib: Library, items: list[Item]) -> None:
+def _settle_disc1(items: list[Item]) -> None:
     """Physically settle disc 1 at its destination: rename the file, update
     and store ``item.path``. Caller is under ``lib.music_dir_context()``."""
-    settled = bytes(items[0].destination(basedir=lib.directory))
+    settled = bytes(items[0].destination())
     os.makedirs(os.path.dirname(settled), exist_ok=True)
     os.rename(os.fsdecode(bytes(items[0].path)), os.fsdecode(settled))
     items[0].path = settled
@@ -1411,7 +1411,7 @@ def test_reorganize_art_follows_the_settled_albums_actual_mover(tmp_path: Path) 
     would miss it, move the files, and divert the art."""
     lib, aid, items, music = _two_disc_lib(tmp_path)
     with lib.music_dir_context():
-        _settle_disc1(lib, items)  # disc 1 is already at its destination
+        _settle_disc1(items)  # disc 1 is already at its destination
         disc2 = music / "Ann" / "Boxset" / "Disc 02"
         disc2.mkdir(parents=True)
         (disc2 / "cover.jpg").write_bytes(b"stray")  # holds the art's real target
@@ -1434,7 +1434,7 @@ def test_reorganize_ignores_a_stray_in_a_dir_the_art_never_visits(tmp_path: Path
     the raw first dest (disc 1) would find the stray and REFUSE a clean move."""
     lib, aid, items, music = _two_disc_lib(tmp_path)
     with lib.music_dir_context():
-        _settle_disc1(lib, items)  # disc 1 is already at its destination
+        _settle_disc1(items)  # disc 1 is already at its destination
         disc1 = music / "Ann" / "Boxset" / "Disc 01"
         (disc1 / "cover.jpg").write_bytes(b"stray")  # dir the art never visits
         album = lib.get_album(aid)

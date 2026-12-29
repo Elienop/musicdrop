@@ -14,7 +14,7 @@ Thread-safety: may run on an API threadpool thread while a live import's own
 lookups are in flight. beets' HTTP layer makes that safe by construction:
 ``TimeoutAndRetrySession`` is a singleton ``requests.Session`` whose
 ``RateLimitAdapter`` paces every request under its own ``threading.Lock``
-(2.14.0 beetsplug/_utils/requests.py:44-62, :65, :106-122).
+(2.15.0 beetsplug/_utils/requests.py:45-63, :66, :109-125).
 
 beets imports are allowed here (inside app/beets/, CLAUDE.md rule 3).
 """

@@ -28,7 +28,7 @@ def _cas(client: TestClient) -> str:
 
 def _head(beets_library: LibraryHandle) -> str:
     """Lines 1-2: a ``directory:`` and ``library:`` every policy accepts."""
-    return f"directory: {beets_library.lib.directory.decode()}\nlibrary: library.db\n"
+    return f"directory: {beets_library.lib.directory}\nlibrary: library.db\n"
 
 
 def _read(loc: str, msg: str, line: int | None, column: int | None) -> dict[str, object]:
@@ -164,7 +164,7 @@ def test_a_path_beets_cannot_read_is_one_row_without_a_class_name(
 ) -> None:
     """Measured before: "Input is not a valid path for <class 'pathlib.Path'>".
     The schema's own row for the same key is dropped: one problem, one row."""
-    text = text.replace("DIR", f"directory: {beets_library.lib.directory.decode()}")
+    text = text.replace("DIR", f"directory: {beets_library.lib.directory}")
     assert _refused(client, beets_library, text) == [row]
 
 
@@ -324,7 +324,7 @@ def test_a_check_leaves_the_live_beets_state_as_it_found_it(
     client: TestClient, beets_library: LibraryHandle, tmp_path: Path
 ) -> None:
     """``get_plugin_names`` adds to ``sys.path``, ``beetsplug.__path__`` and the
-    global config (``beets/plugins.py:478-486``); the check replays its reads on
+    global config (``beets/plugins.py:492-500``); the check replays its reads on
     a candidate instead, and loads no plugin."""
     plugin_dir = tmp_path / "plugins"
     plugin_dir.mkdir()

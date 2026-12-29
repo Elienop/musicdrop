@@ -42,7 +42,7 @@ class _StubLib:
     """
 
     def __init__(self, root: Path, albums: list[_StubAlbum]) -> None:
-        self.directory = os.fsencode(str(root))
+        self.directory = root
         self._albums = albums
 
     def music_dir_context(self) -> Any:

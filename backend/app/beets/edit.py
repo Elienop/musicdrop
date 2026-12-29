@@ -307,11 +307,7 @@ def _plan_moves(
     # rows below. Filtered to INSIDE-library tracks up front: apply's move
     # phase skips outside files entirely, so a plan row for one would
     # promise a move that never happens.
-    dests = [
-        (it, bytes(it.destination(basedir=lib.directory)))
-        for it in items
-        if _inside_library(lib, it)
-    ]
+    dests = [(it, bytes(it.destination())) for it in items if _inside_library(lib, it)]
     # The same pre-flight the apply runs, over the same input: every
     # inside-library track, including the ones whose path does not change,
     # because a track sitting on its name is exactly what makes a mate's
@@ -461,7 +457,7 @@ def _move_item(lib: Library, item: Any, dest: bytes) -> str | None:
         # move failure it is, so the caller reports it (a real I/O error during
         # the move below — permission, disk — still raises as before).
         raise FileNotFoundError(f"source file is missing: {os.fsdecode(old_path)}")
-    item.move(basedir=lib.directory, store=False, with_album=False)
+    item.move(store=False, with_album=False)
     landed = bytes(item.path)
     # Keyed off the ACTUAL landing, never the computed destination: a diverted
     # file must take its own lyrics with it.
@@ -486,7 +482,7 @@ def _move_pass(
     """Run one move pass over the queue; return the tracks that diverted and
     must be retried (empty when the pass settled)."""
     active = [it for it in inside if _require_id(it.id) not in stuck]
-    dests = [(it, bytes(it.destination(basedir=lib.directory))) for it in active]
+    dests = [(it, bytes(it.destination())) for it in active]
     refusals = _move_refusals(lib, dests)
     wanted = {_require_id(it.id): dest for it, dest in dests}
     diverted: list[Any] = []
@@ -568,11 +564,7 @@ def _write_tags(items: list[Any], errors: dict[int, list[str]]) -> tuple[set[int
 def _move_phase(lib: Library, album: Any, items: list[Any]) -> tuple[set[int], dict[int, str]]:
     """Pre-flight the batch and refuse it whole on an art collision; otherwise
     move. Returns the moved ids and the per-track move problems."""
-    dests = [
-        (it, bytes(it.destination(basedir=lib.directory)))
-        for it in items
-        if _inside_library(lib, it)
-    ]
+    dests = [(it, bytes(it.destination())) for it in items if _inside_library(lib, it)]
     # The art dir must be predicted from the tracks that will actually
     # move: beets picks it from the first item whose move CHANGED its
     # path, and a track _move_refusals refuses never moves. On the

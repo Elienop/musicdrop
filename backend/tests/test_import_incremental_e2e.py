@@ -2,8 +2,8 @@
 
 A hardlink leaves the download in place, so the folder is still there to be
 added again — and beets would meet the album a second time. beets' own import
-history is what refuses that (``importer/session.py:246-256``), it is only
-written when ``incremental`` is on (``importer/tasks.py:502-506``), and
+history is what refuses that (``importer/session.py:246-258``), it is only
+written when ``incremental`` is on (``importer/tasks.py:492-496``), and
 ``run_import_worker`` is what turns both keys on for a hardlink run.
 
 Nothing here is faked except the MusicBrainz lookup (``tag_album``): the
@@ -299,10 +299,10 @@ def _stop_during_placement(
     """Fail the ``nth`` file placement the way a cross-device hardlink fails.
 
     beets raises ``FilesystemError`` out of ``util.hardlink`` on EXDEV
-    (``B/util/__init__.py:586-592``) and the import run does not catch it, so an
+    (``B/util/__init__.py:598-604``) and the import run does not catch it, so an
     injected raise from the same function reaches exactly the same code. The
     filing flag and the ``util`` function ``Item.move_file`` calls for it share a
-    name (``B/library/models.py:1065-1099``). Returns an ``armed`` dict the
+    name (``B/library/models.py:1062-1096``). Returns an ``armed`` dict the
     caller flips off before the repair run.
     """
     from beets import util
@@ -449,8 +449,8 @@ def test_the_offered_remedy_finishes_the_album_and_trashes_nothing(
     run = _import(lib, source, ImportBridge(), trash_dir=trash)
     assert run.errors == []
     # beets' own shape: every row names a file this task is importing, so
-    # ``find_duplicates`` excludes the album (``B/importer/tasks.py:588-598``)
-    # and ``remove_replaced`` (``:819-826``) drops the rows at ``task.add``.
+    # ``find_duplicates`` excludes the album (``B/importer/tasks.py:581-591``)
+    # and ``remove_replaced`` (``:812-819``) drops the rows at ``task.add``.
     assert run.duplicates == []
     (album,) = list(lib.albums())
     detail = get_album_detail(lib, _require_id(album.id))

@@ -357,7 +357,7 @@ class _RootOnlyLib:
     """
 
     def __init__(self, music_dir: Path) -> None:
-        self.directory = os.fsencode(str(music_dir))
+        self.directory = music_dir
         self.path = os.fsencode(str(music_dir.parent / "library.db"))
 
 

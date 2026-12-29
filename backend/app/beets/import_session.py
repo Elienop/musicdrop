@@ -103,13 +103,13 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 # beets unpacks an archive FILE handed to the importer with a bare
-# ``extractall`` and offers no filter (2.14.0 ``importer/tasks.py:1272``). PEP 706's
+# ``extractall`` and offers no filter (2.15.0 ``importer/tasks.py:1250``). PEP 706's
 # app-wide default (Python 3.14's own) refuses tar members that climb out with
 # ``..`` and links, symbolic or hard, that point outside; beets logs that as
-# "extraction failed" (``tasks.py:1455-1456``). An absolute member name is
+# "extraction failed" (``tasks.py:1433-1434``). An absolute member name is
 # re-rooted inside the extract folder (CPython 3.12 ``tarfile.py:773-774``), so no
 # archive content lands outside. beets still sets modification times on the raw
-# names (``tasks.py:1275-1288``). Set on import of the module that owns the only
+# names (``tasks.py:1253-1266``). Set on import of the module that owns the only
 # ImportSession: before any import, on every thread.
 tarfile.TarFile.extraction_filter = staticmethod(tarfile.data_filter)
 
@@ -556,7 +556,7 @@ def _task_source_paths(task: Any) -> set[Any]:
     """Every file the CURRENT task is reading, as beets' own re-import test reads it.
 
     Stored-path form, byte-compared — the expression beets uses to exclude a
-    re-import from its own duplicates (``importer/tasks.py:589``) and to find the
+    re-import from its own duplicates (``importer/tasks.py:582``) and to find the
     rows it deletes at ``task.add``. Not ``task.paths``, which holds the toppath
     DIRECTORIES; what a MOVER may touch asks :class:`_SourceFiles`.
     """
@@ -879,7 +879,7 @@ class WebImportSession(ImportSession):
         count rides the bridge and every job state reports it.
 
         beets answers True for a RESUMED folder too, not only a history one
-        (``importer/session.py:246-256``). Every arm ``run_import_worker`` forces
+        (``importer/session.py:246-258``). Every arm ``run_import_worker`` forces
         pins ``resume: False``; a run it leaves alone can count a resume skip.
         """
         known = bool(super().already_imported(toppath, paths))
@@ -893,7 +893,7 @@ class WebImportSession(ImportSession):
         # decision: a banked astracks apply (directive) OR an attended park the
         # user decided astracks (_astracks_in_flight, armed by choose_match). An
         # astracks choice re-pipelines each file as a SingletonImportTask whose
-        # choose_match routes HERE (beets tasks.py:976-978), so ASIS is what
+        # choose_match routes HERE (beets tasks.py:955-957), so ASIS is what
         # actually imports the tracks - the chunk-1 SKIP silently imported
         # NOTHING for the attended path (the bug this branch fixes). Every other
         # mode (inbox, sweep, non-astracks directives) keeps SKIP; the import
@@ -903,7 +903,7 @@ class WebImportSession(ImportSession):
         #
         # A stop does NOT land here mid-expansion. beets re-pipelines each file
         # as its own SingletonImportTask and runs it through the remaining
-        # stages on its own (stages.py:253-263, :461-478), so each track is
+        # stages on its own (stages.py:253-263, :473-490), so each track is
         # placed and history-recorded separately: aborting between track 3 and
         # track 4 leaves one album half in the library and half in the download
         # folder, in move mode with the landed half already gone from the
@@ -926,10 +926,10 @@ class WebImportSession(ImportSession):
         RETURN a ``DuplicateAction`` enum (the pipeline assigns it to
         ``task.duplicate_action``) instead of mutating boolean flags. beets calls
         it for any APPLY/ASIS/RETAG task with library duplicates, whatever
-        ``import.duplicate_action`` says (2.14.0 ``importer/stages.py:419-430``).
+        ``import.duplicate_action`` says (2.15.0 ``importer/stages.py:414-425``).
         This override replaces the base method, beets' only reader of that key
         (``importer/session.py:175-183``), and never returns REMOVE or UPGRADE,
-        so beets' deleting arms (``importer/stages.py:361-365``) stay unreachable.
+        so beets' deleting arms (``importer/stages.py:356-360``) stay unreachable.
         We reuse the album's feed index (stashed by choose_match) so the prompt
         flips that one row, then block the serial worker until a decision arrives.
         An unattended run with a bank banks the prompt (reason
@@ -1430,7 +1430,10 @@ class WebImportSession(ImportSession):
         """
         exact: list[Any] = list(exact_find(lib))
         info = task.chosen_info()
-        artist = info.get("artist")
+        # Keyed as beets keys it: an as-is task carries the files' ``artist``, an
+        # applied match its library fields, so ``albumartist``
+        # (``beets/importer/tasks.py:563-567``).
+        artist = info["artist"] if "artist" in info else info.get("albumartist")
         album = info.get("album")
         if artist is None or album is None:
             # as-is/no-artist guard (mirrors beets) and no album name: nothing
@@ -2191,7 +2194,7 @@ class WebImportSession(ImportSession):
 # Without it two overlapping calls interleave: the second snapshots the first's
 # FORCED values and its finally writes them in as the user's. beets re-reads that
 # global late (``ImportTask.finalize`` -> ``cleanup`` at
-# ``importer/tasks.py:508-512``), so an explicit MOVE can reach finalize reading
+# ``importer/tasks.py:498-502``), so an explicit MOVE can reach finalize reading
 # another run's copy+delete.
 _CONFIG_FORCE_LOCK = threading.Lock()
 
@@ -2228,13 +2231,13 @@ def _history_flags(
     """beets' import history for one run, from the four exclusive arms in order.
 
     A folder is recorded when ``incremental`` is on and the album was not
-    SKIPped-with-``incremental_skip_later`` (``importer/tasks.py:502-506``), and
+    SKIPped-with-``incremental_skip_later`` (``importer/tasks.py:492-496``), and
     a recorded folder is skipped before any hook fires
-    (``importer/session.py:246-256``).
+    (``importer/session.py:246-258``).
 
     A ``directive`` run is non-incremental; a ``sweep`` is incremental; then the
     ``incremental`` flag, whose ``False`` is ``beet import -I``
-    (``ui/commands/import_/__init__.py:303-309``); then the file operation
+    (``ui/commands/import_/__init__.py:321-327``); then the file operation
     ``forced`` resolves to — a run that HARDLINKS leaves the download in place,
     so history is what stops the same folder meeting the album a second time,
     with ``incremental_skip_later`` on so a SKIPped album is offered again.
@@ -2294,7 +2297,7 @@ def is_cross_device_hardlink(exc: FilesystemError) -> bool:
     """Whether beets raised ``exc`` because ``util.hardlink`` got ``EXDEV``.
 
     Read from the exception, never its English: beets raises it inside
-    ``except OSError`` with the verb ``"link"`` (``util/__init__.py:586-593``),
+    ``except OSError`` with the verb ``"link"`` (``util/__init__.py:598-605``),
     so the ``OSError`` is its ``__context__``. The verb is what names the
     hardlink: ``copy_file_range(2)`` and the reflink ioctl answer ``EXDEV`` too,
     and a beets that let one reach a ``"copy"`` or ``"reflink"`` error must keep
@@ -2389,10 +2392,10 @@ def run_import_worker(
     and the duplication that forcing prevents cannot happen when nothing is
     copied. ``link``/``hardlink``/``reflink`` are snapshotted and forced off with
     it, because beets' stage picks the operation by falling through those in
-    order (``importer/stages.py:367-380``) — with move and copy off, a user
+    order (``importer/stages.py:362-375``) — with move and copy off, a user
     config of ``link: yes`` would otherwise symlink the album into the templated
     path. Nothing is deleted either way: ``ImportTask.cleanup`` removes originals
-    only when ``copy and delete`` (``importer/tasks.py:527-534``).
+    only when ``copy and delete`` (``importer/tasks.py:517-524``).
 
     ``sweep`` scopes the banking sweep's beets flags to this one run (same
     snapshot/restore discipline as move/copy): ``incremental`` on — beets'
@@ -2400,7 +2403,7 @@ def run_import_worker(
     (SKIPped tasks are recorded too: ``incremental_skip_later`` is forced
     ``no`` so a user's ``yes`` cannot stop that recording, which left every
     later sweep re-banking the same folders; the bank is the re-entry path for
-    a banked folder, not a re-sweep). ``resume`` off EXPLICITLY — beets 2.14.0
+    a banked folder, not a re-sweep). ``resume`` off EXPLICITLY — beets 2.15.0
     clears it itself when ``incremental`` is on
     (``importer/session.py:100-101``, read live by ``want_resume`` at ``:140``),
     so ours is redundant today and kept so the behaviour does not depend on that
@@ -2475,7 +2478,7 @@ def run_import_worker(
         # ``search_ids`` list. ``.get(bool)`` VALIDATES rather than coerces
         # (``delete: 1`` raises ConfigTypeError), so snapshotting through it
         # turned a non-bool in the USER's config into OUR failure; beets reads
-        # these with ``.get(bool)`` itself (``importer/tasks.py:508-512``). The
+        # these with ``.get(bool)`` itself (``importer/tasks.py:498-502``). The
         # set is a superset of the keys beets' own ``set_config`` writes and
         # never restores.
         orig_threaded = config["threaded"].get()
@@ -2500,8 +2503,8 @@ def run_import_worker(
         # Fail before the force, not inside beets' pipeline: a default import
         # leaves ``copy``, ``move`` and ``write`` to the user, and beets reads
         # them with ``.get(bool)`` only after the rows are added: ``write`` in
-        # ``manipulate_files`` (``importer/stages.py:385``), ``copy`` and
-        # ``move`` in ``finalize`` (``importer/tasks.py:508-512``), after the
+        # ``manipulate_files`` (``importer/stages.py:380``), ``copy`` and
+        # ``move`` in ``finalize`` (``importer/tasks.py:498-502``), after the
         # album is filed. Without this, ``copy: 1`` in config.yaml
         # files the album and then fails the job.
         for validated in ("copy", "move", "write"):
@@ -2517,10 +2520,10 @@ def run_import_worker(
             # (``test_default_operation_pins_delete_off_and_leaves_filing_to_the_user``).
             # beets' own exception, not this key: a Move import of an archive
             # file deletes the archive once every member imported
-            # (``importer/tasks.py:1231-1249``).
+            # (``importer/tasks.py:1209-1227``).
             # beets keeps ``delete`` alive whenever ``copy`` survives
             # (``importer/session.py:136-138``) and then removes the originals
-            # (``importer/tasks.py:527-534``), so a default import under a user
+            # (``importer/tasks.py:517-524``), so a default import under a user
             # ``delete: yes`` is a move wearing the word "copy"; the config
             # editor advises that the key is ignored. ``loaded_file_operation``
             # reads the same overlay, so the Settings switch reports what runs.

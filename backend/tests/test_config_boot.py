@@ -269,7 +269,7 @@ def test_a_readable_include_still_boots(beets_dir: Path) -> None:
     _write(beets_dir, "include:\n  - overlay.yaml\n")
 
     with TestClient(real_app):
-        assert real_app.state.beets_library.lib.directory == os.fsencode(overlay_music)
+        assert real_app.state.beets_library.lib.directory == overlay_music
 
 
 def test_the_line_of_a_yaml_error_is_one_based(beets_dir: Path) -> None:

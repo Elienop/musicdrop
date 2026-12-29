@@ -381,7 +381,7 @@ def _beets_default_naming() -> tuple[dict[str, str], dict[str, str]]:
     between a naming Save and an Apply (Apply has not reloaded beets yet), so
     reading it would show the pre-Save values and make the panel revert the
     user's just-saved edit. The bundled file is static and version-pinned
-    (``beets==2.14.*``), never contaminated by the loaded user config, so
+    (``beets==2.15.*``), never contaminated by the loaded user config, so
     "on-disk override ?? bundled default" is correct both with no override AND
     immediately after a Save.
 
@@ -589,7 +589,7 @@ def _replace_rows(pairs: Iterable[tuple[object, object]]) -> list[ReplaceRuleInp
     """``replace:`` rows in the order given, which is the file's: beets' loader
     builds every map as an ``OrderedDict`` in document order
     (``confuse/yaml_util.py:41-68``), and beets applies the rules in that order
-    (``beets/library/library.py:64``)."""
+    (``beets/library/library.py:80``)."""
     return [
         ReplaceRuleInput(pattern=str(p), replacement="" if r is None else str(r)) for p, r in pairs
     ]
@@ -995,7 +995,7 @@ def _restore_beets_handle(running: BeetsConfigRead) -> LibraryHandle:
 
     The same two steps as :func:`_rebuild_beets_handle`. The teardown runs again
     because the failed rebuild may have registered the new config's plugins, and
-    ``load_plugins`` loads nothing while any are (``beets/plugins.py:555``); the
+    ``load_plugins`` loads nothing while any are (``beets/plugins.py:569``); the
     old library is already closed.
     """
     reset_beets_globals(keep_config=True)

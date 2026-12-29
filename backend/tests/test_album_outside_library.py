@@ -64,7 +64,7 @@ def _album(lib: Library, *paths: bytes) -> int:
 
 
 def _inside(lib: Library, name: str) -> bytes:
-    return os.path.join(lib.directory, os.fsencode(name))
+    return os.fsencode(lib.directory / name)
 
 
 @pytest.fixture

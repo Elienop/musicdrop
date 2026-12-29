@@ -27,7 +27,7 @@ beets and MusicDrop are co-located on the same host: beets' library (`library.db
 
 ## Stack
 
-- **Backend** — Python ≥ 3.12, **FastAPI + Pydantic** on Uvicorn; **beets 2.14** (pinned `beets==2.14.*`) runs in-process behind the typed adapter in `app/beets/`. HTTP via httpx, Plex via [python-plexapi](https://github.com/pkkid/python-plexapi), YAML config editing via ruamel.yaml. Packaged with **uv**; `mypy --strict`, **Ruff** (lint + format), and **pytest** enforced in CI.
+- **Backend** — Python ≥ 3.12, **FastAPI + Pydantic** on Uvicorn; **beets 2.15** (pinned `beets==2.15.*`) runs in-process behind the typed adapter in `app/beets/`. HTTP via httpx, Plex via [python-plexapi](https://github.com/pkkid/python-plexapi), YAML config editing via ruamel.yaml. Packaged with **uv**; `mypy --strict`, **Ruff** (lint + format), and **pytest** enforced in CI.
 - **Frontend** — **React 19 + TypeScript**, built with **Vite**. UI is **shadcn/ui** (Radix primitives) + **Tailwind CSS 4** + [Phosphor](https://phosphoricons.com/) icons, with **League Spartan** as the display face; server state via **TanStack Query**; routing via React Router. The API client is **openapi-fetch**, and the TypeScript API types are **generated** from the backend's OpenAPI schema — never hand-written. Tested with Vitest + Testing Library + MSW.
 
 ## Status

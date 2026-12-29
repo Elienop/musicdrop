@@ -472,7 +472,7 @@ def test_lifespan_opens_library_from_settings(
     with TestClient(app) as client:  # context-manager form runs the lifespan
         assert app.state.beets_library is not None
         # The config.yaml written above is the one that loaded.
-        assert app.state.beets_library.lib.directory == str(music_dir).encode()
+        assert app.state.beets_library.lib.directory == music_dir
         resp = client.get("/api/albums")
     assert resp.status_code == 200
     body = resp.json()

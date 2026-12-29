@@ -766,8 +766,8 @@ def test_run_import_worker_post_run_pass_tolerates_a_minimal_session(
         # layout before moving anything, so a fake standing in for a beets
         # Library has to say where the music and the DB are. Siblings under
         # ``tmp_path``, which the check accepts.
-        directory = os.fsencode(str(tmp_path / "music"))
-        path = os.fsencode(str(tmp_path / "beets" / "library.db"))
+        directory = tmp_path / "music"
+        path = tmp_path / "beets" / "library.db"
 
         def music_dir_context(self) -> AbstractContextManager[None]:
             return contextlib.nullcontext()
