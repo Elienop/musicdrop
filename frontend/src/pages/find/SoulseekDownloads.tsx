@@ -1,4 +1,5 @@
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 
 import {
   type SoulseekTransfer,
@@ -9,26 +10,35 @@ import { Expand } from "@/components/icons";
 import { ErrorState } from "@/components/system/ErrorState";
 import { PageSkeleton } from "@/components/system/PageSkeleton";
 import { SectionLabel } from "@/components/system/SectionLabel";
+import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SEGMENT_SEP } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { LIST_CLASS } from "@/pages/find/ResultsSkeleton";
-import { sortFiles } from "@/pages/find/soulseekFiles";
+import { PAGE_SIZE, sortFiles } from "@/pages/find/soulseekFiles";
 import {
+  arrangeDownloads,
   fileLine,
+  folderKey,
   folderName,
   folderSummary,
   formatSpeed,
+  isFinished,
   STATE_WORDS,
 } from "@/pages/find/soulseekTransfers";
 
 /**
- * slskd's downloads, in slskd's order: per person, each of their folders one
- * row, and a folder's files on demand. slskd keeps finished downloads until
- * they are cleared in slskd, so the list grows by an album's 10 to 30 files at
- * a time; a closed folder is one line ("Done · 28 files"), which keeps a long
- * list short. Nothing here cancels, clears or retries: that is slskd's page.
+ * slskd's downloads: per person, each of their folders one row, and a folder's
+ * files on demand. slskd keeps finished downloads until they are cleared in
+ * slskd, so the list only grows. A closed folder is one line ("Done · 28
+ * files"), unfinished folders come first and finished ones newest first, five
+ * at a time (`arrangeDownloads`). Nothing here cancels, clears or retries:
+ * that is slskd's page.
+ *
+ * "Show more" moves keyboard focus to the first folder it adds, as the
+ * results' button does. How many are shown and which folders are open are kept
+ * here, so both last while this list is on the page, a failed read included.
  *
  * The list reads itself again while a file is queued or downloading (see
  * `useSoulseekDownloads`). Rendered only once slskd is set up.
@@ -38,6 +48,23 @@ import {
  */
 export function SoulseekDownloads({ besideSortRow }: Readonly<{ besideSortRow: boolean }>) {
   const downloads = useSoulseekDownloads();
+  const [shown, setShown] = useState(PAGE_SIZE);
+  // Each folder the owner has opened, by `folderKey`, and whether it is open
+  // now.
+  const [opened, setOpened] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const listRef = useRef<HTMLUListElement>(null);
+
+  function showMore(next: number) {
+    const folders = () =>
+      Array.from(listRef.current?.querySelectorAll<HTMLElement>("button[aria-expanded]") ?? []);
+    const before = new Set(folders());
+    // Rendered now, so the new rows exist to take focus. They can land among
+    // the old ones, under any person, so the first is found by comparing.
+    flushSync(() => setShown(next));
+    folders()
+      .find((folder) => !before.has(folder))
+      ?.focus();
+  }
 
   let body;
   if (downloads.isPending) {
@@ -76,22 +103,38 @@ export function SoulseekDownloads({ besideSortRow }: Readonly<{ besideSortRow: b
   } else if (downloads.data.people.length === 0) {
     body = <p className="text-muted-foreground text-sm">No downloads yet.</p>;
   } else {
+    const { people, left, next } = arrangeDownloads(downloads.data.people, shown, opened);
     body = (
-      <ul className="flex flex-col gap-4">
-        {downloads.data.people.map((person) => (
-          <li key={person.username} className="flex min-w-0 flex-col gap-2">
-            {/* A stranger's name: isolated, and wrapping anywhere. */}
-            <h3 className="min-w-0 text-sm font-medium wrap-anywhere">
-              <bdi>{person.username}</bdi>
-            </h3>
-            <ul className={LIST_CLASS}>
-              {person.folders.map((folder) => (
-                <FolderRow key={folder.path} folder={folder} />
-              ))}
-            </ul>
-          </li>
-        ))}
-      </ul>
+      <div className="flex flex-col gap-4">
+        <ul ref={listRef} className="flex flex-col gap-4">
+          {people.map((person) => (
+            <li key={person.username} className="flex min-w-0 flex-col gap-2">
+              {/* A stranger's name: isolated, and wrapping anywhere. */}
+              <h3 className="min-w-0 text-sm font-medium wrap-anywhere">
+                <bdi>{person.username}</bdi>
+              </h3>
+              <ul className={LIST_CLASS}>
+                {person.folders.map((folder) => {
+                  const key = folderKey(person.username, folder.path);
+                  return (
+                    <FolderRow
+                      key={folder.path}
+                      folder={folder}
+                      open={opened.get(key) ?? false}
+                      onOpenChange={(open) => setOpened((was) => new Map(was).set(key, open))}
+                    />
+                  );
+                })}
+              </ul>
+            </li>
+          ))}
+        </ul>
+        {left > 0 && (
+          <Button variant="outline" onClick={() => showMore(next)}>
+            {`Show more (${left} left)`}
+          </Button>
+        )}
+      </div>
     );
   }
 
@@ -117,13 +160,20 @@ export function SoulseekDownloads({ besideSortRow }: Readonly<{ besideSortRow: b
 
 /** One folder of downloads: its name, which opens its files, then its state
  * in one word and how far it is. While it downloads, a bar and its speed. */
-function FolderRow({ folder }: Readonly<{ folder: SoulseekTransferFolder }>) {
-  const [open, setOpen] = useState(false);
+function FolderRow({
+  folder,
+  open,
+  onOpenChange,
+}: Readonly<{
+  folder: SoulseekTransferFolder;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}>) {
   const filesId = useId();
   const name = folderName(folder.path);
   const summary = folderSummary(folder.files);
   const downloading = summary.state === "downloading";
-  const finished = summary.state !== "queued" && !downloading;
+  const finished = isFinished(summary.state);
 
   return (
     <li className="flex min-w-0 flex-col gap-1 px-4 py-3">
@@ -134,7 +184,7 @@ function FolderRow({ folder }: Readonly<{ folder: SoulseekTransferFolder }>) {
         type="button"
         aria-expanded={open}
         aria-controls={filesId}
-        onClick={() => setOpen((was) => !was)}
+        onClick={() => onOpenChange(!open)}
         className="focus-ring -my-0.5 flex min-w-0 items-start gap-2 rounded-sm py-0.5 text-left text-sm font-medium"
       >
         {/* One line box tall, so the caret centres on the name's first line. */}

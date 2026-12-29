@@ -1046,12 +1046,20 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
       only if the owner asks.
     - **Sizes read decimal here and binary in slskd** (`lib/format.ts:46` against slskd's
       `util.js:22`): slskd's "7.89 MB" reads "8.3 MB" here. By design; the owner was told.
-    - **The Downloads list grows oldest first and is never cleared from the page.** slskd
-      lists people in first-seen order (0.26.2 has no `OrderBy`, `DownloadService.cs:896-910`)
-      and keeps finished downloads unless its retention is set, so the folder just queued sits
-      under everything finished. Options for the owner once they have tested the build:
-      unfinished folders first; newest first (needs a request time on the wire); a cap with
-      Show more. Clear and Remove stay slskd's.
+    - ~~**The Downloads list grows oldest first and is never cleared from the page.**~~
+      **CLOSED 2026-12-29** on `feat/find-downloads-order`. slskd lists people in first-seen
+      order (0.26.2 has no `OrderBy`, `DownloadService.cs:896-910`) and keeps finished downloads
+      unless its retention is set, so the folder just queued sat under everything finished.
+      Owner, 2026-12-29: unfinished first, a cap with Show more, failed folders always visible.
+      Now (`arrangeDownloads`, `soulseekTransfers.ts`): people with an unfinished folder first,
+      then by newest finished folder (slskd's `EndedAt`, on the wire as `ended_at`); in a block,
+      unfinished then newest finished; the five newest finished folders across everyone, then
+      "Show more (N left)". A folder with a failed file, or one opened on the page, always
+      stays. Clear and Remove stay slskd's. What that leaves, recorded not built:
+      - *More than five folders finishing in one 2 s read* (cancelling a long queue in slskd)
+        show the five newest; the rest go straight behind Show more.
+      - *A closed folder with keyboard focus on it can be pushed past the cap* when another
+        finishes, and focus is lost with it. Only the last of the five, never opened.
     - **Person and folder names in the Downloads list keep the same weight** (both `text-sm
       font-medium`): owner, 2026-12-15, *"name and folder name same weight i think that is
       proper"*. Settled; not a defect.
@@ -1068,7 +1076,8 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     - **From the final UI seat, recorded not built** (each a corrected line, each can wait):
       - *The Downloads list drops on its own failed re-read.* The column stays (it is gated
         on the connection), but the list's `isError` branch (`SoulseekDownloads.tsx`)
-        replaces the kept list, closes open folders and stops polling until Retry, while the
+        replaces the kept list and stops polling until Retry (which brings back the open
+        folders and how many were shown, since 2026-12-29), while the
         search results on the same page show a failure above the old answer. TanStack
         already keeps `data` on a failed refetch. `YubalDownloads.tsx` does the same; fix
         both together.
