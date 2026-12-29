@@ -9,6 +9,7 @@ import {
   useSoulseekDownload,
 } from "@/api/useSoulseek";
 import { Downloads, Expand, Folder, Search, Spinner, Success } from "@/components/icons";
+import { BreakablePath } from "@/components/system/BreakablePath";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -212,10 +213,17 @@ function FolderTable({
   const label = folder.path === "" ? "No folder" : folder.path;
   const readable = folder.path !== "";
   const reading = read?.isFetching === true;
+  const line = readLine(read, listed);
+  // The line as it was at the last press: its text keeps its height while the
+  // read runs. State, because TanStack drops the failure at the press when the
+  // folder has never been read (see `readLine`), and its words, so how many
+  // lines they take, are the backend's.
+  const [lineAtPress, setLineAtPress] = useState("");
 
   function handleRead() {
     // aria-disabled while reading: Enter and Space still arrive.
     if (reading) return;
+    setLineAtPress(line);
     void read?.refetch();
   }
 
@@ -225,7 +233,11 @@ function FolderTable({
     <div className="flex flex-col gap-2">
       <h3 id={headingId} className="flex min-w-0 items-start gap-2 text-sm font-medium">
         <Folder aria-hidden="true" className="text-muted-foreground mt-0.5 size-4 shrink-0" />
-        <bdi className="min-w-0 wrap-anywhere">{label}</bdi>
+        {/* Breaks after a `\` or at a space; mid-word only when the word is
+            longer than the line. */}
+        <bdi className="min-w-0 wrap-anywhere">
+          <BreakablePath path={label} separator={"\\"} />
+        </bdi>
       </h3>
       {/* `overflow-hidden`: the rows' hover fill would otherwise square off
           the rounded corners. Focus rings sit inside the cells' padding. */}
@@ -320,11 +332,22 @@ function FolderTable({
       {/* Muted and polite (`output` is a status): a failed optional read is
           no alarm, and nothing moves focus. Mounted all along so the line is
           announced; empty (before the first read), it is out of the flow
-          (`empty:sr-only`) and adds no gap. */}
+          (`sr-only`) and adds no gap.
+          While a read runs, the last line stays in the same grid cell as an
+          invisible `::after`, so a failure that took two lines on a phone
+          still takes two and the next folder does not move. Outside the
+          `output` and `visibility: hidden`, it is neither shown nor read. */}
       {readable && (
-        <output className="text-muted-foreground text-sm empty:sr-only">
-          {readLine(read, listed)}
-        </output>
+        <div
+          data-held={reading ? lineAtPress : undefined}
+          className={cn(
+            "grid grid-cols-1 text-sm",
+            "after:invisible after:col-start-1 after:row-start-1 after:content-[attr(data-held)]",
+            line === "" && "sr-only",
+          )}
+        >
+          <output className="text-muted-foreground col-start-1 row-start-1">{line}</output>
+        </div>
       )}
     </div>
   );
