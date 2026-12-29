@@ -1,6 +1,7 @@
-import { fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useLocation } from "react-router";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import type { ActivityRow } from "@/api/useActivity";
 import { ActivityButton } from "@/components/shell/ActivityPopover";
@@ -55,6 +56,12 @@ const doneArtistArt: ActivityRow = {
   countsText: "4 written",
   href: "/settings/metadata",
 };
+
+/** Where the router is, so a followed "View" link shows. */
+function Where() {
+  const { pathname, search } = useLocation();
+  return <p data-testid="where">{pathname + search}</p>;
+}
 
 describe("ActivityButton", () => {
   beforeEach(() => {
@@ -157,14 +164,53 @@ describe("ActivityButton", () => {
     expect(dismiss).toHaveBeenCalledTimes(3);
   });
 
-  it("is never wider than the room Radix reports", async () => {
-    // Class wiring only: whether it fits a phone is for a browser to say.
+  it("follows a View link once per press: not on the second click of a double-click", async () => {
+    rows = [runningLyrics, runningImport];
+    const user = userEvent.setup();
+    renderWithProviders(
+      <>
+        <ActivityButton />
+        <Where />
+      </>,
+    );
+    const where = screen.getByTestId("where");
+    const openLinks = async () => {
+      await user.click(screen.getByRole("button", { name: /^Activity/ }));
+      return screen.findAllByRole("link", { name: "View" });
+    };
+
+    const [lyrics] = await openLinks();
+    // `false` is a prevented default: the browser would otherwise load the href
+    // itself, whatever the router does.
+    expect(fireEvent.click(lyrics!, { detail: 2 })).toBe(false);
+    expect(where).toHaveTextContent(/^\/$/);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    fireEvent.click(lyrics!, { detail: 1 });
+    expect(where).toHaveTextContent(/^\/settings$/);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    // A key press is a click with a count of 0.
+    const [, importJob] = await openLinks();
+    importJob!.focus();
+    await user.keyboard("{Enter}");
+    expect(where).toHaveTextContent("/import?job=j1");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("leaves 16px of a phone's width free on each side in the maximum it takes from Radix", async () => {
+    // Radix works this number out from the viewport width, which jsdom can be
+    // told. That the popover then fits is for a browser to say.
+    const viewport = vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(320);
+    onTestFinished(() => viewport.mockRestore());
     renderWithProviders(<ActivityButton />);
     await userEvent.click(screen.getByRole("button", { name: /^Activity/ }));
-    expect(await screen.findByRole("dialog")).toHaveClass(
-      "w-96",
-      "max-w-(--radix-popover-content-available-width)",
+
+    const popover = await screen.findByRole("dialog");
+    const wrapper = popover.closest<HTMLElement>("[data-radix-popper-content-wrapper]");
+    await waitFor(() =>
+      expect(wrapper?.style.getPropertyValue("--radix-popper-available-width")).toBe("288px"),
     );
+    expect(popover).toHaveClass("w-96", "max-w-(--radix-popover-content-available-width)");
   });
 
   it("shows the empty state and nothing under it", async () => {

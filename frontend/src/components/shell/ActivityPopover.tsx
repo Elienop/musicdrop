@@ -79,6 +79,15 @@ export function ActivityButton() {
         collisionPadding={16}
         className="w-96 max-w-(--radix-popover-content-available-width)"
         onClickCapture={(event) => {
+          // A dismissed row's neighbour moves up under the pointer, so the
+          // second click of a double-click would land on that row's dismiss
+          // button or "View" link. `detail` is the click count; a key press
+          // is 0. Both calls: the button needs the stop, the link the prevent.
+          if (event.detail > 1) {
+            event.preventDefault();
+            event.stopPropagation();
+            return;
+          }
           // A row's "View" link navigates — close alongside it.
           if ((event.target as HTMLElement).closest("a") !== null) {
             setOpen(false);
@@ -111,14 +120,7 @@ export function ActivityButton() {
                     // Centres on the status/View line of a row with a scope
                     // line, which every finished row has: 12 + 36/2 - 24/2.
                     className="mt-4.5 mr-2 shrink-0"
-                    onClick={(event) => {
-                      // A dismissed row's neighbour moves up under the pointer,
-                      // so the second click of a double-click would take that
-                      // one too. `detail` is the click count; a key press is 0.
-                      if (event.detail <= 1) {
-                        dismiss(row.id);
-                      }
-                    }}
+                    onClick={() => dismiss(row.id)}
                   >
                     {/* The button keeps its icon-xs box; only the glyph moves
                         to the spec's inline 16 step. Owner's call 2026-09-20:

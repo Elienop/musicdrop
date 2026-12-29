@@ -185,7 +185,7 @@ describe("AlbumDetailPage", () => {
     expect(screen.getByText("0:05")).toBeInTheDocument();
   });
 
-  test("shows an en-dash for a null duration", async () => {
+  test("shows a hyphen for a null duration", async () => {
     server.use(
       http.get(DETAIL_URL, () =>
         HttpResponse.json(
@@ -208,7 +208,7 @@ describe("AlbumDetailPage", () => {
 
     const row = (await screen.findByText("Untimed")).closest("tr");
     expect(row).not.toBeNull();
-    // The row carries two en-dashes now: the null duration AND the
+    // The row carries two hyphens now: the null duration AND the
     // no-lyrics indicator cell. Assert the duration fallback is among them.
     expect(within(row as HTMLElement).getAllByText("-").length).toBeGreaterThan(0);
   });
@@ -343,7 +343,7 @@ describe("AlbumDetailPage", () => {
     expect(requests).toBe(0);
   });
 
-  test("renders an untagged track number (0) as an en-dash", async () => {
+  test("renders an untagged track number (0) as a hyphen", async () => {
     server.use(
       http.get(DETAIL_URL, () =>
         HttpResponse.json(
@@ -361,7 +361,7 @@ describe("AlbumDetailPage", () => {
 
     const row = (await screen.findByText("Untracked")).closest("tr");
     expect(row).not.toBeNull();
-    // Two en-dashes now: the untagged track number (0) AND the no-lyrics cell.
+    // Two hyphens now: the untagged track number (0) AND the no-lyrics cell.
     expect(within(row as HTMLElement).getAllByText("-").length).toBeGreaterThan(0);
   });
 
@@ -845,14 +845,26 @@ describe("AlbumDetailPage", () => {
       expect(within(table).getAllByText("No lyrics")).toHaveLength(1);
     });
 
-    test("a title and its artist wrap at every width, and a badge drops under a long title", async () => {
+    test("a screen reader does not hear the '-' where the row already says why", async () => {
+      await renderEveryRowKind();
+      // By cell, not by text: `getAllByText` finds an aria-hidden "-" too.
+      const cells = (title: string) =>
+        within(screen.getByText(title).closest("tr") as HTMLElement).getAllByRole("cell");
+      expect(cells("Guested")[4]).toHaveAccessibleName("No lyrics");
+      // "Instrumental, no lyrics expected" is beside the title.
+      expect(cells("Wordless")[4]).toHaveAccessibleName("");
+      // Number, title and length: the other three are hidden whole.
+      expect(cells("Gone")).toHaveLength(3);
+    });
+
+    test("a title and its artist wrap at every width, and so does a badge beside a long title", async () => {
       await renderEveryRowKind();
       for (const text of ["Guested", "Someone Else", "Gone"]) {
         expect(screen.getByText(text)).toHaveClass("whitespace-normal", "wrap-anywhere");
         expect(screen.getByText(text)).not.toHaveClass("truncate");
       }
       for (const badge of ["instrumental", "missing"]) {
-        expect(screen.getByText(badge).parentElement).toHaveClass(at("flex-wrap"));
+        expect(screen.getByText(badge).parentElement).toHaveClass("flex-wrap");
       }
     });
 

@@ -58,8 +58,9 @@ const STACKED_TABLE =
   "@max-[28rem]/tracks:grid @max-[28rem]/tracks:grid-cols-[auto_auto_auto_auto_1fr]";
 const STACKED_ROW = cn(STACKED_SUBGRID, "@max-[28rem]/tracks:items-center");
 const STACKED_TITLE = "@max-[28rem]/tracks:col-[2/-1]";
-// Lets a badge drop under a long title instead of narrowing it.
-const STACKED_TITLE_LINE = "@max-[28rem]/tracks:flex-wrap @max-[28rem]/tracks:gap-y-1";
+// At every width: a badge that does not fit beside its title drops under it
+// instead of narrowing it, which would break a short title inside a word.
+const TITLE_LINE = "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1";
 // The second-line cells name their row AND their column: a cell with only its
 // row set is placed before the others and would land under the number. The
 // title cell's bottom padding is the gap above them.
@@ -455,7 +456,7 @@ function TrackRow({
         {track.track || "-"}
       </TableCell>
       <TableCell className={STACKED_TITLE}>
-        <div className={cn("flex min-w-0 items-center gap-2", STACKED_TITLE_LINE)}>
+        <div className={TITLE_LINE}>
           <div className="flex min-w-0 flex-col">
             {/* Wraps rather than truncates: `truncate` cannot narrow an
                 auto-layout table column, so a long title made the table scroll
@@ -560,7 +561,7 @@ function MissingTrackRow({ track }: Readonly<{ track: MissingReleaseTrack }>) {
         {track.index || "-"}
       </TableCell>
       <TableCell className={STACKED_TITLE}>
-        <div className={cn("flex min-w-0 items-center gap-2", STACKED_TITLE_LINE)}>
+        <div className={TITLE_LINE}>
           {/* Screen readers read the row linearly ("Nude missing 4:44"), so the
               visual greying carries no meaning on its own. Lead with a hidden
               qualifier and an aria-labelled badge so the state announces as a
