@@ -5801,12 +5801,15 @@ export interface components {
          *     ``restore_mode`` / ``restore_note`` / ``origin`` describe what Restore would
          *     do to THIS row, so the UI can say it before the user clicks rather than
          *     discovering it in the result. A row trashed before origins were recorded is
-         *     ``"import"`` with a note stating that — visible and explained, never a
-         *     Restore that silently lands somewhere else.
+         *     ``"import"`` with a note saying its origin is unknown — visible and explained,
+         *     never a Restore that silently lands somewhere else.
+         *
+         *     ``trashed_at`` is when MusicDrop moved it to Trash (UTC), ``null`` when no
+         *     usable record holds a time. The listing is newest first, with those rows last.
          *
          *     Note for the UI: it does NOT disable Restore on ``track_count == 0`` and must
-         *     not start — ``SettingsTrashPage.tsx`` deliberately shows a "may still work"
-         *     hint instead, because 0 there means "no readable tags", not "no music". A
+         *     not start — ``SettingsTrashPage.tsx`` deliberately shows a no-tags hint
+         *     instead, because 0 there means "no readable tags", not "no music". A
          *     recorded audio-free husk is exactly such a row AND is restorable exactly,
          *     which is the case this record was added for. Two values of ``restore_mode``
          *     do take a control away: ``"refused"`` disables BOTH (Restore and this row's
@@ -5836,6 +5839,8 @@ export interface components {
             restore_note: string | null;
             /** Origin */
             origin: string | null;
+            /** Trashed At */
+            trashed_at: string | null;
         };
         /**
          * TypedSearchPage

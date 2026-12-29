@@ -25,6 +25,7 @@ const album: TrashedAlbum = {
   restore_mode: "move_back",
   restore_note: null,
   origin: "/music/2 Brothers/Dreams",
+  trashed_at: null,
 };
 
 /** The backend writes three distinct why-sentences for an IMPORT row
@@ -61,6 +62,7 @@ const importedAlbum: TrashedAlbum = {
   restore_mode: "import",
   restore_note: NO_RECORD_NOTE,
   origin: "/old-library/Old Band/Demos",
+  trashed_at: null,
 };
 
 /** The third arm, and the only one that takes a control away. Verbatim from
@@ -121,6 +123,7 @@ const movedAsideAlbum: TrashedAlbum = {
   restore_mode: "by_hand",
   restore_note: MOVED_ASIDE_NOTE,
   origin: "/data/cache/artist-images",
+  trashed_at: null,
 };
 
 const refusedAlbum: TrashedAlbum = {
@@ -133,6 +136,7 @@ const refusedAlbum: TrashedAlbum = {
   restore_mode: "refused",
   restore_note: REFUSED_NOTE,
   origin: null,
+  trashed_at: null,
 };
 
 /** A COPY of what `store_layout._refuse` composes when the Trash directory
@@ -277,6 +281,7 @@ describe("SettingsTrashPage", () => {
       restore_mode: "import",
       restore_note: NO_RECORD_NOTE,
       origin: null,
+      trashed_at: null,
     };
     server.use(
       http.get(TRASH_URL, () =>
@@ -354,6 +359,7 @@ describe("SettingsTrashPage", () => {
       restore_mode: "move_back",
       restore_note: null,
       origin: "/music/Some Artist/Some Album/Scans (LP)",
+      trashed_at: null,
     };
     server.use(
       http.get(TRASH_URL, () =>
@@ -804,6 +810,7 @@ describe("SettingsTrashPage", () => {
       restore_mode: "import",
       restore_note: NO_RECORD_NOTE,
       origin: null,
+      trashed_at: null,
     };
     server.use(
       http.get(TRASH_URL, () =>

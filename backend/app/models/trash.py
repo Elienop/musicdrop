@@ -1,5 +1,6 @@
 """Pydantic contract for the Trash management view (list / restore / empty)."""
 
+from datetime import datetime
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, StringConstraints
@@ -11,7 +12,7 @@ from pydantic import BaseModel, StringConstraints
 #:   and re-imports it in place. Exact.
 #: * ``"import"`` — no usable origin, so Restore re-imports the folder and beets
 #:   files it under the CURRENT path templates, which is not necessarily where
-#:   it was. ``restore_note`` says why.
+#:   it was. ``restore_note`` says so.
 #: * ``"refused"`` — Restore will do NOTHING, and neither will this row's own
 #:   Empty. The entry is a symlink, and that is the whole predicate: a lexical
 #:   ``os.path.islink`` on the entry itself (``trash_manage._is_symlinked_entry``),
@@ -23,7 +24,7 @@ from pydantic import BaseModel, StringConstraints
 #:   row read "refused" while the per-row Empty resolved through the link and
 #:   removed the other row.) The UI must disable both controls on this value;
 #:   leaving them live offers two buttons whose only possible outcome is an
-#:   error. ``restore_note`` says where the album's files really are and what
+#:   error. ``restore_note`` says the album's files were never moved and what
 #:   does remove the entry (only ``DELETE /api/trash/all``, and it removes the
 #:   link alone).
 #: * ``"by_hand"`` — Restore will do nothing and reports ``could_not_restore``.
@@ -57,12 +58,15 @@ class TrashedAlbum(BaseModel):
     ``restore_mode`` / ``restore_note`` / ``origin`` describe what Restore would
     do to THIS row, so the UI can say it before the user clicks rather than
     discovering it in the result. A row trashed before origins were recorded is
-    ``"import"`` with a note stating that — visible and explained, never a
-    Restore that silently lands somewhere else.
+    ``"import"`` with a note saying its origin is unknown — visible and explained,
+    never a Restore that silently lands somewhere else.
+
+    ``trashed_at`` is when MusicDrop moved it to Trash (UTC), ``null`` when no
+    usable record holds a time. The listing is newest first, with those rows last.
 
     Note for the UI: it does NOT disable Restore on ``track_count == 0`` and must
-    not start — ``SettingsTrashPage.tsx`` deliberately shows a "may still work"
-    hint instead, because 0 there means "no readable tags", not "no music". A
+    not start — ``SettingsTrashPage.tsx`` deliberately shows a no-tags hint
+    instead, because 0 there means "no readable tags", not "no music". A
     recorded audio-free husk is exactly such a row AND is restorable exactly,
     which is the case this record was added for. Two values of ``restore_mode``
     do take a control away: ``"refused"`` disables BOTH (Restore and this row's
@@ -78,7 +82,7 @@ class TrashedAlbum(BaseModel):
     track_count: int
     format: str | None
     restore_mode: TrashRestoreMode
-    #: Why Restore is not exact, in a sentence fit to show the user. ``None``
+    #: What Restore does instead of an exact move-back, fit to show the user. ``None``
     #: exactly when ``restore_mode`` is ``"move_back"`` — there is nothing to
     #: warn about then.
     restore_note: str | None
@@ -86,6 +90,8 @@ class TrashedAlbum(BaseModel):
     #: when nothing recorded it. Present even when ``restore_mode`` is
     #: ``"import"``, so a user can put an album back by hand.
     origin: str | None
+    #: No default, so the field is always on the wire and required in OpenAPI.
+    trashed_at: datetime | None
 
 
 class TrashListing(BaseModel):

@@ -7,12 +7,10 @@ unlinks the original. Only the LINK ever moves — the album's files stay on the
 volume they were on.
 
 ``trash._record_origin`` declines to write a record for such an entry, on
-purpose, and the row then fell through to the generic no-record note. Every
-claim in that sentence is false here, which is what this file pins: nothing
-failed and the log says nothing, the row is not old, and "Restoring re-imports
-it" is not on offer at all — ``resolve_trash_child`` refuses a child that is a
-link, so Restore answers 404 and the note describes an action the app will not
-take.
+purpose, and the row then fell through to the generic no-record note. That
+sentence promises a re-import, which is not on offer at all —
+``resolve_trash_child`` refuses a child that is a link, so Restore answers 404
+and the note described an action the app will not take.
 
 The note is pinned against OUTCOMES, not against its own wording. A membership
 assertion on a phrase passes just as happily when the sentence is false: the
@@ -61,21 +59,15 @@ def test_a_symlinked_row_says_what_restore_will_really_do(tmp_path: Path) -> Non
     The user's next action here is not "wait", "re-point the library" or "put it
     back by hand" — it is "go to the volume the link points at", and the reason
     that action exists at all is the good news this row carries: the album's
-    files were never moved. The generic no-record sentence sent them to look at
-    the folder's age or at the server log instead, for an event that never
-    happened.
+    files were never moved.
     """
     trash, _ = _trash_with_a_symlinked_entry(tmp_path)
 
     mode, note, origin = _rows(trash, tmp_path)["Symlinked Album"]
 
     assert mode == "refused", "no per-row route will act on this at all"
-    assert note is not None
-    assert "link to a folder or file elsewhere" in note, "why it cannot be restored"
-    assert "will not restore it" in note, "and that MusicDrop will not try"
-    assert "files were never moved" in note, "where the album actually is"
-    assert "predate origin records" not in note, "no record cause applies"
-    assert "failed to write" not in note
+    # Whole: the link, the good news, and the one control that clears the row.
+    assert note == "A link; its files were never moved. Empty all removes only the link."
     assert origin is None
 
 
@@ -98,8 +90,9 @@ def test_the_symlinked_row_matches_what_the_restore_route_will_do(tmp_path: Path
     assert resolve_trash_child(trash, "Real Album") == (trash / "Real Album").resolve()
     real_mode, real_note, _ = rows["Real Album"]
     assert real_mode == "import"
-    assert real_note is not None
-    assert "predate origin records" in real_note, "the ordinary row keeps its own sentence"
+    assert real_note == "Origin unknown. Re-imported under your naming rules.", (
+        "the ordinary row keeps its own sentence"
+    )
 
 
 def test_a_record_under_the_name_cannot_out_vote_the_link(tmp_path: Path) -> None:
@@ -125,12 +118,16 @@ def test_a_record_under_the_name_cannot_out_vote_the_link(tmp_path: Path) -> Non
         moved="folder",
     )
 
-    mode, note, origin = _rows(trash, tmp_path)["Symlinked Album"]
+    rows = list_trashed_albums(
+        trash, origins_dir=origins_for(trash), music_dir=str(tmp_path / "music")
+    )
+    (row,) = [r for r in rows if r.folder == "Symlinked Album"]
 
-    assert mode == "refused", "the link decides alone"
-    assert origin is None, "and no path is offered as one it would go back to"
-    assert note is not None
-    assert "link to a folder or file elsewhere" in note
+    assert row.restore_mode == "refused", "the link decides alone"
+    assert row.origin is None, "and no path is offered as one it would go back to"
+    assert row.trashed_at is None, "nor a time that belongs to a different entry"
+    assert row.restore_note is not None
+    assert row.restore_note.startswith("A link;")
 
 
 def _client_trash(client: TestClient) -> Path:
@@ -161,7 +158,8 @@ def test_the_symlinked_note_is_true_of_every_button_beside_it(
     The row renders two controls, and until this test only ONE of them had been
     checked against the sentence. Both per-row routes refuse a child that is a
     link, so both answer 404 — the Empty beside the note included, which the
-    note used to describe as working.
+    note used to describe as working. The note names neither: the page disables
+    both off ``restore_mode``.
 
     ``restore_mode`` is asserted here too, because it is what the page keys the
     two disabled states off: a row that 404s twice must not arrive carrying a
@@ -175,16 +173,13 @@ def test_the_symlinked_note_is_true_of_every_button_beside_it(
 
     note = row["restore_note"]
     assert row["restore_mode"] == "refused", "the value the UI disables both controls on"
-    # "MusicDrop will not restore it" -> the route refuses before doing anything.
-    assert "will not restore it" in note
+    # Both refuse before doing anything, and the note promises neither.
+    assert "Re-imported" not in note
     assert restore.status_code == 404
     assert restore.json()["detail"] == "Not in Trash"
-    # "Restore and this row's own Empty both refuse it" -> the second half, which
-    # the sentence used to get wrong in the user's favour.
-    assert "own Empty both refuse it" in note
     assert empty_one.status_code == 404
     assert empty_one.json()["detail"] == "Not in Trash"
-    # "the album's own files were never moved" -> nothing behind the link moved,
+    # "its files were never moved" -> nothing behind the link moved,
     # and the link itself is still in Trash after two refusals.
     assert "files were never moved" in note
     assert entry.is_symlink()
@@ -204,7 +199,7 @@ def test_empty_all_removes_the_link_and_only_the_link(client: TestClient, tmp_pa
 
     r = client.delete("/api/trash/all")
 
-    assert "Empty all removes the link, and only the link" in row["restore_note"]
+    assert "Empty all removes only the link" in row["restore_note"]
     assert r.status_code == 200
     assert r.json()["removed"] == 1
     assert not entry.is_symlink()

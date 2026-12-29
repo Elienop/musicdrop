@@ -29,6 +29,7 @@ import os
 import stat
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
@@ -116,32 +117,14 @@ class TrashEntryUnreadableError(Exception):
 
 
 #: Shown for a row with no record we can use. Decision 2 of the owner's ruling:
-#: such a row must say why it cannot be put back, not quietly restore somewhere
-#: else.
+#: such a row must say it cannot be put back, not quietly restore somewhere else.
 #:
-#: It names TWO causes, and the second one is why: ``read_trash_origin``
-#: collapses "no file" and "a file we cannot trust" to the same ``None``, so this
-#: sentence is also what a row gets when the record write FAILED thirty seconds
-#: ago on a full or read-only volume. Blaming that on "trashed before origins
-#: were recorded" would send the user looking at a folder's age instead of at the
-#: disk, and every later delete would lose its origin the same way, unnoticed.
-#: The log line is the tie-breaker, so the note points at it — ``read_trash_origin``
-#: WARNs for the unusable case and stays silent for the absent one.
-#:
-#: What the WARN says is not only "the write failed". ``read_trash_origin`` logs a
-#: reason per rejection, and more than one of them is a record that IS on disk:
-#: "it is the record for a different Trash entry" (the file at this entry's key
-#: belongs to a longer-named entry whose key was truncated onto the same name),
-#: "it could not be read" (measured with the store at mode 000), "it is not an
-#: object". The sentence's third arm is deliberately the WIDE one — "that record
-#: may be unusable now" — so every one of those lands inside it instead of
-#: outside a two-cause disjunction, and the log line stays the tie-breaker.
-_NO_RECORD_NOTE = (
-    "MusicDrop has no usable record of where this came from: it may predate origin"
-    " records, its record may have failed to write, or that record may be unusable now"
-    " (the server log says which). Restoring re-imports it, so beets files it under your"
-    " current naming rules rather than putting it back."
-)
+#: It names no CAUSE, because ``read_trash_origin`` collapses several onto one
+#: ``None``: the row predates origin records, the record write failed on a full
+#: volume, or a record is there and unusable. "Origin unknown" is true of all of
+#: them, and the server log tells them apart: the write WARNs when it fails, the
+#: read when a record is there and unusable.
+_NO_RECORD_NOTE = "Origin unknown. Re-imported under your naming rules."
 #: ``moved="items"``: the album's own files were moved out of their folder one by
 #: one. That is EVERY album deleted since owner ruling ``decisions.md`` 58, not
 #: only one that shared a folder, so the sentence says what is true of all of
@@ -152,11 +135,7 @@ _NO_RECORD_NOTE = (
 #: duplicates-resolve must not, since the new copy lands on the same stem and
 #: would lose lyrics the user still has (``trash.trash_album``, measured). The
 #: entry's listing says what it holds.
-_MOVED_ITEMS_NOTE = (
-    "MusicDrop moved this album's files out of their folder one by one, so it cannot"
-    " put them back exactly. Restoring re-imports the tracks under your current naming"
-    " rules."
-)
+_MOVED_ITEMS_NOTE = "Re-imported under your naming rules."
 #: ``moved="files"``: loose files MusicDrop moved aside to replace them
 #: (``trash.trash_replaced_files`` — a curated poster, an uploaded portrait).
 #: Not an album, so the import every other non-exact row offers has nothing to
@@ -169,16 +148,11 @@ _MOVED_ITEMS_NOTE = (
 #: ``frontend/src/pages/settings/SettingsTrashPage.test.tsx`` keeps its own COPY
 #: of this string as a fixture; it goes stale silently, so update it with any
 #: edit here.
-_MOVED_ASIDE_NOTE = (
-    "MusicDrop replaced these files; they are not an album, so there is nothing to"
-    " restore. To put one back, copy it out of this entry into the folder it was at."
-)
+_MOVED_ASIDE_NOTE = "Not an album. Copy a file back by hand to use it."
 #: A recorded origin that is no longer inside the library — normally because the
 #: library's ``directory`` now points somewhere else.
 _OUTSIDE_LIBRARY_NOTE = (
-    "The folder this came from is not inside the current music library, so MusicDrop"
-    " will not move it back there. Restoring re-imports it under your current naming"
-    " rules."
+    "Its old folder is outside the library now. Re-imported under your naming rules."
 )
 #: The Trash entry is itself a SYMLINK. Ordinary rather than hostile:
 #: ``trash._album_root`` is ``dirname(item.path)``, so an album whose own folder
@@ -186,54 +160,23 @@ _OUTSIDE_LIBRARY_NOTE = (
 #: recreates the link and unlinks the original), which means only the LINK was
 #: ever moved — the album's files never left the volume they were on.
 #:
-#: Such a row used to fall through to :data:`_NO_RECORD_NOTE`, and all three of
-#: that sentence's claims are false here: ``trash._record_origin`` declines
-#: DELIBERATELY (so nothing failed and the server log says nothing), the row is
-#: not old, and "Restoring re-imports it" is not on offer at all —
-#: :func:`resolve_trash_child` refuses a child that is a link
+#: ``trash._record_origin`` declines to record it DELIBERATELY, and the row does
+#: not share :data:`_NO_RECORD_NOTE` because the re-import that one promises is not
+#: on offer: :func:`resolve_trash_child` refuses a child that is a link
 #: (:func:`_is_symlinked_entry`, the same predicate this row's mode comes from),
-#: so Restore answers 404. Say what will really happen instead, and say where the
-#: files are: they are the one thing here that was never at risk.
+#: so Restore and this row's own Empty both answer 404. The page disables both,
+#: and the note names the one control that does act on the entry:
+#: ``DELETE /api/trash/all`` (:func:`empty_all` unlinks a symlinked child).
 #:
-#: The last sentence is about the row's OTHER button, and it used to be wrong in
-#: the user's favour: "Emptying this entry removes only the link" is true of
-#: ``DELETE /api/trash/all`` (:func:`empty_all` unlinks a symlinked child) and
-#: false of the Empty beside this note, which goes through the SAME
-#: :func:`resolve_trash_child` refusal as Restore and answers 404 with the link
-#: still there. Both per-row actions are named, because the note has to be true
-#: of every affordance rendered next to it.
-#:
-#: "elsewhere", not "on another volume": another volume is the ORDINARY
-#: provenance described above, not a property of every entry that gets this
-#: note. A link pointing at a SIBLING Trash entry (``<trash>/Alias ->
-#: ./RealAlbum``), at a file, or at nothing that is there right now (a dangling
-#: one, which is what an unmounted volume looks like) reads the same way and is
-#: refused the same way, and for each of those the old clause was simply wrong.
-#: What is left is what holds for all of them: it is a link, nothing follows it,
-#: and the files are wherever it points.
-#:
-#: "a folder or file", for the same reason the volume went. The rows MusicDrop
-#: itself creates are links to a FOLDER (``_album_root`` is a directory), but a
-#: hand-placed top-level link to a media FILE reaches the listing too: ``os.walk``
-#: lists it among ``files`` and ``Item.from_path`` follows it, so the row arrives
-#: with real tags and this note. Measured 2026-09-02 by listing a Trash holding
-#: both shapes: ``folder='linked.flac' mode=refused tracks=1 fmt='FLAC'`` and
-#: ``folder='Linked Folder' mode=refused tracks=0 fmt=None``, this string verbatim
-#: on both. A noun that is wrong for one of them is a note contradicting the row
-#: it sits on.
+#: "A link", with no noun for its target: MusicDrop's own rows link to a FOLDER,
+#: but a hand-placed link to a media FILE is listed too (``os.walk`` puts it among
+#: ``files`` and ``Item.from_path`` follows it), and so is a dangling one.
 #:
 #: ``frontend/src/pages/settings/SettingsTrashPage.test.tsx`` keeps its own COPY
 #: of this string as a fixture (``REFUSED_NOTE``). It does not read this one, so
 #: it does not fail when this changes — it goes stale silently. Update it with
 #: any edit here.
-_SYMLINKED_ENTRY_NOTE = (
-    "This Trash entry is a link to a folder or file elsewhere, so MusicDrop will not"
-    " restore it — following the link would import files that were never in Trash. The"
-    " album's own files were never moved: they are still where the link points, and"
-    " adding that folder through Import is what puts the album back in the library."
-    " Restore and this row's own Empty both refuse it; Empty all removes the link, and"
-    " only the link."
-)
+_SYMLINKED_ENTRY_NOTE = "A link; its files were never moved. Empty all removes only the link."
 
 
 def _is_symlinked_entry(entry: Path) -> bool:
@@ -274,6 +217,10 @@ def _is_symlinked_entry(entry: Path) -> bool:
     return os.path.islink(entry)
 
 
+#: Sorts a row with no recorded time after every row that has one.
+_NO_TIME: Final = datetime.min.replace(tzinfo=UTC)
+
+
 def list_trashed_albums(
     trash_dir: Path, *, origins_dir: Path, music_dir: str
 ) -> list[TrashedAlbum]:
@@ -284,10 +231,13 @@ def list_trashed_albums(
     relative to ``trash_dir`` (handles whole-folder, per-item, and multi-disc
     layouts). A missing dir yields ``[]``.
 
+    Newest first by the time the record holds; rows with no time come last. Rows
+    that tie, which is every row with no time, stay A-Z by artist, then album.
+
     ``origins_dir`` and ``music_dir`` are both REQUIRED rather than defaulted,
-    for the same reason: between them they decide all three of ``restore_mode``,
-    ``restore_note`` and ``origin``, and a caller that forgot either would
-    silently degrade EVERY row to "import" while every unit test below still
+    for the same reason: between them they decide ``restore_mode``,
+    ``restore_note``, ``origin`` and ``trashed_at``, and a caller that forgot
+    either would silently degrade EVERY row to "import" while every unit test below still
     passed. One extra JSON read per top-level entry, next to the tag read this
     already does per FILE.
 
@@ -319,6 +269,9 @@ def list_trashed_albums(
         _audio_free_entries(trash_dir, groups, origins_dir=origins_dir, music_dir=music_dir)
     )
     albums.sort(key=lambda a: ((a.album_artist or "").lower(), (a.album or "").lower()))
+    # A second STABLE sort, so the A-Z above survives among rows whose times tie
+    # (``reverse=True`` keeps the original order of equal elements).
+    albums.sort(key=lambda a: a.trashed_at or _NO_TIME, reverse=True)
     return albums
 
 
@@ -603,11 +556,11 @@ def _unopenable_refusal(unopenable: str) -> str:
         # name "Empty <album>") removes the shape: measured in the browser
         # 2026-09-14, ``DELETE /api/trash?folder=loose.flac`` on a FIFO answered
         # 200, the row was gone in 0.21 s and the file gone from disk. The
-        # page's own hedge copy already words it this way
-        # (``SettingsTrashPage.tsx:342``, "Empty removes it permanently"). It
-        # said "Empty all" for a day, on the reasoning that the refreshed page
-        # has no row — true, and beside the point, since the sentence is read on
-        # the page that does. 93 characters, pinned whole by
+        # page's own no-tags copy names the same per-row Empty
+        # (``SettingsTrashPage.tsx``). It said "Empty all" for a day, on the
+        # reasoning that the refreshed page has no row — true, and beside the
+        # point, since the sentence is read on the page that does. 93 characters,
+        # pinned whole by
         # ``test_a_listed_loose_file_swapped_for_a_fifo_refuses_the_restore``.
         return (
             "This Trash entry is not a folder or a regular file, so it was not restored."
@@ -652,7 +605,7 @@ def _albums_from_groups(
     albums: list[TrashedAlbum] = []
     for folder, items in groups.items():
         first = items[0]
-        mode, note, origin = _restore_fields(
+        mode, note, origin, trashed_at = _restore_fields(
             trash_dir / folder, origins_dir=origins_dir, music_dir=music_dir
         )
         albums.append(
@@ -668,6 +621,7 @@ def _albums_from_groups(
                 restore_mode=mode,
                 restore_note=note,
                 origin=origin,
+                trashed_at=trashed_at,
             )
         )
     return albums
@@ -675,14 +629,14 @@ def _albums_from_groups(
 
 def _restore_fields(
     entry: Path, *, origins_dir: Path, music_dir: str
-) -> tuple[TrashRestoreMode, str | None, str | None]:
-    """``(restore_mode, restore_note, origin)`` for one top-level Trash entry.
+) -> tuple[TrashRestoreMode, str | None, str | None, datetime | None]:
+    """``(restore_mode, restore_note, origin, trashed_at)`` for one top-level Trash entry.
 
     The FIVE ways a row loses its move-back each get their OWN sentence rather
     than one generic "cannot restore": the user's next action differs (wait for
     nothing / put it back by hand / re-point the library / go to the volume the
-    link points at / copy the files out), and a row that simply predates the
-    record must say so — that is the owner's decision 2. Three of the five are
+    link points at / copy the files out), and a row with no usable record
+    must say so — that is the owner's decision 2. Three of the five are
     still an import. The symlinked one is ``"refused"``, because its two per-row
     routes both answer 404 before any work starts; the moved-aside one is
     ``"by_hand"``, because Restore reaches the entry and declines to import it.
@@ -705,20 +659,20 @@ def _restore_fields(
     # it cannot stop a folder arriving by another route from adopting one; see
     # ``trash_origins``) must not out-vote it.
     if _is_symlinked_entry(entry):
-        return "refused", _SYMLINKED_ENTRY_NOTE, None
+        return "refused", _SYMLINKED_ENTRY_NOTE, None, None
     record = read_trash_origin(origins_dir, entry.name)
     if record is None:
-        return "import", _NO_RECORD_NOTE, None
+        return "import", _NO_RECORD_NOTE, None, None
     origin = display_path(record.origin)
     # Before the ``!= "folder"`` arm, which would offer an import: this shape is
     # the one the WRITER knew was not an album (see :data:`MovedShape`).
     if record.moved == "files":
-        return "by_hand", _MOVED_ASIDE_NOTE, origin
+        return "by_hand", _MOVED_ASIDE_NOTE, origin, record.trashed_at
     if record.moved != "folder":
-        return "import", _MOVED_ITEMS_NOTE, origin
+        return "import", _MOVED_ITEMS_NOTE, origin, record.trashed_at
     if move_back_target(record, music_dir=music_dir) is None:
-        return "import", _OUTSIDE_LIBRARY_NOTE, origin
-    return "move_back", None, origin
+        return "import", _OUTSIDE_LIBRARY_NOTE, origin, record.trashed_at
+    return "move_back", None, origin, record.trashed_at
 
 
 def _audio_free_entries(
@@ -758,7 +712,7 @@ def _audio_free_entries(
             and not entry.name.startswith(".")
             and entry.name not in groups
         ):
-            mode, note, origin = _restore_fields(
+            mode, note, origin, trashed_at = _restore_fields(
                 entry, origins_dir=origins_dir, music_dir=music_dir
             )
             albums.append(
@@ -774,7 +728,7 @@ def _audio_free_entries(
                     # takes every non-ignored file in the folder as a candidate
                     # (``albums_in_dir``, importer/tasks.py:1519-1551, no
                     # extension or media filter). So a folder listed at 0 tracks
-                    # can still restore. The UI shows a "may still work" hint on
+                    # can still restore. The UI shows a no-tags hint on
                     # this count and deliberately does NOT disable Restore
                     # (``SettingsTrashPage.tsx``); do NOT "strengthen" it into a
                     # backend refusal or a disabled control — that would make a
@@ -795,6 +749,7 @@ def _audio_free_entries(
                     restore_mode=mode,
                     restore_note=note,
                     origin=origin,
+                    trashed_at=trashed_at,
                 )
             )
     return albums

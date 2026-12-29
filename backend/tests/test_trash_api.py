@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import shutil
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +15,7 @@ from app.beets.config_editor import _settings
 from app.beets.protected import ProtectedTrees
 from app.beets.trash import resolve_trash_origins_dir
 from app.beets.trash_manage import TrashEntryUnreadableError
-from app.beets.trash_origins import write_trash_origin
+from app.beets.trash_origins import read_trash_origin, write_trash_origin
 from app.models.trash import EmptyResult
 
 
@@ -49,10 +50,10 @@ def test_list_trash_reports_the_move_back_a_real_record_offers(
     """The one argument the ROUTE contributes: which music dir the record is judged against.
 
     ``restore_mode`` / ``restore_note`` / ``origin`` were exercised only below
-    the API, and ``list_trash`` supplies the value that decides all three —
+    the API, and ``list_trash`` supplies the value that decides them —
     whether a recorded origin is still inside the library. Point it anywhere
-    else and every row degrades to ``"import"`` carrying the "not inside the
-    current music library" note, with every unit test still green and the UI
+    else and every row degrades to ``"import"`` carrying the "outside the
+    library now" note, with every unit test still green and the UI
     quietly telling the user their exact restore is gone.
 
     Since the record moved to a sibling store the route supplies TWO such values
@@ -77,6 +78,21 @@ def test_list_trash_reports_the_move_back_a_real_record_offers(
     assert row["restore_mode"] == "move_back"
     assert row["restore_note"] is None  # nothing to warn about on an exact restore
     assert row["origin"] == str(origin)
+    # The instant on the wire carries its zone, or a browser would read it in its own.
+    stored = read_trash_origin(_origins_dir(client), entry.name)
+    assert stored is not None
+    assert row["trashed_at"].endswith("Z")
+    assert datetime.fromisoformat(row["trashed_at"]) == stored.trashed_at
+
+
+def test_the_trash_time_is_always_in_the_reply(client: TestClient) -> None:
+    """A row with no record carries ``null``, not a missing key."""
+    (_trash_dir(client) / "No Record").mkdir(parents=True)
+
+    (row,) = client.get("/api/trash").json()["albums"]
+
+    assert "trashed_at" in row
+    assert row["trashed_at"] is None
 
 
 def test_a_trash_swapped_after_the_check_removes_nothing(
