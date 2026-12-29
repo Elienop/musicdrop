@@ -652,14 +652,17 @@ entry carries a dated correction block where the pass changed it._
    outcomes, plus a readable log. Depends on the done-row dismiss under Open bugs, which is the
    small half of the same complaint.
 
-10. **Replace the six native `<select>`s with the shadcn Select** (owner, 2026-09-19, on the
-    candidate page: *"the check button is blue as well"* — the native dropdown's checked mark and
-    focus tint are the browser's blue, not the app's tokens; the two native checkboxes on the same
-    screens were swapped for the shadcn Checkbox on `feat/import-keep-downloads`). No Select
-    primitive is installed yet (`frontend/src/components/ui/` has no `select.tsx`;
-    `components.json` exists, so `npx shadcn add select`). Sites: `CandidateReview.tsx`,
-    `BankSection.tsx` (two), `BrowsePage.tsx`, `Pagination.tsx`, `PlexSettingsPanel.tsx`. One pass,
-    all six, so the family stays one shape; the Pagination one is the only page-size control.
+10. ~~**Replace the six native `<select>`s with the shadcn Select**~~ — **BUILT 2026-12-29 on
+    `feat/small-and-visible`** (owner, 2026-09-19, on the candidate page: *"the check button is
+    blue as well"*). All six sites (`CandidateReview.tsx`, `BankSection.tsx` twice,
+    `BrowsePage.tsx`, `Pagination.tsx`, `PlexSettingsPanel.tsx`) go through one wrapper,
+    `frontend/src/components/system/OptionSelect.tsx`, over the new
+    `frontend/src/components/ui/select.tsx`; the check mark and focus ring are the app's
+    colours. Radix reads the value `""` as "nothing chosen", so the wrapper passes each
+    option's position, not its value. No native `<select>` is left in `frontend/src`.
+    Differences from the native control, by design of the primitive: the open list is a popup
+    that can be about 2 px wider than its trigger, the triggers have fixed widths, and
+    clicking a field's label opens its list.
 
 11. **Release notes owed for the beets 2.14 port** (`fix/beets-2.14`, 2026-09-23; the pin is now
     `beets==2.14.*`). **Shipped as v0.52.1** (#230, 2026-09-24). The short form of these notes is
@@ -1025,10 +1028,13 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
       (slskd keeps a hidden list in page state, `SearchDetail.jsx:47,93`), the free-slot dot,
       folding one folder, and slskd's filter-box syntax (`lib/searches.js`
       `parseFiltersFromString`). Each is a new mechanism; ask the owner before building.
-    - **Long folder paths break mid-word**, in the result cards and in the Downloads list
-      (whose folder names are full paths since the final seats). Names joined by `_` or `.`
-      are one word to `wrap-anywhere`; a `<wbr>` after each `\` would break them at folders.
-      `breakablePath` (`frontend/src/pages/album/AlbumDetailPage.tsx:374`) is the precedent.
+    - ~~**Long folder paths break mid-word**~~ **CLOSED 2026-12-29** on
+      `feat/small-and-visible`: the result cards and the Downloads list break after each `\`
+      through `BreakablePath` (`frontend/src/components/system/BreakablePath.tsx`, moved from
+      the album page). A folder name with spaces can still break at a space; keeping names
+      whole would need `inline-block`, which adds spaces to the accessible name in Chrome.
+      Same branch: the "couldn't get more" line under a card holds its height while a retry
+      reads, so the card no longer shifts by a line on a phone.
     - **`MAX_DOWNLOAD_FILES` is a hand copy of the backend's 1000.** `frontend/openapi.json`
       carries `maxItems: 1000`; a parity assertion like `gateExemptions.test.ts:9` would pin it.
     - **Search answers stay in the tab's memory for the session** (`gcTime: Infinity`, so Back
@@ -2000,8 +2006,8 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     its 1 px caret, and neither it nor the Effective config editor has an accessible name. The
     conflict panes have both since round 18.
   - Paths wrap two ways: `break-all` (the Beets page's config path, `PlexSettingsPanel`) splits
-    mid-name, while `breakablePath` (`AlbumDetailPage.tsx`) breaks after each `/`. Sharing the
-    helper is the consistent fix.
+    mid-name, while `BreakablePath` (`components/system/BreakablePath.tsx`) breaks after each
+    `/`. Using it there is the consistent fix.
   - The diff box's rounded corners clip the focused pane's square ring corners.
   - No test covers Naming's reset of a Save failure when a custom rule or replace row is edited
     (`updateCustom`, `updateReplace`); only the base fields are pinned. Predates the branch.
