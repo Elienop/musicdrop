@@ -370,8 +370,8 @@ def test_a_database_failure_answers_the_structured_500(
     assert r.status_code == 500
     assert r.json() == {
         "detail": {
-            "message": "Marking failed: database is locked",
-            "recovery": "Some tracks may have changed; reload and retry.",
+            "message": "Couldn’t change the instrumental mark: database is locked",
+            "recovery": "Some tracks may have changed. Check the list, then try again.",
         }
     }
 

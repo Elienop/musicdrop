@@ -926,10 +926,10 @@ async def mark_instrumental_op(
             raise HTTPException(
                 status_code=500,
                 detail={
-                    "message": f"Marking failed: {exc}",
+                    "message": f"Couldn’t change the instrumental mark: {exc}",
                     # beets commits a transaction even when its body raised
                     # (``Transaction.__exit__``), so earlier tracks can stand.
-                    "recovery": "Some tracks may have changed; reload and retry.",
+                    "recovery": "Some tracks may have changed. Check the list, then try again.",
                 },
             ) from exc
 
