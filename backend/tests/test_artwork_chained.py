@@ -1,3 +1,5 @@
+import logging
+
 import pytest
 
 from app.artwork.chained import ChainedArtistImageSource
@@ -59,3 +61,20 @@ async def test_mbid_passed_through_to_children() -> None:
     hit = _Hit(IMG)
     await ChainedArtistImageSource([hit]).resolve("A", mbid="the-mbid")
     assert hit.calls == [("A", "the-mbid")]
+
+
+@pytest.mark.anyio
+async def test_a_transient_error_stays_on_one_log_line(caplog: pytest.LogCaptureFixture) -> None:
+    # The error can quote an outside server's reply, so its text is not trusted.
+    class _Hostile:
+        async def resolve(self, name: str, *, mbid: str | None = None) -> ResolvedImage | None:
+            raise TransientSourceError("boom\r\nERROR:    forged \x1b[2K")
+
+    with caplog.at_level(logging.WARNING, logger="musicdrop.artwork"):
+        assert await ChainedArtistImageSource([_Hostile(), _Hit(IMG)]).resolve("A") == IMG
+
+    [line] = [r.getMessage() for r in caplog.records]
+    assert line.isprintable()  # no line break, no ESC
+    assert line.startswith("artist-image source _Hostile transient: ")
+    assert "boom" in line
+    assert "forged" in line

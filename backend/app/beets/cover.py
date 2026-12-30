@@ -132,6 +132,11 @@ def _make_fetchart_plugin() -> Any:
     the plugin default (True). NOTE: this does not serialize against a concurrent
     config Apply replacing ``beets.config``'s sources — that rare single-user timing race is
     a documented residual; removing the persistent overlay is the fix here.
+
+    ``cover_format`` is dropped on the INSTANCE, so the user's setting is never
+    touched. beets converts beside the source file and removes the original
+    (``ArtResizer.reformat``), and here the source can be the user's own cover or
+    ``fetchart.fallback``. The cost: a download keeps the format it came in.
     """
     from beetsplug.fetchart import FetchArtPlugin
 
@@ -142,9 +147,11 @@ def _make_fetchart_plugin() -> Any:
         prev_auto = None  # unset before construction — restore to the default
     fetchart.set({"auto": False})
     try:
-        return FetchArtPlugin()
+        plugin = FetchArtPlugin()
     finally:
         fetchart.set({"auto": True if prev_auto is None else prev_auto})
+    plugin.cover_format = None
+    return plugin
 
 
 def fetch_cover_candidate(lib: Library, *, album_id: int) -> FetchedCover | None:

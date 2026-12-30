@@ -3,9 +3,10 @@
 All beets lyrics access lives here (CLAUDE.md rule 3). We construct beets'
 ``LyricsPlugin`` with ``auto=False`` (so it does NOT register an import stage —
 mirrors ``cover._make_fetchart_plugin``) and call the resolved backends DIRECTLY
-rather than ``plugin.get_lyrics`` so we can tell a network ``fetch_failed`` apart
-from a real ``not_found`` (``get_lyrics`` wraps each call in ``handle_request``,
-which swallows both to None — the same gotcha as ``completeness`` and
+rather than ``plugin.get_lyrics`` so we can tell a ``fetch_failed`` (a network
+error, or a reply the backend could not read) apart from a real ``not_found``
+(``get_lyrics`` wraps each call in ``handle_request``, which swallows both to
+None — the same gotcha as ``completeness`` and
 ``metadata_plugins.album_for_id``). LRCLib is the default keyless source; we
 store plain lyrics into ``item.lyrics`` + flex fields, write the file tag
 (``try_write``) when writes are on, AND write an external ``.lrc``/``.txt``
@@ -630,20 +631,27 @@ def _try_backend(
     """One backend's attempt for one (artist, title) pair.
 
     Returns ``(outcome, failed)``: the outcome when this backend stored a
-    result (None keeps the search going) and whether a transient network
-    error was hit (``fetch_failed`` must NOT be marked ``lyrics_checked``).
+    result (None keeps the search going) and whether the fetch itself failed:
+    a network error, or a reply the backend could not read (``fetch_failed``
+    must NOT be marked ``lyrics_checked``).
     """
     try:
         result = backend.fetch(artist, title, album, length)
     except HTTPNotFoundError:
         return None, False  # this pair/backend simply has nothing
-    except requests.exceptions.RequestException as exc:
-        # Concise one-liner (str(exc) reads "429 ... Too Many Requests
-        # for url: ...") instead of a per-item traceback flood. The label is raw
-        # TAG text, so it goes ``%r``: the same forged-log-line shape a path has
+    except (requests.exceptions.RequestException, KeyError, TypeError) as exc:
+        # KeyError/TypeError: beets' Genius reads ``response["meta"]``, which the
+        # reply to a refused key lacks, and beets lets that through. Keep ValueError
+        # out of this tuple: a UnicodeEncodeError is one, and its repr is the whole
+        # header it could not encode, key included.
+        #
+        # Concise one-liner instead of a per-item traceback flood. The error goes
+        # ``%r`` because its text can be the server's own, line breaks included, and
+        # because a KeyError's str() is only the missing key. The label is raw
+        # TAG text, so it goes ``%r`` too: the same forged-log-line shape a path has
         # (a newline plus an ANSI escape in a title), measured on the folder name.
         _log.warning(
-            "lyrics fetch failed: %r [%s]: %s",
+            "lyrics fetch failed: %r [%s]: %r",
             _item_label(item),
             _backend_name(backend),
             exc,
@@ -659,10 +667,9 @@ def _search_for_lyrics(
 ) -> tuple[ItemLyricsOutcome | None, bool]:
     """Try every search pair across the plugin's backends.
 
-    Returns ``(outcome, network_failed)``: the outcome of the first stored
-    result (or None when nothing usable was found) and whether any backend
-    hit a network error (``fetch_failed`` is transient and must NOT be
-    marked ``lyrics_checked``).
+    Returns ``(outcome, failed)``: the outcome of the first stored result (or
+    None when nothing usable was found) and whether any backend's fetch failed
+    (``fetch_failed`` is transient and must NOT be marked ``lyrics_checked``).
     """
     from beetsplug.lyrics import search_pairs
 
@@ -697,7 +704,8 @@ def fetch_item_lyrics(
     carries a ``lyrics_checked`` flag and is skipped (``skipped_checked``) on bulk
     runs unless ``recheck_misses``/``force`` — so obscure tracks aren't
     re-searched every backfill. A clean ``not_found`` sets the flag; a network
-    error stays ``fetch_failed`` (transient) and is NOT marked. A track already
+    error, or a reply the backend could not read, stays ``fetch_failed``
+    (transient) and is NOT marked. A track already
     flagged instrumental is skipped by EVERY sweep (``recheck_misses`` included)
     — an instrumental is an answer, not a miss; only ``force`` re-searches one.
 

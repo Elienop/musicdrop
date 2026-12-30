@@ -1,12 +1,22 @@
 from pathlib import Path
-from typing import Final, NamedTuple
+from typing import Annotated, Final, NamedTuple
 
+from pydantic import AfterValidator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Repo root is the parent of the backend/ package dir (this file is
 # backend/app/config.py). Relative cache paths resolve under it so the
 # artist-image cache lands in the gitignored repo-root data/, not backend/data/.
 _REPO_ROOT = Path(__file__).resolve().parents[2]
+
+# Trimmed at both ends because the HTTP library quotes a header value it refuses:
+# a stray space or line break around a pasted key would print the whole key in the
+# log. One INSIDE the key is not removed and still does.
+#
+# Not ``StringConstraints(strip_whitespace=True)``: that also refuses a value with
+# a non-UTF-8 byte, which would stop the app at import and print the whole key in
+# the traceback.
+_Credential = Annotated[str, AfterValidator(str.strip)]
 
 
 class Settings(BaseSettings):
@@ -110,10 +120,10 @@ class Settings(BaseSettings):
     # Optional artist-image source credentials (env-only). A source joins the
     # resolution chain only when its credentials are present; with none set the
     # behaviour is exactly Deezer-only. (env MUSICDROP_ARTIST_IMAGE_*)
-    artist_image_fanarttv_api_key: str = ""
-    artist_image_fanarttv_client_key: str = ""
-    artist_image_spotify_client_id: str = ""
-    artist_image_spotify_client_secret: str = ""
+    artist_image_fanarttv_api_key: _Credential = ""
+    artist_image_fanarttv_client_key: _Credential = ""
+    artist_image_spotify_client_id: _Credential = ""
+    artist_image_spotify_client_secret: _Credential = ""
 
     # Phase 2: write artist art into the library for Plex (off by default).
     # (env MUSICDROP_ARTIST_ART_WRITE_ENABLED)

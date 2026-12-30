@@ -166,7 +166,9 @@ _OUTSIDE_LIBRARY_NOTE = (
 #: (:func:`_is_symlinked_entry`, the same predicate this row's mode comes from),
 #: so Restore and this row's own Empty both answer 404. The page disables both,
 #: and the note names the one control that does act on the entry:
-#: ``DELETE /api/trash/all`` (:func:`empty_all` unlinks a symlinked child).
+#: ``DELETE /api/trash/all`` (:func:`empty_all` unlinks a symlinked child). It
+#: says "the link, not its files" and never "only the link": read alone, that
+#: sounded as if Empty all spared every other row.
 #:
 #: "A link", with no noun for its target: MusicDrop's own rows link to a FOLDER,
 #: but a hand-placed link to a media FILE is listed too (``os.walk`` puts it among
@@ -176,7 +178,9 @@ _OUTSIDE_LIBRARY_NOTE = (
 #: of this string as a fixture (``REFUSED_NOTE``). It does not read this one, so
 #: it does not fail when this changes — it goes stale silently. Update it with
 #: any edit here.
-_SYMLINKED_ENTRY_NOTE = "A link; its files were never moved. Empty all removes only the link."
+_SYMLINKED_ENTRY_NOTE = (
+    "A link; its files were never moved. Empty all removes the link, not its files."
+)
 
 
 def _is_symlinked_entry(entry: Path) -> bool:

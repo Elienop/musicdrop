@@ -67,7 +67,10 @@ def test_a_symlinked_row_says_what_restore_will_really_do(tmp_path: Path) -> Non
 
     assert mode == "refused", "no per-row route will act on this at all"
     # Whole: the link, the good news, and the one control that clears the row.
-    assert note == "A link; its files were never moved. Empty all removes only the link."
+    # "only the link" read as if Empty all spared every other row, so it must not return.
+    assert note == (
+        "A link; its files were never moved. Empty all removes the link, not its files."
+    )
     assert origin is None
 
 
@@ -199,7 +202,7 @@ def test_empty_all_removes_the_link_and_only_the_link(client: TestClient, tmp_pa
 
     r = client.delete("/api/trash/all")
 
-    assert "Empty all removes only the link" in row["restore_note"]
+    assert "Empty all removes the link, not its files" in row["restore_note"]
     assert r.status_code == 200
     assert r.json()["removed"] == 1
     assert not entry.is_symlink()

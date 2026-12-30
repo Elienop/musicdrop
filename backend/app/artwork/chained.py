@@ -27,7 +27,8 @@ class ChainedArtistImageSource:
                 result = await source.resolve(name, mbid=mbid)
             except TransientSourceError as exc:
                 had_transient = True
-                _log.warning("artist-image source %s transient: %s", type(source).__name__, exc)
+                # ``%r``: the error can quote an outside server's reply, line breaks included.
+                _log.warning("artist-image source %s transient: %r", type(source).__name__, exc)
                 continue
             if result is not None:
                 return result

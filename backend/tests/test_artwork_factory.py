@@ -46,6 +46,43 @@ def _all_configured() -> Settings:
     )
 
 
+_KEY_ENV = (
+    "MUSICDROP_ARTIST_IMAGE_FANARTTV_API_KEY",
+    "MUSICDROP_ARTIST_IMAGE_FANARTTV_CLIENT_KEY",
+    "MUSICDROP_ARTIST_IMAGE_SPOTIFY_CLIENT_ID",
+    "MUSICDROP_ARTIST_IMAGE_SPOTIFY_CLIENT_SECRET",
+)
+
+
+def _keys(settings: Settings) -> list[str]:
+    return [getattr(settings, name.removeprefix("MUSICDROP_").lower()) for name in _KEY_ENV]
+
+
+def test_a_key_loses_its_stray_whitespace(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The HTTP library quotes a header value it refuses, so a stray line break
+    # would print the whole key in the log.
+    for i, name in enumerate(_KEY_ENV):
+        monkeypatch.setenv(name, f" \tkey{i}\r\n")
+    assert _keys(Settings()) == ["key0", "key1", "key2", "key3"]
+
+
+def test_a_whitespace_only_key_counts_as_unset(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in _KEY_ENV:
+        monkeypatch.setenv(name, " \t\r\n")
+    settings = Settings()
+    assert _keys(settings) == ["", "", "", ""]
+    assert build_artist_image_sources(httpx.AsyncClient(), settings).ids() == ("deezer",)
+    assert build_fanart_background_source(httpx.AsyncClient(), settings) is None
+
+
+def test_a_key_with_a_non_utf8_byte_is_kept_as_typed(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A non-UTF-8 environment byte reaches Python as a lone surrogate. Refusing it
+    # would stop the app at import, with the whole key in the traceback.
+    for i, name in enumerate(_KEY_ENV):
+        monkeypatch.setenv(name, f" key{i}\udca0\n")
+    assert _keys(Settings()) == ["key0\udca0", "key1\udca0", "key2\udca0", "key3\udca0"]
+
+
 def test_sources_ids_are_deezer_only_without_keys() -> None:
     sources = build_artist_image_sources(httpx.AsyncClient(), _settings())
     assert sources.ids() == ("deezer",)
