@@ -641,10 +641,13 @@ def _try_backend(
         return None, False  # this pair/backend simply has nothing
     except (requests.exceptions.RequestException, KeyError, TypeError) as exc:
         # KeyError/TypeError: beets' Genius reads ``response["meta"]``, which the
-        # reply to a refused key lacks, and beets lets that through.
+        # reply to a refused key lacks, and beets lets that through. Keep ValueError
+        # out of this tuple: a UnicodeEncodeError is one, and its repr is the whole
+        # header it could not encode, key included.
         #
         # Concise one-liner instead of a per-item traceback flood. The error goes
-        # ``%r`` because a KeyError's str() is only the missing key. The label is raw
+        # ``%r`` because its text can be the server's own, line breaks included, and
+        # because a KeyError's str() is only the missing key. The label is raw
         # TAG text, so it goes ``%r`` too: the same forged-log-line shape a path has
         # (a newline plus an ANSI escape in a title), measured on the folder name.
         _log.warning(

@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Annotated, Final, NamedTuple
 
-from pydantic import StringConstraints
+from pydantic import AfterValidator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Repo root is the parent of the backend/ package dir (this file is
@@ -12,7 +12,11 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 # Trimmed at both ends because the HTTP library quotes a header value it refuses:
 # a stray space or line break around a pasted key would print the whole key in the
 # log. One INSIDE the key is not removed and still does.
-_Credential = Annotated[str, StringConstraints(strip_whitespace=True)]
+#
+# Not ``StringConstraints(strip_whitespace=True)``: that also refuses a value with
+# a non-UTF-8 byte, which would stop the app at import and print the whole key in
+# the traceback.
+_Credential = Annotated[str, AfterValidator(str.strip)]
 
 
 class Settings(BaseSettings):

@@ -75,6 +75,14 @@ def test_a_whitespace_only_key_counts_as_unset(monkeypatch: pytest.MonkeyPatch) 
     assert build_fanart_background_source(httpx.AsyncClient(), settings) is None
 
 
+def test_a_key_with_a_non_utf8_byte_is_kept_as_typed(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A non-UTF-8 environment byte reaches Python as a lone surrogate. Refusing it
+    # would stop the app at import, with the whole key in the traceback.
+    for i, name in enumerate(_KEY_ENV):
+        monkeypatch.setenv(name, f" key{i}\udca0\n")
+    assert _keys(Settings()) == ["key0\udca0", "key1\udca0", "key2\udca0", "key3\udca0"]
+
+
 def test_sources_ids_are_deezer_only_without_keys() -> None:
     sources = build_artist_image_sources(httpx.AsyncClient(), _settings())
     assert sources.ids() == ("deezer",)

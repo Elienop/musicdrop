@@ -570,6 +570,11 @@ def test_sweep_album_scope_keeps_genius(edit_lib: Library, tmp_path: Path) -> No
         (b"[]", "TypeError"),
         (b'"refused"', "TypeError"),
         (b"null", "TypeError"),
+        # A real Genius refusal, its message holding a forged log line.
+        (
+            b'{"meta": {"status": 401, "message": "x\\nERROR:    forged"}}',
+            "GeniusHTTPError",
+        ),
     ],
 )
 def test_album_sweep_survives_a_refused_genius_key(
@@ -580,7 +585,7 @@ def test_album_sweep_survives_a_refused_genius_key(
     body: bytes,
     error: str,
 ) -> None:
-    """beets' own Genius backend, answered with a 401 whose body lacks ``meta``."""
+    """beets' own Genius backend, answered with a 401 it cannot use."""
     from app.lyrics_jobs.registry import LyricsBackfillRegistry
     from app.lyrics_jobs.runner import sweep
 
