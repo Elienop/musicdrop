@@ -4,8 +4,9 @@ All beets lyrics access lives here (CLAUDE.md rule 3). We construct beets'
 ``LyricsPlugin`` with ``auto=False`` (so it does NOT register an import stage —
 mirrors ``cover._make_fetchart_plugin``) and call the resolved backends DIRECTLY
 rather than ``plugin.get_lyrics`` so we can tell a ``fetch_failed`` (a network
-error, or a reply the backend could not read) apart from a real ``not_found`` (``get_lyrics`` wraps each call in ``handle_request``,
-which swallows both to None — the same gotcha as ``completeness`` and
+error, or a reply the backend could not read) apart from a real ``not_found``
+(``get_lyrics`` wraps each call in ``handle_request``, which swallows both to
+None — the same gotcha as ``completeness`` and
 ``metadata_plugins.album_for_id``). LRCLib is the default keyless source; we
 store plain lyrics into ``item.lyrics`` + flex fields, write the file tag
 (``try_write``) when writes are on, AND write an external ``.lrc``/``.txt``
