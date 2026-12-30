@@ -1,0 +1,424 @@
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+
+import type { components } from "@/api/schema";
+import { AlbumDetailPage } from "@/pages/albums/AlbumDetailPage";
+import { renderWithProviders } from "@/test/render";
+import { server } from "@/test/msw-server";
+
+type AlbumDetail = components["schemas"]["AlbumDetail"];
+type Track = components["schemas"]["Track"];
+type MarkRequest = components["schemas"]["InstrumentalMarkRequest"];
+type LyricsJob = components["schemas"]["LyricsBackfillStatus"];
+
+const ALBUM_URL = `${window.location.origin}/api/albums/7`;
+const MARK_URL = `${ALBUM_URL}/lyrics/instrumental`;
+const JOB_URL = `${window.location.origin}/api/lyrics/backfill`;
+
+function track(id: number, title: string, overrides: Partial<Track> = {}): Track {
+  return {
+    id, title, track: id, disc: 1, duration_seconds: 100, artist: "Radiohead",
+    mb_trackid: null, has_lyrics: false, instrumental: false, ...overrides,
+  };
+}
+
+function albumOf(tracks: Track[]): AlbumDetail {
+  return {
+    id: 7, album_artist: "Radiohead", title: "Kid A", year: 2000,
+    track_count: tracks.length, genre: null, mb_albumid: null,
+    outside_library: null, tracks,
+  };
+}
+
+const idleJob: LyricsJob = {
+  phase: "idle", job_id: null, total: 0, processed: 0, found: 0, instrumental: 0,
+  not_found: 0, failed: 0, skipped: 0, current: null, writes_enabled: false,
+  error: null, album_id: null, scope_label: "library",
+};
+
+/** What the fake server holds, and every mark it was sent. */
+let album: AlbumDetail;
+let sent: unknown[];
+
+/** The route's own rule, over the fake album. */
+function applyMark({ instrumental, track_ids }: MarkRequest) {
+  album = albumOf(
+    album.tracks.map((t) =>
+      (track_ids === null || track_ids.includes(t.id)) && !(instrumental && t.has_lyrics)
+        ? { ...t, instrumental }
+        : t,
+    ),
+  );
+}
+
+function answer() {
+  // `changed` is deliberately a number no count on the page has.
+  return HttpResponse.json({ album, changed: 99, skipped_with_lyrics: 0 });
+}
+
+beforeEach(() => {
+  sent = [];
+  // 1 with lyrics, 2 without, 1 instrumental.
+  album = albumOf([
+    track(1, "Kid A", { has_lyrics: true }),
+    track(2, "Optimistic"),
+    track(3, "In Limbo"),
+    track(4, "Treefingers", { instrumental: true }),
+  ]);
+  server.use(
+    http.get(ALBUM_URL, () => HttpResponse.json(album)),
+    http.get(JOB_URL, () => HttpResponse.json(idleJob)),
+    http.post(MARK_URL, async ({ request }) => {
+      const body = (await request.json()) as MarkRequest;
+      sent.push(body);
+      applyMark(body);
+      return answer();
+    }),
+  );
+});
+afterEach(() => vi.restoreAllMocks());
+
+async function renderAlbum() {
+  const user = userEvent.setup();
+  renderWithProviders(<AlbumDetailPage />, {
+    route: "/albums/7",
+    path: "/albums/:albumId",
+  });
+  await screen.findByRole("heading", { name: "Kid A" });
+  return user;
+}
+
+const row = (title: string) =>
+  within(screen.getByRole("table")).getByText(title).closest("tr") as HTMLElement;
+/** The Lyrics cell's button. */
+const lyricsButton = (title: string) =>
+  within(row(title)).getByRole("button", {
+    name: new RegExp(`^(No lyrics for ${title}|${title} is instrumental)$`),
+  });
+const moreButton = () => screen.getByRole("button", { name: "More lyrics actions" });
+const status = () => screen.getByText(/tracks have lyrics/);
+
+async function pick(user: ReturnType<typeof userEvent.setup>, trigger: HTMLElement, name: RegExp | string) {
+  await user.click(trigger);
+  await user.click(await screen.findByRole("menuitem", { name }));
+}
+
+describe("marking one track", () => {
+  test("a gap offers one item, and every count follows the server's answer", async () => {
+    const user = await renderAlbum();
+    // No refetch can answer from here on: what the page shows is the answer.
+    server.use(http.get(ALBUM_URL, () => new Promise<never>(() => {})));
+
+    await user.click(lyricsButton("In Limbo"));
+    expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual([
+      "Mark as instrumental",
+    ]);
+    await user.click(screen.getByRole("menuitem"));
+
+    expect(await within(row("In Limbo")).findByText("instrumental")).toBeInTheDocument();
+    expect(sent).toEqual([{ instrumental: true, track_ids: [3] }]);
+    expect(lyricsButton("In Limbo")).toHaveAccessibleName("In Limbo is instrumental");
+    expect(within(row("In Limbo")).queryByText("No lyrics")).toBeNull();
+    expect(status()).toHaveTextContent("1 of 4 tracks have lyrics · 2 instrumental");
+    expect(screen.getByRole("button", { name: "Fetch missing lyrics (1)" })).toBeInTheDocument();
+    expect(screen.queryByText(/99/)).toBeNull();
+  });
+
+  test("an instrumental track offers the way back", async () => {
+    const user = await renderAlbum();
+    await pick(user, lyricsButton("Treefingers"), "Not instrumental");
+
+    expect(await within(row("Treefingers")).findByText("No lyrics")).toBeInTheDocument();
+    expect(sent).toEqual([{ instrumental: false, track_ids: [4] }]);
+    expect(within(row("Treefingers")).queryByText("instrumental")).toBeNull();
+    expect(status()).toHaveTextContent(/^1 of 4 tracks have lyrics$/);
+  });
+
+  test("a track with lyrics gets no button", async () => {
+    await renderAlbum();
+    const buttons = within(row("Kid A")).getAllByRole("button");
+    expect(buttons.map((b) => b.getAttribute("aria-label"))).toEqual(["Add Kid A to playlist"]);
+    expect(within(row("Kid A")).getByText("Has lyrics")).toBeInTheDocument();
+  });
+
+  test("a track missing from the library gets no button", async () => {
+    server.use(
+      http.get(ALBUM_URL, () => HttpResponse.json({ ...album, mb_albumid: "rel-1" })),
+      http.get(`${ALBUM_URL}/missing`, () =>
+        HttpResponse.json({
+          status: "ok", total: 5, present_count: 4, source: "MusicBrainz",
+          missing: [
+            { index: 5, disc: 1, title: "Idioteque", duration_seconds: 300, mb_trackid: "t5" },
+          ],
+        }),
+      ),
+    );
+    await renderAlbum();
+    await screen.findByText("Idioteque");
+    expect(within(row("Idioteque")).queryByRole("button", { hidden: true })).toBeNull();
+  });
+});
+
+describe("marking the whole album", () => {
+  test("Mark all counts the gaps and names no track", async () => {
+    const user = await renderAlbum();
+    await pick(user, moreButton(), "Mark all 2 as instrumental");
+
+    await waitFor(() =>
+      expect(status()).toHaveTextContent("1 of 4 tracks have lyrics · 3 instrumental"),
+    );
+    expect(sent).toEqual([{ instrumental: true, track_ids: null }]);
+    expect(screen.queryByRole("button", { name: /fetch missing/i })).toBeNull();
+    // The track with lyrics is as it was.
+    expect(within(row("Kid A")).queryByText("instrumental")).toBeNull();
+  });
+
+  test("Clear says it takes every mark, a fetch's too, and asks nothing", async () => {
+    const user = await renderAlbum();
+    await pick(
+      user,
+      moreButton(),
+      "Clear instrumental marks Every mark on this album, also ones a lyrics fetch set",
+    );
+    await waitFor(() => expect(status()).toHaveTextContent(/^1 of 4 tracks have lyrics$/));
+    expect(sent).toEqual([{ instrumental: false, track_ids: null }]);
+  });
+
+  test.each([
+    ["only gaps", {}, ["Mark 1 track as instrumental"]],
+    ["only instrumentals", { instrumental: true }, [/^Clear instrumental marks/]],
+  ])("offers only what applies: %s", async (_case, flags, names) => {
+    album = albumOf([track(1, "Kid A", { has_lyrics: true }), track(2, "Optimistic", flags)]);
+    const user = await renderAlbum();
+    await user.click(moreButton());
+    const items = await screen.findAllByRole("menuitem");
+    expect(items).toHaveLength(names.length);
+    names.forEach((name, i) => expect(items[i]).toHaveAccessibleName(name));
+  });
+
+  test("is not there when every track has lyrics", async () => {
+    album = albumOf([track(1, "Kid A", { has_lyrics: true })]);
+    await renderAlbum();
+    expect(status()).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "More lyrics actions" })).toBeNull();
+  });
+
+  test.each([
+    ["this album's fetch", 7],
+    ["another lyrics job", null],
+  ])("is disabled while %s runs", async (_case, albumId) => {
+    server.use(
+      http.get(JOB_URL, () =>
+        HttpResponse.json({ ...idleJob, phase: "running", total: 9, album_id: albumId }),
+      ),
+    );
+    const user = await renderAlbum();
+    await screen.findByText(albumId === 7 ? /Fetching lyrics/ : "another lyrics job is running");
+    await user.click(moreButton());
+    const items = await screen.findAllByRole("menuitem");
+    expect(items).toHaveLength(2);
+    for (const item of items) expect(item).toHaveAttribute("aria-disabled", "true");
+  });
+});
+
+describe("a mark that fails", () => {
+  const refuse = (body: Record<string, unknown>, code: number) =>
+    server.use(http.post(MARK_URL, () => HttpResponse.json(body, { status: code })));
+
+  test("says why under the track, in a region that was there before", async () => {
+    refuse({ detail: "busy" }, 409);
+    const user = await renderAlbum();
+    const titleCell = within(row("In Limbo")).getAllByRole("cell")[1];
+    const region = within(titleCell).getByRole("status");
+    expect(region).toBeEmptyDOMElement();
+
+    await user.click(lyricsButton("In Limbo"));
+    // An open menu hides the page from a screen reader, except live regions, and
+    // a quick answer lands before that is lifted.
+    const heading = screen.getByRole("heading", { name: "Kid A", hidden: true });
+    expect(heading.closest("[aria-hidden=true]")).not.toBeNull();
+    expect(region.closest("[aria-hidden=true]")).toBeNull();
+    expect(status().closest("[aria-hidden=true]")).toBeNull();
+    await user.click(screen.getByRole("menuitem"));
+
+    await waitFor(() =>
+      expect(region).toHaveTextContent(
+        "A library operation is in progress. Try again when it finishes.",
+      ),
+    );
+    expect(region).not.toHaveClass("sr-only");
+    // Nothing else moved, and no other place says it.
+    expect(screen.getAllByText(/library operation is in progress/)).toHaveLength(1);
+    expect(lyricsButton("In Limbo")).toHaveAccessibleName("No lyrics for In Limbo");
+    expect(status()).toHaveTextContent("1 of 4 tracks have lyrics · 1 instrumental");
+  });
+
+  test("shows the server's cause and its recovery line", async () => {
+    refuse({ detail: { message: "Marking failed: disk full", recovery: "Reload and retry." } }, 500);
+    const user = await renderAlbum();
+    await pick(user, lyricsButton("In Limbo"), "Mark as instrumental");
+    expect(await within(row("In Limbo")).findByText("Marking failed: disk full")).toBeInTheDocument();
+    expect(within(row("In Limbo")).getByText("Reload and retry.")).toBeInTheDocument();
+  });
+
+  test("album-wide, says so on the status line and on no track", async () => {
+    refuse({ detail: "busy" }, 409);
+    const user = await renderAlbum();
+    await pick(user, moreButton(), /^Mark all/);
+    const message = await screen.findByText(/library operation is in progress/);
+    expect(screen.getByRole("table")).not.toContainElement(message);
+    expect(message).toHaveAttribute("aria-live", "polite");
+  });
+
+  test("the message goes when the next mark is sent", async () => {
+    refuse({ detail: "busy" }, 409);
+    const user = await renderAlbum();
+    await pick(user, lyricsButton("In Limbo"), "Mark as instrumental");
+    await screen.findByText(/library operation is in progress/);
+    server.use(http.post(MARK_URL, () => answer()));
+    await pick(user, lyricsButton("Optimistic"), "Mark as instrumental");
+    await waitFor(() =>
+      expect(screen.queryByText(/library operation is in progress/)).toBeNull(),
+    );
+  });
+});
+
+describe("while a mark is in flight", () => {
+  test("no menu can send a second one, and the button keeps focus", async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    server.use(
+      http.post(MARK_URL, async ({ request }) => {
+        sent.push(await request.json());
+        await held;
+        applyMark({ instrumental: true, track_ids: [3] });
+        return answer();
+      }),
+    );
+    const user = await renderAlbum();
+    await pick(user, lyricsButton("In Limbo"), "Mark as instrumental");
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await waitFor(() => expect(lyricsButton("In Limbo")).toHaveFocus());
+
+    for (const trigger of [() => lyricsButton("Optimistic"), moreButton]) {
+      await user.click(trigger());
+      for (const item of await screen.findAllByRole("menuitem")) {
+        expect(item).toHaveAttribute("aria-disabled", "true");
+      }
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    }
+
+    release();
+    expect(await within(row("In Limbo")).findByText("instrumental")).toBeInTheDocument();
+    await user.click(lyricsButton("Optimistic"));
+    expect(await screen.findByRole("menuitem")).not.toHaveAttribute("aria-disabled");
+    expect(sent).toHaveLength(1);
+  });
+});
+
+describe("keyboard", () => {
+  test("Enter opens, Escape closes, and focus stays on the button through a mark", async () => {
+    const user = await renderAlbum();
+    lyricsButton("In Limbo").focus();
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("menuitem")).toHaveFocus();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(lyricsButton("In Limbo")).toHaveFocus());
+    expect(sent).toEqual([]);
+
+    await user.keyboard("{Enter}");
+    await screen.findByRole("menuitem");
+    await user.keyboard("{Enter}");
+    await within(row("In Limbo")).findByText("instrumental");
+    await waitFor(() => expect(lyricsButton("In Limbo")).toHaveFocus());
+  });
+
+  // The server skips a track that has lyrics by now, and the row loses its button.
+  test("focus moves to the Lyrics cell when the answer takes the button away", async () => {
+    server.use(
+      http.post(MARK_URL, () => {
+        album = albumOf(album.tracks.map((t) => (t.id === 3 ? { ...t, has_lyrics: true } : t)));
+        return HttpResponse.json({ album, changed: 0, skipped_with_lyrics: 1 });
+      }),
+    );
+    const user = await renderAlbum();
+    lyricsButton("In Limbo").focus();
+    await user.keyboard("{Enter}");
+    await screen.findByRole("menuitem");
+    await user.keyboard("{Enter}");
+
+    const glyph = await within(row("In Limbo")).findByText("Has lyrics");
+    await waitFor(() => expect(glyph.closest("td")).toHaveFocus());
+    expect(within(row("In Limbo")).queryByText("instrumental")).toBeNull();
+  });
+
+  test("focus moves to the status line when the album-wide menu goes away", async () => {
+    server.use(
+      http.post(MARK_URL, () => {
+        album = albumOf(album.tracks.map((t) => ({ ...t, has_lyrics: true, instrumental: false })));
+        return answer();
+      }),
+    );
+    const user = await renderAlbum();
+    await pick(user, moreButton(), /^Mark all/);
+    await screen.findByText("4 of 4 tracks have lyrics");
+    await waitFor(() => expect(status().parentElement).toHaveFocus());
+  });
+});
+
+// jsdom runs no animation, so a closed menu leaves at once. Give it one, and a
+// closed menu stays up as it does in a browser for the length of its fade.
+describe("a menu that is fading out keeps the items it opened with", () => {
+  beforeEach(() => {
+    const real = window.getComputedStyle.bind(window);
+    vi.spyOn(window, "getComputedStyle").mockImplementation((el, pseudo) => {
+      const style = real(el, pseudo);
+      const { dataset } = el as HTMLElement;
+      if (dataset.slot === "dropdown-menu-content") {
+        // Read live: Radix keeps the style object it got when the menu opened.
+        Object.defineProperty(style, "animationName", {
+          get: () => (dataset.state === "closed" ? "exit" : "enter"),
+        });
+      }
+      return style;
+    });
+  });
+
+  test("so a double-click on a track's item cannot undo itself", async () => {
+    const user = await renderAlbum();
+    await user.click(lyricsButton("In Limbo"));
+    const item = await screen.findByRole("menuitem");
+    await user.click(item);
+    await screen.findByText("1 of 4 tracks have lyrics · 2 instrumental");
+
+    expect(item.closest("[role=menu]")).toHaveAttribute("data-state", "closed");
+    expect(item).toHaveTextContent("Mark as instrumental");
+    await waitFor(() => expect(item).not.toHaveAttribute("aria-disabled"));
+    fireEvent.click(item);
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toEqual({ instrumental: true, track_ids: [3] });
+  });
+
+  test("so Clear does not slide under the pointer after Mark all", async () => {
+    const user = await renderAlbum();
+    await user.click(moreButton());
+    const before = (await screen.findAllByRole("menuitem")).map((i) => i.textContent);
+    await user.click(screen.getByRole("menuitem", { name: /^Mark all/ }));
+    await screen.findByText("1 of 4 tracks have lyrics · 3 instrumental");
+    expect(
+      screen.getAllByRole("menuitem", { hidden: true }).map((i) => i.textContent),
+    ).toEqual(before);
+  });
+});
+
+// Class wiring only: jsdom lays nothing out. The browser holds the widths.
+test("the stacked Lyrics column has one minimum width, button or no button", async () => {
+  await renderAlbum();
+  for (const title of ["Kid A", "Optimistic", "Treefingers"]) {
+    const cell = within(row(title)).getAllByRole("cell")[4];
+    expect(cell).toHaveClass("@max-[28rem]/tracks:min-w-11");
+  }
+});

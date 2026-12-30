@@ -7,6 +7,7 @@ import { AlbumNotFoundError, useAlbum } from "@/api/useAlbum";
 import { useStartAlbumLyricsFetch } from "@/api/useAlbumLyrics";
 import { useLyricsBackfillStatus, useStopLyricsBackfill } from "@/api/useLyricsBackfill";
 import { useAlbumMissing, type MissingReleaseTrack } from "@/api/useAlbumMissing";
+import { useMarkInstrumental, type InstrumentalMarkRequest } from "@/api/useMarkInstrumental";
 import { formatDuration } from "@/lib/format";
 import { useDeferredH1Focus } from "@/lib/useDeferredH1Focus";
 import { buildDiscGroups, type DiscGroup } from "@/pages/albums/missingTracks";
@@ -37,6 +38,11 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { AlbumEditPanel } from "@/pages/albums/AlbumEditPanel";
 import { CoverEditPanel } from "@/pages/albums/CoverEditPanel";
 import { DeleteAlbumAction } from "@/pages/albums/DeleteAlbumAction";
+import {
+  AlbumInstrumentalMenu,
+  MarkError,
+  TrackInstrumentalMenu,
+} from "@/pages/albums/InstrumentalMenus";
 import {
   Table,
   TableBody,
@@ -70,7 +76,13 @@ const STACKED_FORMAT = cn(
   "@max-[28rem]/tracks:col-start-2 @max-[28rem]/tracks:whitespace-normal",
 );
 const STACKED_LENGTH = cn(STACKED_LINE_2, "@max-[28rem]/tracks:col-start-3");
-const STACKED_LYRICS = cn(STACKED_LINE_2, "@max-[28rem]/tracks:col-start-4");
+// 44px is the cell with its menu button in it (a 28px button and the cell's
+// padding), held on every row so the column keeps its width once every track has
+// lyrics and no button is left.
+const STACKED_LYRICS = cn(
+  STACKED_LINE_2,
+  "@max-[28rem]/tracks:col-start-4 @max-[28rem]/tracks:min-w-11",
+);
 const STACKED_ADD = cn(
   STACKED_LINE_2,
   "@max-[28rem]/tracks:col-start-5 @max-[28rem]/tracks:text-right",
@@ -135,6 +147,29 @@ function AlbumDetailView({ album }: Readonly<{ album: AlbumDetail }>) {
   const missingLyrics = album.tracks.filter(
     (t) => !t.has_lyrics && !t.instrumental,
   ).length;
+
+  // One mutation for the whole page, so a mark in flight holds back every other.
+  const mark = useMarkInstrumental(album.id);
+  // Focus goes back to the menu's button by itself. When the answer shows the
+  // track has lyrics after all, that button is gone and focus is on <body>: put
+  // it on the cell (or the status line) the mark was sent from. Keyed on the
+  // album, not on the mutation: the mutation's own render can come first, with
+  // the button still there.
+  const markedFrom = useRef<HTMLElement | null>(null);
+  const sendMark: SendMark = (request, from) => {
+    markedFrom.current = from;
+    mark.mutate(request);
+  };
+  useEffect(() => {
+    const from = markedFrom.current;
+    markedFrom.current = null;
+    if (from && document.activeElement === document.body) {
+      from.focus({ preventScroll: true });
+    }
+  }, [album]);
+  // Which control's mark failed: its track ids, null for the album-wide menu,
+  // undefined when the last mark did not fail.
+  const failedIds = mark.isError ? mark.variables.track_ids : undefined;
 
   const [editing, setEditing] = useState(false);
   const [editingCover, setEditingCover] = useState(false);
@@ -349,6 +384,9 @@ function AlbumDetailView({ album }: Readonly<{ album: AlbumDetail }>) {
               withLyrics={withLyrics}
               instrumental={instrumental}
               missing={missingLyrics}
+              marking={mark.isPending}
+              markError={failedIds === null ? mark.error : null}
+              onMark={sendMark}
             />
           </div>
           <div className="@container/tracks">
@@ -389,6 +427,9 @@ function AlbumDetailView({ album }: Readonly<{ album: AlbumDetail }>) {
                         key={`p-${row.track.id}`}
                         track={row.track}
                         albumArtist={album.album_artist}
+                        marking={mark.isPending}
+                        markError={failedIds?.includes(row.track.id) ? mark.error : null}
+                        onMark={sendMark}
                       />
                     ) : (
                       <MissingTrackRow key={`m-${row.track.index}-${row.track.mb_trackid ?? ""}`} track={row.track} />
@@ -437,13 +478,24 @@ function OutsideLibraryNotice({
   );
 }
 
+/** Send a mark. `from` is where focus goes if the control is gone afterwards. */
+type SendMark = (request: InstrumentalMarkRequest, from: HTMLElement | null) => void;
+
 function TrackRow({
   track,
   albumArtist,
+  marking,
+  markError,
+  onMark,
 }: Readonly<{
   track: Track;
   albumArtist: string;
+  marking: boolean;
+  /** Why this track's own mark failed, else null. */
+  markError: Error | null;
+  onMark: SendMark;
 }> ) {
+  const lyricsCell = useRef<HTMLTableCellElement>(null);
   const showArtist = track.artist !== albumArtist;
   // Real lyrics beat a stale flag (the backend resolves the same way), so a
   // track that has both is simply a track with lyrics.
@@ -487,6 +539,9 @@ function TrackRow({
             </>
           )}
         </div>
+        {/* Here and not in the Lyrics cell, which is too narrow for a sentence.
+            On a phone this is the line right above that cell. */}
+        <MarkError error={markError} />
       </TableCell>
       <TableCell className={cn("text-muted-foreground", STACKED_FORMAT)}>
         {track.format ?? <NoValue />}
@@ -494,10 +549,28 @@ function TrackRow({
       <TableCell className={cn("text-muted-foreground text-right tabular-nums", STACKED_LENGTH)}>
         {track.duration_seconds === null ? <NoValue /> : formatDuration(track.duration_seconds)}
       </TableCell>
-      <TableCell className={cn("text-center", STACKED_LYRICS)}>
+      <TableCell
+        ref={lyricsCell}
+        tabIndex={-1}
+        className={cn("focus-ring rounded-sm text-center", STACKED_LYRICS)}
+      >
         {/* sr-only state text (the MissingTrackRow idiom): aria-label on a
             bare <svg>/<span> isn't reliably announced. */}
-        <LyricsCell track={track} instrumental={instrumental} />
+        {track.has_lyrics ? (
+          <>
+            <LyricsIcon className="text-foreground inline size-4" aria-hidden="true" />
+            <span className="sr-only">Has lyrics</span>
+          </>
+        ) : (
+          <TrackInstrumentalMenu
+            track={track}
+            instrumental={instrumental}
+            pending={marking}
+            onMark={(request) => onMark(request, lyricsCell.current)}
+          >
+            <NoValue aria-hidden />
+          </TrackInstrumentalMenu>
+        )}
       </TableCell>
       <TableCell className={cn("text-center", STACKED_ADD)}>
         <AddToPlaylistMenu
@@ -516,36 +589,6 @@ function NoValue(props: Readonly<{ "aria-hidden"?: true }>) {
     <span className={cn("text-muted-foreground", STACKED_UNSEEN)} {...props}>
       -
     </span>
-  );
-}
-
-/** The Lyrics-column cell for a present track: the has-lyrics glyph, a
- * silent dash for instrumentals (the badge beside the title already answers
- * this cell — a second "No lyrics" would announce the gap the badge just
- * ruled out), or the open gap with its sr-only announcement. */
-function LyricsCell({
-  track,
-  instrumental,
-}: Readonly<{ track: Track; instrumental: boolean }> ) {
-  if (track.has_lyrics) {
-    return (
-      <>
-        <LyricsIcon
-          className="text-foreground inline size-4"
-          aria-hidden="true"
-        />
-        <span className="sr-only">Has lyrics</span>
-      </>
-    );
-  }
-  if (instrumental) {
-    return <NoValue aria-hidden />;
-  }
-  return (
-    <>
-      <NoValue aria-hidden />
-      <span className="sr-only">No lyrics</span>
-    </>
   );
 }
 
@@ -707,13 +750,21 @@ function LyricsStatus({
   withLyrics,
   instrumental,
   missing,
+  marking,
+  markError,
+  onMark,
 }: Readonly<{
   albumId: number;
   total: number;
   withLyrics: number;
   instrumental: number;
   missing: number;
+  marking: boolean;
+  /** Why the last album-wide mark failed, else null. */
+  markError: Error | null;
+  onMark: SendMark;
 }> ) {
+  const line = useRef<HTMLDivElement>(null);
   const queryClient = useQueryClient();
   const status = useLyricsBackfillStatus();
   const start = useStartAlbumLyricsFetch(albumId);
@@ -733,47 +784,63 @@ function LyricsStatus({
     }
   }, [isThisAlbum, phase, albumId, queryClient]);
 
-  if (runningThis && job) {
-    return (
-      <output className="flex flex-wrap items-center gap-3">
-        <Spinner className="text-muted-foreground size-4 shrink-0 animate-spin" aria-hidden="true" />
-        <span className="text-muted-foreground text-sm">
-          Fetching lyrics… {job.processed} / {job.total} · found {job.found}
-          {/* Shown only when there is one — this line stays deliberately terse,
-              but on an album of instrumentals a bare "found 0" reads as a stall
-              rather than as answers landing. */}
-          {job.instrumental > 0 && ` · instrumental ${job.instrumental}`}
-        </span>
-        <Button variant="outline" size="sm" onClick={() => stop.mutate()} disabled={stop.isPending}>
-          Stop
-        </Button>
-      </output>
-    );
-  }
-
   return (
-    <div className="flex flex-wrap items-center gap-3">
-      <span className="text-muted-foreground text-sm">
-        {withLyrics} of {total} tracks have lyrics
-        {/* Named only when there are any: the fetch button counts only real
-            gaps, so without this the two numbers look like a miscount. */}
-        {instrumental > 0 && ` · ${instrumental} instrumental`}
-      </span>
-      {missing > 0 && (
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => start.mutate()}
-          disabled={start.isPending || otherRunning}
-        >
-          {start.isPending ? (
-            <>
-              <Spinner className="size-4 animate-spin" aria-hidden="true" /> Starting…
-            </>
-          ) : (
-            `Fetch missing lyrics (${missing})`
+    <div
+      ref={line}
+      tabIndex={-1}
+      className="focus-ring flex flex-wrap items-center gap-3 rounded-sm"
+    >
+      {runningThis && job ? (
+        <output key="running" className="flex flex-wrap items-center gap-3">
+          <Spinner className="text-muted-foreground size-4 shrink-0 animate-spin" aria-hidden="true" />
+          <span className="text-muted-foreground text-sm">
+            Fetching lyrics… {job.processed} / {job.total} · found {job.found}
+            {/* Shown only when there is one — this line stays deliberately terse,
+                but on an album of instrumentals a bare "found 0" reads as a stall
+                rather than as answers landing. */}
+            {job.instrumental > 0 && ` · instrumental ${job.instrumental}`}
+          </span>
+          <Button variant="outline" size="sm" onClick={() => stop.mutate()} disabled={stop.isPending}>
+            Stop
+          </Button>
+        </output>
+      ) : (
+        // A live region, so a mark is heard as well as seen: its counts are the
+        // one text on the page that changes with every mark. `aria-live` is
+        // spelled out for the reason in MarkError.
+        <output key="coverage" aria-live="polite" className="text-muted-foreground text-sm">
+          {withLyrics} of {total} tracks have lyrics
+          {/* Named only when there are any: the fetch button counts only real
+              gaps, so without this the two numbers look like a miscount. */}
+          {instrumental > 0 && ` · ${instrumental} instrumental`}
+        </output>
+      )}
+      {/* One flex item, so the menu never wraps to a line without its button. */}
+      {(missing > 0 || instrumental > 0) && (
+        <div className="flex items-center gap-1">
+          {missing > 0 && !runningThis && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => start.mutate()}
+              disabled={start.isPending || otherRunning}
+            >
+              {start.isPending ? (
+                <>
+                  <Spinner className="size-4 animate-spin" aria-hidden="true" /> Starting…
+                </>
+              ) : (
+                `Fetch missing lyrics (${missing})`
+              )}
+            </Button>
           )}
-        </Button>
+          <AlbumInstrumentalMenu
+            missing={missing}
+            instrumental={instrumental}
+            disabled={marking || runningThis || otherRunning}
+            onMark={(request) => onMark(request, line.current)}
+          />
+        </div>
       )}
       {otherRunning && (
         <span className="text-muted-foreground text-sm">another lyrics job is running</span>
@@ -787,11 +854,12 @@ function LyricsStatus({
           {job.writes_enabled ? "" : " · not written to files (enable writes in config)"}
         </output>
       )}
-      {start.isError && (
+      {start.isError && !runningThis && (
         <span className="text-destructive text-sm" role="alert">
           {(start.error as Error).message}
         </span>
       )}
+      <MarkError error={markError} />
     </div>
   );
 }

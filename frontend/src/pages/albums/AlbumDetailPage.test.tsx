@@ -850,9 +850,9 @@ describe("AlbumDetailPage", () => {
       // By cell, not by text: `getAllByText` finds an aria-hidden "-" too.
       const cells = (title: string) =>
         within(screen.getByText(title).closest("tr") as HTMLElement).getAllByRole("cell");
-      expect(cells("Guested")[4]).toHaveAccessibleName("No lyrics");
-      // "Instrumental, no lyrics expected" is beside the title.
-      expect(cells("Wordless")[4]).toHaveAccessibleName("");
+      // The cell's button says the state and the track, never the "-".
+      expect(cells("Guested")[4]).toHaveAccessibleName("No lyrics for Guested");
+      expect(cells("Wordless")[4]).toHaveAccessibleName("Wordless is instrumental");
       // Number, title and length: the other three are hidden whole.
       expect(cells("Gone")).toHaveLength(3);
     });

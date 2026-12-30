@@ -64,6 +64,7 @@ const CONCEPTS = [
   "Indeterminate",
   "Merge",
   "Expand",
+  "More",
   "External",
   "AddToPlaylist",
   "Refresh",
