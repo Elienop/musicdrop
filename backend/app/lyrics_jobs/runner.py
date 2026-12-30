@@ -86,6 +86,7 @@ def sweep(
             reg.finish("done")
             _log.info("lyrics %s sweep done: %s", scope, dict(tally))
     except Exception as exc:  # any crash becomes a failed job, never a lost thread
+        _log.exception("lyrics backfill crashed")
         reg.fail(str(exc) or exc.__class__.__name__)
     finally:
         if on_complete is not None:

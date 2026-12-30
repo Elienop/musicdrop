@@ -74,8 +74,8 @@ export function formatTimestamp(iso: string): string {
   });
 }
 
-/** Track length as `m:ss` (e.g. 284 -> "4:44", 5 -> "0:05"). Returns an
- * en-dash for a missing duration so untimed rows still align. Distinct from
+/** Track length as `m:ss` (e.g. 284 -> "4:44", 5 -> "0:05"). Returns a
+ * hyphen for a missing duration so untimed rows still align. Distinct from
  * formatTotalDuration above: this is per-track, never rolls into hours. */
 export function formatDuration(seconds: number | null): string {
   if (seconds === null) {

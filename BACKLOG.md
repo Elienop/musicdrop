@@ -651,8 +651,8 @@ entry carries a dated correction block where the pass changed it._
    (`frontend/src/components/shell/ActivityPopover.tsx`) is the only surface for the six job
    sources composed in `frontend/src/api/useActivity.ts`, and the operator log is terminal-only.
    Shape to design, not decided: one Settings route listing running and finished jobs with their
-   outcomes, plus a readable log. Depends on the done-row dismiss under Open bugs, which is the
-   small half of the same complaint.
+   outcomes, plus a readable log. The small half of the same complaint, dismissing a Done row, is
+   built on `feat/phone-album-rows-and-done-dismiss` (2026-12-30).
 
 10. ~~**Replace the six native `<select>`s with the shadcn Select**~~ — **SHIPPED 2026-12-29, PR #296 = v0.59.0,
     built on `feat/small-and-visible`** (owner, 2026-09-19, on the candidate page: *"the check button is
@@ -871,6 +871,17 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   - **Informational: a password inside `lyrics.lrclib.url` is not masked** in the redacted
     pane, the lyrics rows or a failed fetch's log line. beets masks whole keys by flag, never
     values; `lrcmux.url` already behaved so. Same operator, same file.
+    **Same line, Low (security seat, 2026-12-30): the Google lyrics key is printed too.** It
+    travels in the URL and `requests` puts the whole URL in its error text, which
+    `backend/app/beets/lyrics.py` (the "lyrics fetch failed" warning, per-album job) and
+    beets' own `beetsplug/lyrics.py` (imports, with the `lyrics` plugin on) both log. Measured:
+    a timeout, a refused or broken connection and 401, 407, 410, 418, 429, 500, 503 print it;
+    400, 403 and 404 do not. Only with `lyrics.google_API_key` set; library sweeps use LRCLib
+    alone. Remedy without code: remove that key from the beets config (tested: Google drops
+    out of both paths). Code option for our line, tested in a scratch copy: log the error type
+    and status instead of its text (key-bearing lines 24 to 0, same warnings, same outcomes);
+    the cost is that a network failure no longer says why. It would also close the LRCLib
+    password on that line. Search words: API key in log, docker logs, CWE-532, lyrics.
   - **Upstream, read only: `%aunique{}` fills a shared table and reads it back**
     (`beets/library/models.py`), and every `store()` empties it; a `store()` from another
     thread in between could file an album without its disambiguator. Not measured.
@@ -938,8 +949,8 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
       URL exactly as sent (our own model's doc says so; yubal's normalisation was not read).
     - **yubal's downloads are not in the Activity popover.** The design guide (§2) has the
       Downloads feed as one more row source there; running downloads are invisible outside
-      `/find`. Shape to copy: `acquisitionRow` (`frontend/src/api/useActivity.ts:163`, used at
-      `:371`) over `useYubalJobs`.
+      `/find`. Shape to copy: `acquisitionRow` in `frontend/src/api/useActivity.ts`, called from
+      `useActivityRows`, over `useYubalJobs`.
     - **A failed list read hides the list.** One failed poll mid-download replaces every row with
       the error line until Retry; TanStack keeps the old data, so showing it under the line is a
       rendering change.
@@ -1450,13 +1461,28 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   offers **Match…** adds 16 px of sideways scroll on its own (measured: 506 px with the button,
   490 px without; the capped "Not shared" chip adds none). Needs a layout choice first: a slack
   column, `table-fixed`, or hiding Length below `sm`.
-- **Medium: on a phone the ALBUM page's track table scrolls sideways too** (2026-12-08, UI/UX
-  seat on `fix/playlist-phone-track-rows`, measured in Orca at 375 px). Same cause as the
-  playlist list fixed there: `truncate` cannot narrow an auto-layout column
-  (the track title and artist spans in `AlbumDetailPage.tsx`).
-  The table has six columns (#, Title, Format, Length, Lyrics, Add to playlist). Measured: 341 px
-  in a 327 px area on a short album (14 px of sideways scroll), 621 px on a long-title album (294
-  px; its Add to playlist control ends 286 px past the edge). Needs a layout choice first.
+- ~~**Medium: on a phone the ALBUM page's track table scrolls sideways too**~~ — **CLOSED
+  2026-12-30 on `feat/phone-album-rows-and-done-dismiss`** (the owner chose "second line", the
+  playlist's pattern, with no placeholder dashes and Add at the right edge). Below 28rem of row
+  the table lays out as a grid: number, title and artist on line one; Format, Length, the lyrics
+  mark and Add to playlist on a second line; an empty cell draws nothing (screen readers still
+  hear "No lyrics"). Title and artist wrap at EVERY width now, as the playlist's do (owner,
+  same day), so the wide table no longer scrolls sideways on a long title either. A badge that does not
+  fit beside its title drops under it at every width (measured at a 451, 475, 433, 327 and
+  272 px list: whole words, a short title keeps its badge beside it). Shared classes
+  in `frontend/src/components/system/stackedTable.ts`. Measured in the built-in browser pane on
+  a scratch album with 204-character unbroken titles, a "DSD Stream File" format, a track with
+  no format or length, and two missing tracks: no sideways scroll at 320, 360, 375 and 430;
+  the switch at a 447/448 px row; Add 8 px inside the edge on every row at 320 and 375, its
+  menu inside the screen at 320; the wide table 571 px in a 571 px area at 1280. With the
+  sidebar open the track column is under 448 px from a 1024 to an 1141 px window, so those
+  windows get the stacked list too. On `main` a long-title album scrolled sideways there; a
+  short-title album needs 341 px and already fitted from about a 1035 px window, so between
+  that and 1141 px it now takes two lines a track where it took one (deep seat, by
+  arithmetic; decisions #125 keeps one threshold). Not measured: a real phone, 200% text, a
+  280 px fold screen.
+  Original record: (2026-12-08, UI/UX seat on `fix/playlist-phone-track-rows`, measured in Orca
+  at 375 px) 341 px in a 327 px area on a short album, 621 px on a long-title album.
 - **Low, owner's call recorded 2026-12-08: an undo on the playlist's "Removed" toast.** On a phone
   Remove has no confirm and no undo; a mis-tap drops the track, and a pending row also loses its
   remembered source text. `fix/playlist-phone-track-rows` gave Remove 8 px instead of 4 px from Move
@@ -1467,7 +1493,9 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   Match… row and a 4-digit position about 9 px is left at 320 (estimate); at 280 (a fold phone's
   cover screen) or 200% text it would scroll sideways. Fix shape: the three icon buttons in their
   own group and `flex-wrap` on the outer one while stacked.
-- **Low (not measured): Safari/VoiceOver may drop the table roles of the stacked playlist list.**
+- **Low (not measured): Safari/VoiceOver may drop the table roles of the stacked playlist list,
+  and of the stacked album track list (2026-12-30), where four of six headers are screen-reader
+  only so a lost role costs more.**
   Chromium keeps table, rowgroup, columnheader and cell under `display: grid` (measured
   2026-12-08); WebKit has historically dropped them. Measure on an iPhone first; the fix would be
   explicit roles. Every button's name carries the track title, so the task works either way.
@@ -1670,17 +1698,91 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   every natural run (full suite 2/2, `test_import_registry.py` 100/100) and fail only with a
   0.3-0.5 s delay injected before the park. Fix per test: wait on `awaiting_decision is True`, as
   `test_import_registry.py:532` already does. Search words: race, parked, KeyError no album parked.
-- **Activity popover: a finished job's "Done" row cannot be dismissed and stays until the server
-  forgets the outcome.** Owner, 2026-09-19, from the TrueNAS instance: three Done rows (lyrics,
-  artist art, Reorganize) with *"no way to clear them"*. Cause: each job registry keeps its last
-  outcome until that job kind runs again or the process restarts, and the popover shows whatever the
-  server reports; `useActivity()` drops a dismissed row only when its state is `failed`
-  (`frontend/src/api/useActivity.ts`, the dismissed filter) and `ActivityPopover.tsx` draws the ✕
-  for failed rows only. Fix shape (frontend only): draw the ✕ on done rows and let the filter drop a
-  dismissed done row; safe because every run mints its own uuid id, so a dismissal cannot hide the
-  next run. Open choice: dismissals live in `sessionStorage`, so a dismissed row returns in a new
-  tab; `localStorage` would make a done row's dismissal stick, and would also make failed rows'
-  dismissals per-browser instead of per-tab. On `main`; not this branch's change.
+- ~~**Activity popover: a finished job's "Done" row cannot be dismissed and stays until the server
+  forgets the outcome.**~~ — **CLOSED 2026-12-30 on `feat/phone-album-rows-and-done-dismiss`**
+  (owner, 2026-09-19, from the TrueNAS instance: three Done rows with *"no way to clear them"*;
+  owner, 2026-12-29: a dismissal lasts per browser). Done and failed rows both have the dismiss
+  button; dismissals moved from `sessionStorage` to `localStorage`, so a row stays gone in every
+  tab of that browser until the job runs again (each run has its own id). Another open tab drops
+  the row without a reload (the browser's `storage` event). The toasts read the unfiltered rows
+  (`useActivityRows()`), or a job dismissed in one tab would finish silently in another. The
+  second click of a double-click is stopped at the popover (`event.detail`), for every button
+  and link in it: before the fix one double-click on the top row removed two, and one on a
+  Done row above a running row followed that row's "View" link (measured after the fix with
+  a real double-click: one row gone, same page, popover still open). The popover is capped to the room Radix reports
+  (it was a fixed 384 px: off-screen at 320) and its stale "when Soulseek search ships" line
+  is gone (owner). A crashed lyrics, artist art or Reorganize job now logs its traceback, so the
+  dismissed row is not the only copy of the error. Measured in the built-in browser pane on a
+  scratch server: 16 px each side at 320, 375 and 415, 384 px wide from 416; the button level
+  with "View"; reload, second tab and a new run. The stored list is unbounded on purpose (about
+  45 bytes a press). Not measured: a real phone's double tap, private mode, a full quota.
+- **Low: after a dismiss, keyboard focus drops to the page body** (measured 2026-12-30; older
+  than the branch for failed rows, routine now). The pressed button leaves with its row and the
+  popover is non-modal, so Radix restores nothing
+  (`@radix-ui/react-focus-scope/dist/index.mjs:66-68`). Fix shape: move focus to the popover
+  itself, NOT to the next row's button (a held Enter would then clear every row).
+  `<Popover modal>` would make the page inert while open: a design decision. Search words:
+  dismiss, focus lost, ActivityPopover.
+- **Low: a double-click on the popover's BOTTOM dismiss button lands its second click on the
+  page.** The row leaves, the popover shrinks, and the second click falls outside it: the
+  popover closes and whatever sits under the pointer gets a click. Measured 2026-12-30 in the
+  built-in browser pane: it hit a heading on the album page, so nothing happened; a button
+  there would be pressed. Before this branch the footer line sat under the last row and took
+  that click. The popover's own guard cannot see a click outside it. `<Popover modal>` (Radix
+  makes the page inert while open) settles this and the focus entry above in one line, and is
+  the same design decision. Search words: double-click, click-through, popover closes.
+- **Low, cosmetic: just above the 28rem switch the wide album table gives the title about
+  130 px** (Format, Length, Lyrics and Add take 304 px of a 451 px list), so "Money, Money,
+  Money" takes two lines there where the stacked list one step narrower gives it one.
+  Measured 2026-12-30. One threshold is decisions #125; narrower fixed columns would be the
+  smaller change.
+- **Low: failed rows are not listed first in the popover.** The double-click guard covers the
+  measured case; a slow second press in the same spot can still dismiss the row that moved up,
+  and that row can be a failure. `LibraryDashboard.tsx` already sorts failed first. Also from
+  the guard: fast repeated clicks on one spot do nothing after the first, on a dismiss
+  button or a "View" link.
+- **Low, not reachable today: a Done row dismissed before the server turns the same id to
+  failed hides the failure.** `fail()` is deliberately not gated on running
+  (`backend/app/jobs/base.py`, pinned by `tests/test_jobs_base.py`), so a raise after
+  `finish()` flips done to failed in place; the filter hides by id and the toast fires only
+  from `running`. Measured by the security seat: the gap is microseconds (about 1 s for artist
+  art under extreme load) and nothing found can raise in it. Fix shape if it ever becomes
+  reachable: store id plus state (two lines; after release that brings each dismissed row back
+  once). Related, same cause, older: `fail()` marks whatever job holds the slot, not the one
+  that crashed.
+- **Low: two failure arms still log nothing.** Disk sync's refusal when the music share is
+  unavailable (`backend/app/disk_sync_jobs/runner.py`, the `LibraryRootUnavailableError` arm)
+  and the import worker's crash arm (`backend/app/import_jobs/runner.py`). The first is a
+  dismissable failed row whose sentence repeats on the next run; the second has no failed row.
+- **Low: a mistyped artist-image key is printed whole in the log.** A key with a stray space,
+  tab or line break (it takes a quoted compose value; an unquoted one is trimmed already)
+  makes the HTTP library's error quote the whole key, and `backend/app/artwork/chained.py`
+  logs it; that source also finds nothing until the key is fixed. Measured by the security
+  seat, 2026-12-30: six malformed shapes, twelve lines. Fix shape, tested in a scratch copy
+  (twelve lines to two, only a NUL byte still prints): let pydantic trim the four
+  `artist_image_*` fields in `backend/app/config.py` (`StringConstraints(strip_whitespace=True)`).
+  Related and not fixed by trimming: a key pasted with curly quotes or a zero-width space
+  crashes the whole artist-art job, naming only the odd character.
+- **Low: one crafted artist-ID tag ends the whole artist-art job.** `get_artist_mbid` in
+  `backend/app/beets/library.py` checks the tag with `uuid.UUID(raw)` but returns the
+  unchecked text; 31 digits plus a line break pass the check and make an invalid URL, and
+  `httpx.InvalidURL` is not an `HTTPError`, so `backend/app/artwork/fanart.py` does not catch
+  it. Measured: the job failed at 0 of 2 artists, on every run, and neither the log nor the
+  UI names the artist (`jobs/base.py` clears the current item before the crash line; if a
+  name is ever added there, print it with `%r`). It takes a crafted tag and a fanart.tv key;
+  a normal ID with a stray line break is refused and skipped. Fix shape, tested (2 of 2):
+  `return str(uuid.UUID(raw))`. Same family: `backend/app/artwork/download.py` misses
+  `httpx.InvalidURL` too, so a bad image URL in a reply ends the job. Search words:
+  mb_albumartistid, InvalidURL, artist art crashed.
+- **Low: Review's sweep recap reads and writes `localStorage` unguarded** (`ReviewPage.tsx`,
+  `SweepRecap`). In a browser that blocks site storage the read throws while rendering; the
+  other `localStorage` users guard it. Found by reading, not reproduced.
+- **Low, cosmetic: the dismiss button has no tooltip** (the file's own note says tooltip equals
+  label), **touch sizes are 24 px (dismiss) and 32 px (Add to playlist)**, both at decision
+  #40's bar and under 44 px, **and four test-only class strings ship in the built CSS**
+  (`AlbumDetailPage.test.tsx` builds `col-[2/-1]`, `col-start-5`,
+  `grid-cols-[auto_auto_auto_auto_1fr]` and `grid-cols-subgrid` as bare utilities, which
+  Tailwind then emits; dead bytes).
 - ~~**Test-order flake: a SUBSET run of `backend/tests/test_import_start_guards.py` fails with
   `confuse.exceptions.NotFoundError: timeout not found`**~~ — **CLOSED 2026-09-21** on
   `feat/import-keep-downloads` (PR #232). **The cause recorded here was wrong in four places**, all
@@ -1810,6 +1912,14 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   line reading `WARNING:  ...` sits among genuine ones. Still Low under this threat model - the
   actor is an unauthenticated remote peer gaining a deception / anti-forensics primitive in
   `docker logs`, not code execution or data access.
+  **Wider since 2026-12-30** (security seat): the three crash lines added for lyrics, artist
+  art and Reorganize take control bytes only (a hostile lyrics server redirecting to an
+  invalid host name; no complete forged line; tags and file names are escaped on every route
+  found, and Reorganize catches `FilesystemError` per item). The older "lyrics fetch failed"
+  warning in `backend/app/beets/lyrics.py` is weaker: a Genius error message with line breaks
+  writes a complete fake `ERROR:` line through its `%s`. The code option in the Google-key
+  entry closes that one. Also: the container log is the only copy of a crash traceback, and
+  recreating the container drops it.
 - ~~**A pre-existing flaky test, with a control.** `beets.config["timeout"]` raises
   `confuse.NotFoundError` inside `build_library`~~ — **CLOSED 2026-09-21** (PR #232). The same flake
   as the "Test-order flake" entry above, recorded twice; its cause, the correction of what was
@@ -6162,6 +6272,15 @@ Added by the 2026-08-28 sweeps:
   post-Apply hop change; this page was left as found. Same fix, one page.
 
 ## Recently shipped
+
+- **The album page's track list fits a phone, and a finished job's Done row can be dismissed
+  (`feat/phone-album-rows-and-done-dismiss`, 2026-12-30).** Two entries under Open bugs are
+  closed with their measurements: the album track table on a phone (now the playlist's "second
+  line" pattern, and long titles wrap at every width) and the activity popover's Done rows
+  (dismissable, per browser). With them: the popover fits a 320 px screen, a double-click
+  dismisses one row, the stale Soulseek line is gone, and a crashed lyrics, artist art or
+  Reorganize job logs its traceback. Recorded, not built: the items listed after the closed
+  Done-row entry.
 
 - **"Fetch from online sources" no longer deletes your own cover image
   (PR #300, `fix/fetch-cover-keeps-your-own-image`, 2026-12-29).** `fetch_cover_candidate`

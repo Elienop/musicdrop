@@ -5,10 +5,10 @@
 // owned by the source hooks (import/acquisition 5s↔30s adaptive; lyrics,
 // artist-art and reorganize poll at 1s only while running). Terminal rows
 // exist only while the underlying hook still reports a terminal phase — no
-// synthetic history. Dismissed failed-row ids live in sessionStorage
-// ("md.activity.dismissed") behind a module-level useSyncExternalStore store,
-// so the popover's dismiss() and App's useActivity() stay in lockstep without
-// a context provider.
+// synthetic history. Dismissed row ids live in localStorage
+// ("md.activity.dismissed"), so a dismissal lasts per browser, behind a
+// module-level useSyncExternalStore store, so the popover's dismiss() and
+// every useActivity() stay in lockstep without a context provider.
 import { useSyncExternalStore } from "react";
 
 import { useAcquisitionStatus } from "@/api/useAcquisitionStatus";
@@ -43,7 +43,7 @@ export type ActivityRow = {
 };
 
 // ---------------------------------------------------------------------------
-// Dismissals — sessionStorage-backed external store.
+// Dismissals — localStorage-backed external store.
 
 const DISMISSED_KEY = "md.activity.dismissed";
 
@@ -56,7 +56,12 @@ let lastRaw: string | null | undefined;
 let lastSet: Set<string> = new Set();
 
 function readDismissed(): Set<string> {
-  const raw = sessionStorage.getItem(DISMISSED_KEY);
+  let raw: string | null;
+  try {
+    raw = localStorage.getItem(DISMISSED_KEY);
+  } catch {
+    raw = null; // storage blocked
+  }
   if (raw === lastRaw) {
     return lastSet;
   }
@@ -70,7 +75,7 @@ function readDismissed(): Set<string> {
     );
   } catch {
     // Corrupt storage (hand-edited devtools, etc.) reads as "nothing
-    // dismissed" — failed rows reappear, which is the safe direction.
+    // dismissed" — finished rows reappear, which is the safe direction.
     lastSet = new Set();
   }
   return lastSet;
@@ -78,21 +83,32 @@ function readDismissed(): Set<string> {
 
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
+  // Another tab's write. The browser never sends this event to the tab that
+  // wrote, so dismiss() still notifies `listeners` itself.
+  window.addEventListener("storage", listener);
   return () => {
     listeners.delete(listener);
+    window.removeEventListener("storage", listener);
   };
 }
 
 function dismiss(id: string): void {
   const next = new Set(readDismissed());
   next.add(id);
-  sessionStorage.setItem(DISMISSED_KEY, JSON.stringify([...next]));
+  try {
+    localStorage.setItem(DISMISSED_KEY, JSON.stringify([...next]));
+  } catch {
+    // Storage blocked or full: the dismissal lasts until this page reloads.
+  }
+  // After a refused write the raw string is still `lastRaw`, so
+  // readDismissed() keeps returning this set. After a good one it re-parses.
+  lastSet = next;
   for (const listener of listeners) {
     listener();
   }
 }
 
-/** Dismissed failed-row ids (session-scoped). All call sites share one
+/** Dismissed row ids (per browser). All call sites share one
  * store, so a dismiss in the popover immediately drops the row from every
  * `useActivity()` consumer. */
 export function useActivityDismissals(): {
@@ -353,29 +369,36 @@ function diskSyncRow(status: DiskSyncStatus | undefined): ActivityRow | null {
 
 // ---------------------------------------------------------------------------
 
-/** Compose the six job sources into the activity rows the topbar popover
- * renders and the toast effect diffs. Dismissed FAILED rows are excluded
- * (running/done rows never are — ids are job-scoped, so a new run is a new
- * id and a stale dismissal cannot hide it). */
-export function useActivity(): { rows: ActivityRow[]; runningCount: number } {
+/** Every activity row, dismissed or not — what the toast effect diffs. It must
+ * not see dismissals: a job can be dismissed in another tab before this tab's
+ * poll sees it finish, and a filtered row would vanish without its toast. */
+export function useActivityRows(): ActivityRow[] {
   const importStatus = useActiveImport().data;
   const acquisitionStatus = useAcquisitionStatus().data;
   const lyricsStatus = useLyricsBackfillStatus().data;
   const artistArtStatus = useArtistArtBackfillStatus().data;
   const reorganizeStatus = useReorganizeStatus().data;
   const diskSyncStatus = useDiskSyncStatus().data;
-  const { dismissed } = useActivityDismissals();
 
-  const rows = [
+  return [
     importRow(importStatus),
     acquisitionRow(acquisitionStatus),
     lyricsRow(lyricsStatus),
     artistArtRow(artistArtStatus),
     reorganizeRow(reorganizeStatus),
     diskSyncRow(diskSyncStatus),
-  ]
-    .filter((row): row is ActivityRow => row !== null)
-    .filter((row) => row.state !== "failed" || !dismissed.has(row.id));
+  ].filter((row): row is ActivityRow => row !== null);
+}
+
+/** The activity rows a person sees: finished (done or failed) rows go once
+ * dismissed, running rows never do. Ids are job-scoped, so a new run has a new
+ * id and shows again; a finished job that changes state under the SAME id stays
+ * hidden. */
+export function useActivity(): { rows: ActivityRow[]; runningCount: number } {
+  const { dismissed } = useActivityDismissals();
+  const rows = useActivityRows().filter(
+    (row) => row.state === "running" || !dismissed.has(row.id),
+  );
 
   return {
     rows,

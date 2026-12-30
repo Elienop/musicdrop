@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import { Outlet } from "react-router";
 
-import { useActivity } from "@/api/useActivity";
+import { useActivityRows } from "@/api/useActivity";
 import { useEventStream } from "@/api/useEventStream";
 import { ICON_WEIGHT, IconContext } from "@/components/icons";
 import { ActivityButton } from "@/components/shell/ActivityPopover";
@@ -26,8 +26,7 @@ import { RouteLoading } from "@/components/system/RouteLoading";
  * first focusable element on every page.
  */
 export function App() {
-  const { rows } = useActivity();
-  useActivityToasts(rows);
+  useActivityToasts(useActivityRows());
   useEventStream();
   return (
     <IconContext.Provider value={ICON_WEIGHT}>

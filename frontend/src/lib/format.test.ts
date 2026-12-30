@@ -54,7 +54,7 @@ describe("formatDuration", () => {
   test("zero", () => {
     expect(formatDuration(0)).toBe("0:00");
   });
-  test("en-dash for a missing duration", () => {
+  test("hyphen for a missing duration", () => {
     expect(formatDuration(null)).toBe("-");
   });
 });

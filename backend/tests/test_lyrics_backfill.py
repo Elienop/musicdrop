@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -189,6 +190,36 @@ def test_sweep_failure_sets_failed_phase(edit_lib: Library, tmp_path: Path) -> N
     s = reg.state()
     assert s.phase == "failed"
     assert "kaboom" in (s.error or "")
+
+
+def test_sweep_crash_is_logged_once_with_its_traceback(
+    edit_lib: Library, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    from app.lyrics_jobs.registry import LyricsBackfillRegistry
+    from app.lyrics_jobs.runner import sweep
+
+    reg = LyricsBackfillRegistry()
+    reg.start(writes_enabled=False)
+    crash = RuntimeError("kaboom")
+
+    def boom(**_: Any) -> Any:
+        raise crash
+
+    with caplog.at_level(logging.ERROR):
+        sweep(
+            reg,
+            make_test_handle(edit_lib, beets_dir_for(tmp_path)),
+            delay=0.0,
+            write=False,
+            make_plugin=boom,
+        )
+    s = reg.state()
+    assert (s.phase, s.error) == ("failed", "kaboom")
+    [record] = [r for r in caplog.records if r.levelno >= logging.ERROR]
+    assert (record.name, record.levelname) == ("app.lyrics_jobs.runner", "ERROR")
+    assert record.getMessage() == "lyrics backfill crashed"
+    assert record.exc_info
+    assert record.exc_info[1] is crash  # the traceback of THIS crash
 
 
 def test_lyrics_coverage(edit_lib: Library) -> None:
@@ -448,8 +479,6 @@ def test_sweep_threads_recheck_misses(edit_lib: Library, tmp_path: Path) -> None
 def test_sweep_logs_end_summary(
     edit_lib: Library, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    import logging
-
     from app.lyrics_jobs.registry import LyricsBackfillRegistry
     from app.lyrics_jobs.runner import sweep
 

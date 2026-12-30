@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
-import { describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test } from "vitest";
 
 import { App } from "@/App";
 import { HealthStatus } from "@/components/shell/Topbar";
@@ -178,6 +178,8 @@ function renderShell(initialEntry = "/") {
 }
 
 describe("App shell", () => {
+  beforeEach(() => localStorage.removeItem("md.activity.dismissed"));
+
   test("the brand is a link to home, not a heading", async () => {
     server.use(...idleShellHandlers());
     renderShell();
@@ -392,5 +394,61 @@ describe("App shell", () => {
     await waitFor(() =>
       expect(document.title).toBe("Artists - MusicDrop"),
     );
+  });
+
+  test("a finished job's row can be dismissed from the popover, down to the empty state", async () => {
+    server.use(
+      http.get(REORGANIZE_URL, () =>
+        HttpResponse.json({
+          phase: "done", job_id: "app-r1", scope: null, total: 8,
+          processed: 8, moved: 8, skipped: 0, failed: 0, orphans_trashed: 0,
+          playlists_reexported: 0, current: null, error: null, artist: null,
+          album_id: null, scope_label: "library", failures: [],
+          finished_at: null,
+        }),
+      ),
+      ...idleShellHandlers(),
+    );
+    renderShell();
+
+    await userEvent.click(screen.getByRole("button", { name: "Activity" }));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Dismiss Reorganize" }),
+    );
+
+    expect(screen.queryByText("8 moved")).not.toBeInTheDocument();
+    expect(screen.getByText("Nothing running.")).toBeInTheDocument();
+  });
+
+  test("a job another tab already dismissed still announces its finish here", async () => {
+    // This tab still shows the job running; the other tab saw it finish first
+    // and dismissed it there. The next poll here must raise the usual toast.
+    localStorage.setItem(
+      "md.activity.dismissed",
+      JSON.stringify(["lyrics:app-L1"]),
+    );
+    let phase = "running";
+    server.use(
+      http.get(LYRICS_URL, () =>
+        HttpResponse.json({
+          phase, job_id: "app-L1", total: 5, processed: 5, found: 5,
+          instrumental: 0, not_found: 0, failed: 0, skipped: 0, current: null,
+          writes_enabled: false, error: null, album_id: null,
+          scope_label: "library",
+        }),
+      ),
+      ...idleShellHandlers(),
+    );
+    renderShell();
+    await screen.findByRole("button", { name: "Activity (1 running)" });
+
+    phase = "done";
+
+    // The running poll is 1 s.
+    expect(
+      await screen.findByText("Lyrics backfill: 5 found", undefined, {
+        timeout: 3000,
+      }),
+    ).toBeInTheDocument();
   });
 });

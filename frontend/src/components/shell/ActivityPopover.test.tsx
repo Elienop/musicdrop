@@ -1,6 +1,7 @@
-import { screen, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useLocation } from "react-router";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import type { ActivityRow } from "@/api/useActivity";
 import { ActivityButton } from "@/components/shell/ActivityPopover";
@@ -45,6 +46,22 @@ const failedReorganize: ActivityRow = {
   countsText: "library locked",
   href: "/settings",
 };
+
+const doneArtistArt: ActivityRow = {
+  id: "artist-art:a1",
+  kind: "artist-art",
+  label: "Writing artist art",
+  scope: "library",
+  state: "done",
+  countsText: "4 written",
+  href: "/settings/metadata",
+};
+
+/** Where the router is, so a followed "View" link shows. */
+function Where() {
+  const { pathname, search } = useLocation();
+  return <p data-testid="where">{pathname + search}</p>;
+}
 
 describe("ActivityButton", () => {
   beforeEach(() => {
@@ -104,37 +121,105 @@ describe("ActivityButton", () => {
     expect(svg?.getAttribute("class")).toContain("size-4");
   });
 
-  it("offers a Dismiss button on failed rows only, wired to the dismissals store", async () => {
-    rows = [runningLyrics, failedReorganize];
+  it("offers a Dismiss button on done and failed rows, never on running ones, wired to the dismissals store", async () => {
+    rows = [runningLyrics, failedReorganize, doneArtistArt];
     renderWithProviders(<ActivityButton />);
 
     await userEvent.click(screen.getByRole("button", { name: /^Activity/ }));
     await screen.findByText("Reorganize");
 
-    // The accessible name carries the job label so multiple failed rows
+    // The accessible name carries the job label so multiple finished rows
     // stay distinguishable to screen-reader users.
-    const dismissButtons = screen.getAllByRole("button", {
-      name: "Dismiss Reorganize",
-    });
-    expect(dismissButtons).toHaveLength(1);
+    const dismissButtons = screen.getAllByRole("button", { name: /^Dismiss/ });
     expect(
-      screen.queryByRole("button", { name: "Dismiss Lyrics backfill" }),
-    ).not.toBeInTheDocument();
+      dismissButtons.map((button) => button.getAttribute("aria-label")),
+    ).toEqual(["Dismiss Reorganize", "Dismiss Writing artist art"]);
 
+    await userEvent.click(dismissButtons[1]!);
+    expect(dismiss).toHaveBeenLastCalledWith("artist-art:a1");
     await userEvent.click(dismissButtons[0]!);
-    expect(dismiss).toHaveBeenCalledWith("reorganize:r1");
+    expect(dismiss).toHaveBeenLastCalledWith("reorganize:r1");
   });
 
-  it("shows the empty state and the Soulseek footer hint", async () => {
+  it("dismisses one row per press: not on the second click of a double-click", async () => {
+    // Only the click count: jsdom has no layout, so the row that moves up under
+    // the pointer (the reason for this) can only be seen in a browser.
+    rows = [failedReorganize, doneArtistArt];
+    const user = userEvent.setup();
+    renderWithProviders(<ActivityButton />);
+
+    await user.click(screen.getByRole("button", { name: /^Activity/ }));
+    const button = await screen.findByRole("button", { name: "Dismiss Reorganize" });
+
+    fireEvent.click(button, { detail: 2 });
+    expect(dismiss).not.toHaveBeenCalled();
+    fireEvent.click(button, { detail: 1 });
+    expect(dismiss).toHaveBeenCalledTimes(1);
+
+    // A key press is a click with a count of 0.
+    button.focus();
+    await user.keyboard("{Enter}");
+    expect(dismiss).toHaveBeenCalledTimes(2);
+    await user.keyboard(" ");
+    expect(dismiss).toHaveBeenCalledTimes(3);
+  });
+
+  it("follows a View link once per press: not on the second click of a double-click", async () => {
+    rows = [runningLyrics, runningImport];
+    const user = userEvent.setup();
+    renderWithProviders(
+      <>
+        <ActivityButton />
+        <Where />
+      </>,
+    );
+    const where = screen.getByTestId("where");
+    const openLinks = async () => {
+      await user.click(screen.getByRole("button", { name: /^Activity/ }));
+      return screen.findAllByRole("link", { name: "View" });
+    };
+
+    const [lyrics] = await openLinks();
+    // `false` is a prevented default: the browser would otherwise load the href
+    // itself, whatever the router does.
+    expect(fireEvent.click(lyrics!, { detail: 2 })).toBe(false);
+    expect(where).toHaveTextContent(/^\/$/);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    fireEvent.click(lyrics!, { detail: 1 });
+    expect(where).toHaveTextContent(/^\/settings$/);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    // A key press is a click with a count of 0.
+    const [, importJob] = await openLinks();
+    importJob!.focus();
+    await user.keyboard("{Enter}");
+    expect(where).toHaveTextContent("/import?job=j1");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("leaves 16px of a phone's width free on each side in the maximum it takes from Radix", async () => {
+    // Radix works this number out from the viewport width, which jsdom can be
+    // told. That the popover then fits is for a browser to say.
+    const viewport = vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(320);
+    onTestFinished(() => viewport.mockRestore());
+    renderWithProviders(<ActivityButton />);
+    await userEvent.click(screen.getByRole("button", { name: /^Activity/ }));
+
+    const popover = await screen.findByRole("dialog");
+    const wrapper = popover.closest<HTMLElement>("[data-radix-popper-content-wrapper]");
+    await waitFor(() =>
+      expect(wrapper?.style.getPropertyValue("--radix-popper-available-width")).toBe("288px"),
+    );
+    expect(popover).toHaveClass("w-96", "max-w-(--radix-popover-content-available-width)");
+  });
+
+  it("shows the empty state and nothing under it", async () => {
     renderWithProviders(<ActivityButton />);
 
     await userEvent.click(screen.getByRole("button", { name: /^Activity/ }));
 
-    expect(await screen.findByText("Nothing running.")).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "Downloads will appear here when Soulseek search ships.",
-      ),
-    ).toBeInTheDocument();
+    const popover = await screen.findByRole("dialog");
+    expect(popover).toHaveTextContent(/^Nothing running\.$/);
+    expect(popover.children).toHaveLength(1);
   });
 });

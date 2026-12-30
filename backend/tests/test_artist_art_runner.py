@@ -1,4 +1,5 @@
 # tests/test_artist_art_runner.py
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -243,6 +244,37 @@ async def test_sweep_fires_on_complete_on_failure() -> None:
     )
     assert reg.state().phase == "failed"
     assert fired == [True]  # fires on the fail path too
+
+
+@pytest.mark.anyio
+async def test_sweep_crash_is_logged_once_with_its_traceback(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    reg = ArtistArtBackfillRegistry()
+    reg.start(force=True)
+    crash = RuntimeError("kaboom")
+
+    async def boom(name: str) -> ArtistArtOutcome:
+        raise crash
+
+    with caplog.at_level(logging.ERROR):
+        await sweep_async(
+            reg,
+            _Lib(),
+            cache_dir=Path("/tmp/x"),
+            settings=settings,
+            delay=0,
+            force=True,
+            names=["A"],
+            fetch_one=boom,
+        )
+    s = reg.state()
+    assert (s.phase, s.error) == ("failed", "kaboom")
+    [record] = [r for r in caplog.records if r.levelno >= logging.ERROR]
+    assert (record.name, record.levelname) == ("app.artist_art_jobs.runner", "ERROR")
+    assert record.getMessage() == "artist art backfill crashed"
+    assert record.exc_info
+    assert record.exc_info[1] is crash  # the traceback of THIS crash
 
 
 @pytest.mark.anyio

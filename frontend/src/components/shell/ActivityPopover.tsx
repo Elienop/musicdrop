@@ -2,10 +2,10 @@
 //
 // The topbar activity entry point (spec §2) — replaces the three deleted
 // app-wide banners as the ONE place running/failed/done jobs surface.
-// Failed rows persist here with an explicit dismiss (✕), never as permanent
-// chrome. Stop actions are deliberately absent in Phase 2: the stop
-// mutations stay on their settings panels until Phase 3, so JobProgress's
-// onStop simply isn't passed.
+// Finished rows (done or failed) persist here with an explicit dismiss (✕),
+// never as permanent chrome. Stop actions are deliberately absent in Phase 2:
+// the stop mutations stay on their settings panels until Phase 3, so
+// JobProgress's onStop simply isn't passed.
 import { useState } from "react";
 
 import { useActivity, useActivityDismissals } from "@/api/useActivity";
@@ -74,8 +74,20 @@ export function ActivityButton() {
       </Tooltip>
       <PopoverContent
         align="end"
-        className="w-96"
+        // 16px: the topbar's own side padding on a phone. Radix reports the
+        // width left inside it, so the popover narrows below 416px of viewport.
+        collisionPadding={16}
+        className="w-96 max-w-(--radix-popover-content-available-width)"
         onClickCapture={(event) => {
+          // A dismissed row's neighbour moves up under the pointer, so the
+          // second click of a double-click would land on that row's dismiss
+          // button or "View" link. `detail` is the click count; a key press
+          // is 0. Both calls: the button needs the stop, the link the prevent.
+          if (event.detail > 1) {
+            event.preventDefault();
+            event.stopPropagation();
+            return;
+          }
           // A row's "View" link navigates — close alongside it.
           if ((event.target as HTMLElement).closest("a") !== null) {
             setOpen(false);
@@ -100,12 +112,14 @@ export function ActivityButton() {
                     href={row.href}
                   />
                 </div>
-                {row.state === "failed" && (
+                {row.state !== "running" && (
                   <Button
                     variant="ghost"
                     size="icon-xs"
                     aria-label={`Dismiss ${row.label}`}
-                    className="mt-3 mr-2 shrink-0"
+                    // Centres on the status/View line of a row with a scope
+                    // line, which every finished row has: 12 + 36/2 - 24/2.
+                    className="mt-4.5 mr-2 shrink-0"
                     onClick={() => dismiss(row.id)}
                   >
                     {/* The button keeps its icon-xs box; only the glyph moves
@@ -120,9 +134,6 @@ export function ActivityButton() {
             ))}
           </ul>
         )}
-        <p className="text-muted-foreground border-t px-4 py-2 text-xs">
-          Downloads will appear here when Soulseek search ships.
-        </p>
       </PopoverContent>
     </Popover>
   );
