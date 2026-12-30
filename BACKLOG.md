@@ -757,14 +757,16 @@ entry carries a dated correction block where the pass changed it._
     - **Sentences**, as built: "Re-imported under your naming rules." · "Origin unknown.
       Re-imported under your naming rules." · "Its old folder is outside the library now.
       Re-imported under your naming rules." · "Not an album. Copy a file back by hand to use
-      it." · "A link; its files were never moved. Empty all removes only the link." · "No
+      it." · "A link; its files were never moved. Empty all removes the link, not its files."
+      (reworded 2026-12-30; it was "removes only the link") · "No
       readable audio tags." (exact row) · "No readable audio tags. Empty is permanent." (other
       rows) · "Something is at the original path. Clear it, then retry."
     - **What the short sentences no longer say** (README still does): which of the three
       reasons made a restore approximate, the pointer to the server log for a failed or
       unusable record, and that Restore "may still work" on a row with no readable tags.
-      Read alone, the link row's "Empty all removes only the link" is about that entry; Empty
-      all still deletes every other row.
+      The link row's old ending, "Empty all removes only the link", read as if Empty all
+      spared every other row: reworded 2026-12-30 on `fix/cover-format-genius-trash-and-keys` (owner). The other three
+      stay out, to keep the sentences short.
 
 15. **Release notes owed for the beets 2.15 port** (Dependabot's beets PR, 2026-12-29; the pin is
     now `beets==2.15.*`). **Published 2026-12-30 on the v0.59.3 release page, without the "Known
@@ -784,9 +786,10 @@ entry carries a dated correction block where the pass changed it._
       imports mark instrumental tracks. beets says the `google` source stops on January 1, 2027;
       a Google 400 or 403 now reads as "none found", not as a failed fetch.
     - **Genius, a beets bug.** A refused `genius_api_key` raises `KeyError: 'meta'` when Genius
-      is a source and no earlier source has the track. In the album lyrics job that fails the
-      job; with the `lyrics` plugin enabled it stops an import before files are placed (see
-      *Open bugs*). LRCLib-only setups, the default, are not affected.
+      is a source and no earlier source has the track. With the `lyrics` plugin enabled it stops
+      an import before files are placed (see *Open bugs*). The album lyrics job failed on it
+      too until 2026-12-30; it now reads as a failed fetch. LRCLib-only setups, the default,
+      are not affected.
     - **Naming.** New `%tunique{}` tells apart same-titled tracks on one album. New
       `empty_component_replace` fills an empty folder name. `%aunique{}` follows an edit
       without a restart. A tag holding a backslash (`AC\DC`) is stored correctly; rows stored
@@ -811,8 +814,28 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
 - **What the beets 2.15 port leaves open (2026-12-29, from the writer and the two standing
   seats).** The port followed beets and added no mechanism; these are recorded, not built.
   One operator behind one password is the threat model for all of them.
-  - **Medium: with `fetchart.cover_format` set, the same fetch rewrites your own image.**
-    beets converts beside the original and removes the original (`beets/util/artresizer.py`,
+  - ~~**Medium: with `fetchart.cover_format` set, the same fetch rewrites your own image.**~~
+    **CLOSED 2026-12-30 on `fix/cover-format-genius-trash-and-keys`** (owner: fix it). The throwaway plugin's
+    `cover_format` is cleared on the instance (`_make_fetchart_plugin`), so the user's setting
+    is never written; a fetched cover keeps its own format, and README says so. Measured by
+    the security seat: 20,480 preview fetches on each image backend, over every combination
+    of `cover_format`, `maxwidth`, `max_filesize`, `deinterlace`, `fallback` and
+    `store_source` and 16 kinds of album art, changed no file outside beets' temp folders
+    (the control on the old code changed three in seven). Still open, both older:
+    - **Low: at IMPORT beets still converts a cover already in the download folder.**
+      `fetch_art` hands the folder to `art_for_album`, which reformats beside the source and
+      removes it (`beetsplug/fetchart.py`, `beets/util/artresizer.py` `reformat`). Probed by
+      the code seat on 2.15.0: a folder with `cover.png` and `cover_format: JPEG` held only
+      `cover.jpg` after the stage; by reading, it runs before files are placed, so "keep
+      downloads" does not protect the original. beets has no option for it; a guard would
+      wrap a beets stage (new mechanism) or go upstream.
+    - **Low, not security: a WebP cover plus a resize setting makes Fetch answer 500 on
+      Pillow** (the container's image tool). beets passes quality -1 when `fetchart.quality`
+      is unset, Pillow's WebP writer raises `ValueError`, and beets catches only `OSError`.
+      Six of eight setting combinations fail (five before this fix: the conversion used to
+      run first and hide it, by replacing the user's `cover.webp`). `fetchart.quality: 50`
+      avoids it. Best fixed in beets.
+    The original record: beets converts beside the original and removes the original (`beets/util/artresizer.py`,
     `reformat`) during the PREVIEW, and Cancel does not undo it. Measured on both image
     backends and both beets versions, none of it new with the cover-delete fix: `JPEG` turns
     `cover.png` into `cover.jpg` while the album row still names `cover.png`, so the app
@@ -838,8 +861,25 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     `max_filesize` is checked once the file is on disk, and its `stream=True` is lost
     (`beetsplug/fetchart.py`, `_logged_get`). A real limit is a new mechanism. Reach: the
     operator's own Fetch press against an art source that answers with such a body.
-  - **Low, beets 2.15.0's bug: a refused Genius token raises `KeyError: 'meta'`.**
-    `beetsplug/lyrics.py` reads `response["meta"]`, which Genius' refusal lacks, and beets'
+  - **Low, beets 2.15.0's bug: a refused Genius token raises `KeyError: 'meta'`. The album
+    job half is CLOSED 2026-12-30 on `fix/cover-format-genius-trash-and-keys`; the import half is open.**
+    `_try_backend` now also catches `KeyError` and `TypeError` and the track reads
+    `fetch_failed` (tested through the real job with beets' own Genius class and a faked
+    401, five bodies). What stays:
+    - beets' own import stage, as described below.
+    - Other malformed replies still end the album job: of 54 tried by the security seat, 45
+      did before and 14 do now (`AttributeError`, `UnicodeEncodeError`, `RecursionError`,
+      `ValueError`, `IndexError`, urllib3's `LocationParseError`). Do NOT widen the catch to
+      `ValueError` without reading the comment in `_try_backend`: a `UnicodeEncodeError`'s
+      repr is the whole header, key included.
+    - The catch would also report a changed beets `fetch` signature as a failed fetch on
+      every track, with one log line and no traceback. The Genius test uses beets' real class,
+      which guards most of it.
+    - A `genius_api_key` with a line break in it is printed whole on the "lyrics fetch
+      failed" line, once per track (`requests` quotes the header it refuses). The operator's
+      own typo; the key lives in beets' config, so the artist-image trim does not reach it.
+      The code option in the Google-key entry below would close it.
+    The original record: `beetsplug/lyrics.py` reads `response["meta"]`, which Genius' refusal lacks, and beets'
     own `handle_request` catches only `RequestException`. Two ways in: the album lyrics job
     (`app/beets/lyrics.py`, `_try_backend`, fails the job; 2.14.1 read `fetch_failed`), and,
     with the `lyrics` plugin enabled, beets' own import stage, which stops the import with
@@ -1759,7 +1799,17 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   unavailable (`backend/app/disk_sync_jobs/runner.py`, the `LibraryRootUnavailableError` arm)
   and the import worker's crash arm (`backend/app/import_jobs/runner.py`). The first is a
   dismissable failed row whose sentence repeats on the next run; the second has no failed row.
-- **Low: a mistyped artist-image key is printed whole in the log.** A key with a stray space,
+- ~~**Low: a mistyped artist-image key is printed whole in the log.**~~ **CLOSED 2026-12-30
+  on `fix/cover-format-genius-trash-and-keys` for whitespace at either END of the key.** The four `artist_image_*`
+  settings are trimmed with `AfterValidator(str.strip)`. NOT with
+  `StringConstraints(strip_whitespace=True)`, the fix shape first recorded here: that also
+  refuses non-UTF-8 text, so a key with such a byte stopped the app at import and printed the
+  key in the traceback (security seat, on the first version of the fix). Still open: a line
+  break, carriage return, vertical tab or form feed INSIDE a key prints all of it (five of 21
+  odd characters tried); a key with curly quotes, a zero-width space or a non-UTF-8 byte
+  crashes the artist-art job without printing it, and Deezer is then never tried. The
+  artist-image warning in `chained.py` now logs its error with `%r`: one line, no raw control
+  bytes from an image server. The original record: A key with a stray space,
   tab or line break (it takes a quoted compose value; an unquoted one is trimmed already)
   makes the HTTP library's error quote the whole key, and `backend/app/artwork/chained.py`
   logs it; that source also finds nothing until the key is fixed. Measured by the security
@@ -1768,7 +1818,13 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   `artist_image_*` fields in `backend/app/config.py` (`StringConstraints(strip_whitespace=True)`).
   Related and not fixed by trimming: a key pasted with curly quotes or a zero-width space
   crashes the whole artist-art job, naming only the odd character.
-- **Low: one crafted artist-ID tag ends the whole artist-art job.** `get_artist_mbid` in
+- ~~**Low: one crafted artist-ID tag ends the whole artist-art job.**~~ **CLOSED 2026-12-30
+  on `fix/cover-format-genius-trash-and-keys`**: `get_artist_mbid` returns `str(uuid.UUID(raw))`. Measured by the
+  security seat: nine crafted tags, each run reaching both artists with standard ids in every
+  URL; 7 million random strings, every accepted one in standard form. No caller stores or
+  compares the id. A crafted 31-digit tag now becomes a valid but wrong id: no image, or
+  another artist's. Still open: the `download.py` half below. The original record:
+  `get_artist_mbid` in
   `backend/app/beets/library.py` checks the tag with `uuid.UUID(raw)` but returns the
   unchecked text; 31 digits plus a line break pass the check and make an invalid URL, and
   `httpx.InvalidURL` is not an `HTTPError`, so `backend/app/artwork/fanart.py` does not catch
@@ -1779,6 +1835,13 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   `return str(uuid.UUID(raw))`. Same family: `backend/app/artwork/download.py` misses
   `httpx.InvalidURL` too, so a bad image URL in a reply ends the job. Search words:
   mb_albumartistid, InvalidURL, artist art crashed.
+- **Low, upstream: one crafted lyric can stall the app.** beets cleans fetched lyrics with
+  the pattern `[^\n]+ / ` (`beets/util/lyrics.py`); for a lyric whose first line holds " / "
+  and whose second is one very long line without it, the time grows with the square of the
+  length, and nothing else runs meanwhile. Measured by the security seat, 2026-12-30: 0.24 s
+  at 32,000 letters, 0.99 s at 64,000, 3.9 s at 128,000. It takes someone who can publish
+  lyrics for a track you own, or the lyrics server itself; whether LRCLib limits the length:
+  could not confirm. The fix belongs in beets. Search words: ReDoS, lyrics, hang.
 - **Low: Review's sweep recap reads and writes `localStorage` unguarded** (`ReviewPage.tsx`,
   `SweepRecap`). In a browser that blocks site storage the read throws while rendering; the
   other `localStorage` users guard it. Found by reading, not reproduced.
@@ -1921,9 +1984,10 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   art and Reorganize take control bytes only (a hostile lyrics server redirecting to an
   invalid host name; no complete forged line; tags and file names are escaped on every route
   found, and Reorganize catches `FilesystemError` per item). The older "lyrics fetch failed"
-  warning in `backend/app/beets/lyrics.py` is weaker: a Genius error message with line breaks
-  writes a complete fake `ERROR:` line through its `%s`. The code option in the Google-key
-  entry closes that one. Also: the container log is the only copy of a crash traceback, and
+  warning in `backend/app/beets/lyrics.py` was weaker: a Genius error message with line breaks
+  wrote a complete fake `ERROR:` line through its `%s`. **Closed 2026-12-30**: the error goes
+  `%r` (21 hostile replies: 4 forged lines and up to 12 raw control bytes before, none
+  after), pinned by a reply with a line break in the Genius test. Also: the container log is the only copy of a crash traceback, and
   recreating the container drops it.
 - ~~**A pre-existing flaky test, with a control.** `beets.config["timeout"]` raises
   `confuse.NotFoundError` inside `build_library`~~ — **CLOSED 2026-09-21** (PR #232). The same flake
@@ -5779,7 +5843,7 @@ Recorded, not built. None is a regression unless it says so.
 - **Every Trash row's Restore button is named just "Restore",** while Empty names its album.
   Predates the branch.
 - **A link row that points at ANOTHER Trash entry:** "its files were never moved. Empty all
-  removes only the link" is false there, since Empty all also deletes the entry the link
+  removes the link, not its files" (reworded 2026-12-30) is false there, since Empty all also deletes the entry the link
   points at (as its own row). The old long sentence made the same claim. The old sentence's
   advice to import the folder the link points at is no longer on the row; README has it.
 - **Two texts say an album whose own folder is a link is trashed as a link**
@@ -6278,6 +6342,15 @@ Added by the 2026-08-28 sweeps:
 
 ## Recently shipped
 
+- **A cover fetch keeps your own image under `cover_format`, a refused Genius key reads as a
+  failed fetch, and three small fixes (`fix/cover-format-genius-trash-and-keys`, 2026-12-30).** Owner's picks from the
+  parked list. Closed under Open bugs with their measurements: the `cover_format` rewrite
+  (Medium), the album-job half of the Genius `KeyError`, the mistyped artist-image key (ends
+  of the key) and the crafted artist-ID tag. The Trash link row now ends "Empty all removes
+  the link, not its files". Both log lines that carry an outside server's text (lyrics,
+  artist images) are one line with no raw control bytes. Recorded, not built: the entries
+  marked "still open" beside each closed one, and the lyric that can stall the app.
+
 - **The album page's track list fits a phone, and a finished job's Done row can be dismissed
   (PR #301 = v0.60.0, `feat/phone-album-rows-and-done-dismiss`, 2026-12-30).** Two entries under Open bugs are
   closed with their measurements: the album track table on a phone (now the playlist's "second
@@ -6298,8 +6371,8 @@ Added by the 2026-08-28 sweeps:
   only a file sitting directly in one of the two temp folders beets writes to during a fetch
   (`beets.util.get_module_tempdir`, for `beetsplug.fetchart` and `beets.util.artresizer`), so
   a download and a resized copy are still cleaned up and temp leftovers are unchanged (30
-  before-and-after combinations). With `fetchart.cover_format` set the fetch still rewrites
-  the image in place (see *Open bugs*). `tests/test_cover_adapter.py` had pinned the wrong rule with
+  before-and-after combinations). With `fetchart.cover_format` set the fetch still rewrote
+  the image in place until 2026-12-30 (see *Open bugs*). `tests/test_cover_adapter.py` had pinned the wrong rule with
   a stand-in download in an ordinary folder; it now downloads through fetchart's own source.
 
 - **The Trash path resolves every link itself and refuses one whose target reaches into the
