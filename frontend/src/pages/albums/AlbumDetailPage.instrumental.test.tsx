@@ -1,6 +1,9 @@
+import { useEffect } from "react";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { http, HttpResponse } from "msw";
+import { Link } from "react-router";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import type { components } from "@/api/schema";
@@ -180,7 +183,7 @@ describe("marking the whole album", () => {
     await pick(
       user,
       moreButton(),
-      "Clear instrumental marks Every mark on this album, also ones a lyrics fetch set",
+      "Clear instrumental marks Includes marks set by a lyrics fetch",
     );
     await waitFor(() => expect(status()).toHaveTextContent(/^1 of 4 tracks have lyrics$/));
     expect(sent).toEqual([{ instrumental: false, track_ids: null }]);
@@ -369,6 +372,132 @@ describe("keyboard", () => {
   });
 });
 
+/** The page with a link to each album, and a way to its query cache. */
+async function renderWithLinks() {
+  let client: QueryClient | undefined;
+  function Harness() {
+    const queryClient = useQueryClient();
+    useEffect(() => {
+      client = queryClient;
+    }, [queryClient]);
+    return (
+      <>
+        <Link to="/albums/7">Go to Kid A</Link>
+        <Link to="/albums/8">Go to Amnesiac</Link>
+        <AlbumDetailPage />
+      </>
+    );
+  }
+  const user = userEvent.setup();
+  renderWithProviders(<Harness />, { route: "/albums/7", path: "/albums/:albumId" });
+  await screen.findByRole("heading", { name: "Kid A" });
+  if (client === undefined) throw new Error("the harness did not mount");
+  return { user, client };
+}
+
+describe("after a refused mark", () => {
+  test("a later refetch does not move focus to the cell it was sent from", async () => {
+    server.use(http.post(MARK_URL, () => HttpResponse.json({ detail: "busy" }, { status: 409 })));
+    const { user, client } = await renderWithLinks();
+    await pick(user, lyricsButton("In Limbo"), "Mark as instrumental");
+    await screen.findByText(/library operation is in progress/);
+    await waitFor(() => expect(lyricsButton("In Limbo")).toHaveFocus());
+    // The reader clicks on plain text: nothing holds focus.
+    await user.click(screen.getByText("Tracks"));
+    expect(document.body).toHaveFocus();
+
+    // Something else changes another track.
+    album = albumOf(album.tracks.map((t) => (t.id === 2 ? { ...t, has_lyrics: true } : t)));
+    await client.invalidateQueries({ queryKey: ["album", 7] });
+    await screen.findByText(/^2 of 4 tracks have lyrics/);
+    expect(document.body).toHaveFocus();
+  });
+});
+
+// Album 7 is cached by the time the reader comes back to it, so no loading
+// state comes between the two albums.
+describe("moving from one album to another that is already loaded", () => {
+  const OTHER_URL = `${window.location.origin}/api/albums/8`;
+  const OTHER_MARK_URL = `${OTHER_URL}/lyrics/instrumental`;
+  const other: AlbumDetail = {
+    ...albumOf([track(81, "Pyramid Song"), track(82, "Hunting Bears")]),
+    id: 8,
+    title: "Amnesiac",
+  };
+
+  beforeEach(() => {
+    server.use(http.get(OTHER_URL, () => HttpResponse.json(other)));
+  });
+
+  async function openOther() {
+    const rendered = await renderWithLinks();
+    await rendered.user.click(screen.getByRole("link", { name: "Go to Amnesiac" }));
+    await screen.findByRole("heading", { name: "Amnesiac" });
+    return rendered;
+  }
+  async function backToKidA(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByRole("link", { name: "Go to Kid A" }));
+    await screen.findByRole("heading", { name: "Kid A" });
+  }
+
+  test("leaves a failed mark's message behind", async () => {
+    server.use(
+      http.post(OTHER_MARK_URL, () => HttpResponse.json({ detail: "busy" }, { status: 409 })),
+    );
+    const { user } = await openOther();
+    await pick(user, moreButton(), /^Mark all/);
+    await screen.findByText(/library operation is in progress/);
+
+    await backToKidA(user);
+    expect(screen.queryByText(/library operation is in progress/)).toBeNull();
+  });
+
+  test("closes the edit and cover panels", async () => {
+    const { user } = await openOther();
+    for (const name of ["Edit album", "Edit cover"]) {
+      await user.click(screen.getByRole("button", { name }));
+      expect(screen.getByRole("button", { name })).toHaveAttribute("aria-expanded", "true");
+    }
+
+    await backToKidA(user);
+    for (const name of ["Edit album", "Edit cover"]) {
+      expect(screen.getByRole("button", { name })).toHaveAttribute("aria-expanded", "false");
+    }
+    expect(screen.getByRole("region", { name: "Tracklist" })).toBeInTheDocument();
+  });
+
+  test("keeps a mark that is still running, and its answer, on its own album", async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const marked = { ...other, tracks: other.tracks.map((t) => ({ ...t, instrumental: true })) };
+    server.use(
+      http.post(OTHER_MARK_URL, async ({ request }) => {
+        sent.push(await request.json());
+        await held;
+        return HttpResponse.json({ album: marked, changed: 2, skipped_with_lyrics: 0 });
+      }),
+    );
+    const { user, client } = await openOther();
+    await pick(user, moreButton(), /^Mark all/);
+    await waitFor(() => expect(sent).toHaveLength(1));
+
+    await backToKidA(user);
+    await user.click(moreButton());
+    for (const item of await screen.findAllByRole("menuitem")) {
+      expect(item).not.toHaveAttribute("aria-disabled");
+    }
+    await user.keyboard("{Escape}");
+
+    // No refetch can put a wrong entry right from here on.
+    const never = () => new Promise<never>(() => {});
+    server.use(http.get(ALBUM_URL, never), http.get(OTHER_URL, never));
+    release();
+    await waitFor(() => expect(client.getQueryData(["album", 8])).toEqual(marked));
+    expect(client.getQueryData(["album", 7])).toEqual(album);
+    expect(screen.getByRole("heading", { name: "Kid A" })).toBeInTheDocument();
+  });
+});
+
 // jsdom runs no animation, so a closed menu leaves at once. Give it one, and a
 // closed menu stays up as it does in a browser for the length of its fade.
 describe("a menu that is fading out keeps the items it opened with", () => {
@@ -412,6 +541,15 @@ describe("a menu that is fading out keeps the items it opened with", () => {
       screen.getAllByRole("menuitem", { hidden: true }).map((i) => i.textContent),
     ).toEqual(before);
   });
+});
+
+// Class wiring only: jsdom loads no Tailwind, so the hover itself is a browser
+// check. A colour on the dash would beat the one it inherits from the button.
+test("the dash of a track without lyrics takes its colour from its button", async () => {
+  await renderAlbum();
+  const button = lyricsButton("In Limbo");
+  expect(button).toHaveClass("text-muted-foreground", "hover:text-foreground");
+  expect(within(button).getByText("-").className).not.toMatch(/(^|\s)text-/);
 });
 
 // Class wiring only: jsdom lays nothing out. The browser holds the widths.

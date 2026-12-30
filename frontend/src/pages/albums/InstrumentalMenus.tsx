@@ -46,8 +46,9 @@ export function TrackInstrumentalMenu({
           variant="ghost"
           size="xs"
           // Muted like the dash it replaces, so the title stays the row's
-          // loudest thing. The type classes undo `xs`'s own: the dash has to
-          // match the "-" of the Format and Length cells beside it.
+          // loudest thing. `text-sm` undoes `xs`'s `text-xs`, and `font-normal`
+          // the `font-medium` every Button has: the dash has to match the "-" of
+          // the Format and Length cells beside it.
           className="text-muted-foreground hover:text-foreground text-sm font-normal"
         >
           {children}
@@ -174,7 +175,7 @@ function AlbumItems({
         >
           <span>Clear instrumental marks</span>{" "}
           <span className="text-muted-foreground text-xs">
-            Every mark on this album, also ones a lyrics fetch set
+            Includes marks set by a lyrics fetch
           </span>
         </DropdownMenuItem>
       )}

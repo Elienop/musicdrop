@@ -121,7 +121,10 @@ export function AlbumDetailPage() {
     return <LoadErrorState onRetry={() => void refetch()} />;
   }
 
-  return <AlbumDetailView album={data} />;
+  // Keyed by album: the next one is often cached already, and the view would
+  // otherwise stay mounted and keep this one's open panels, errors and pending
+  // requests.
+  return <AlbumDetailView key={data.id} album={data} />;
 }
 
 /** Links the h1 to the outside-library notice above it. One per page, so a
@@ -158,7 +161,13 @@ function AlbumDetailView({ album }: Readonly<{ album: AlbumDetail }>) {
   const markedFrom = useRef<HTMLElement | null>(null);
   const sendMark: SendMark = (request, from) => {
     markedFrom.current = from;
-    mark.mutate(request);
+    mark.mutate(request, {
+      // Nothing changed on screen, so there is no focus to repair, now or on a
+      // later refetch.
+      onError: () => {
+        markedFrom.current = null;
+      },
+    });
   };
   useEffect(() => {
     const from = markedFrom.current;
@@ -583,10 +592,11 @@ function TrackRow({
 }
 
 /** The "-" of a second-line cell with nothing to show: seen on the wide table,
- * not while stacked. A screen reader gets the same text at every width. */
+ * not while stacked. A screen reader gets the same text at every width. Its
+ * colour is its parent's, so in the Lyrics button it follows the hover. */
 function NoValue(props: Readonly<{ "aria-hidden"?: true }>) {
   return (
-    <span className={cn("text-muted-foreground", STACKED_UNSEEN)} {...props}>
+    <span className={STACKED_UNSEEN} {...props}>
       -
     </span>
   );
@@ -849,7 +859,7 @@ function LyricsStatus({
         <output className="text-muted-foreground text-sm">
           {/* Skips are named because a track flagged instrumental is skipped by
               every fetch — without the counter such an album reports all zeros. */}
-          {job.found} added · {job.instrumental} instrumental · {job.not_found} none ·{" "}
+          Last fetch: {job.found} added · {job.instrumental} instrumental · {job.not_found} none ·{" "}
           {job.failed} failed · {job.skipped} skipped
           {job.writes_enabled ? "" : " · not written to files (enable writes in config)"}
         </output>
