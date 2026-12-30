@@ -824,12 +824,16 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
 - **What the lyric-sidecar carry leaves open (2026-12-30, from the writers and the two
   standing seats).** Recorded, not built. One operator behind one password; the input that is
   not theirs is the contents of a download folder.
-  - **Two questions with the owner.** (1) `.lrc` and `.txt` are handled as separate names, so
-    after Replace an old `.lrc` stays beside a new `.txt`; which of the two Plex shows is
-    not confirmed here. (2) On Replace ANY regular file at the name displaces the library's
-    lyrics, an empty or unreadable one too (measured by the security seat); the old file is in
-    Trash and the log says so. Whether an empty file counts as lyrics is not decided;
-    MusicDrop's own writer already treats empty text as no lyrics (`app/beets/lyrics.py`).
+  - **Two questions, answered by the owner 2026-12-30.** (1) `.lrc` and `.txt` are separate
+    names, so after Replace an old `.lrc` stays beside a new `.txt`: kept as built (which of
+    the two Plex shows is not confirmed here). (2) An empty lyrics file does not count: BUILT,
+    an import leaves a zero-byte one in the download, so it displaces nothing on Replace and
+    never lands in the library, where it would stop a fetch from writing a real one.
+    **Left open:** the test is size alone, so a file holding only blank lines, or one that
+    cannot be read, still counts and still displaces on Replace (the old file is in Trash and
+    the log says so); MusicDrop's own writer strips first (`app/beets/lyrics.py`), the import
+    does not open a download's file to judge it. And an empty file ALREADY in the library
+    still holds its name against a new download's lyrics outside Replace.
   - **The album page does not count a carried file as lyrics.** Presence is beets' own
     `lyrics` field (`backend/app/beets/library.py`, `has_lyrics`), so a track whose `.lrc`
     was just imported reads "No lyrics" and is counted under *Fetch missing lyrics* (seen in a

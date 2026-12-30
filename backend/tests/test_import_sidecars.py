@@ -208,6 +208,30 @@ def test_tracks_without_lyrics_are_imported_without_a_word(
 
 
 @pytest.mark.parametrize("operation", ["move", "hardlink"])
+def test_an_empty_lyrics_file_stays_in_the_download(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, operation: str
+) -> None:
+    """No bytes is no lyrics. In the library it would stop a fetch from writing one."""
+    lib = _library(tmp_path, operation)
+    source = _source_folder(tmp_path)
+    (source / "01 Track 1.lrc").write_bytes(b"")
+    _lyrics(source, "new", "02 Track 2.txt")
+
+    with caplog.at_level(logging.WARNING, logger="app.beets"):
+        _run(lib, source)
+
+    assert _files(tmp_path / "music" / _FILED) == [
+        "01 Airbag 1.flac",
+        "02 Airbag 2.flac",
+        "02 Airbag 2.txt",
+    ]
+    assert (source / "01 Track 1.lrc").read_bytes() == b""
+    assert _sidecar_log(caplog) == [
+        f"lyric sidecar left, empty: {str(source / '01 Track 1.lrc')!r}"
+    ]
+
+
+@pytest.mark.parametrize("operation", ["move", "hardlink"])
 def test_a_track_named_like_lyrics_is_filed_as_a_track(tmp_path: Path, operation: str) -> None:
     """beets reads audio by content: a FLAC named ``01 Track 1.lrc`` is track 2."""
     lib = _library(tmp_path, operation)
@@ -301,6 +325,34 @@ def test_after_a_replace_the_new_downloads_lyrics_win_track_by_track(
         f"lyric sidecar replaced, moved to Trash: {str(filed / '01 Airbag 1.lrc')!r}"
         f" -> {str(in_trash)!r}"
     ]
+
+
+@pytest.mark.parametrize("operation", ["move", "hardlink"])
+def test_after_a_replace_an_empty_new_lyrics_file_leaves_the_old_one(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, operation: str
+) -> None:
+    lib = _library(tmp_path, operation)
+    old = _source_folder(tmp_path, "old")
+    _lyrics(old, "old", "01 Track 1.lrc")
+    _run(lib, old)
+    filed = tmp_path / "music" / _FILED
+    kept = (filed / "01 Airbag 1.lrc").stat()
+    new = _source_folder(tmp_path, "new")
+    (new / "01 Track 1.lrc").write_bytes(b"")
+    trash = tmp_path / "trash"
+
+    with caplog.at_level(logging.WARNING, logger="app.beets"):
+        _run(lib, new, duplicates=(DuplicateAction.replace,), trash_dir=trash)
+
+    assert (filed / "01 Airbag 1.lrc").read_text() == "[00:01.00] old 01 Track 1.lrc\n"
+    # It never left, not even to Trash and back.
+    assert (filed / "01 Airbag 1.lrc").stat().st_ctime_ns == kept.st_ctime_ns
+    (entry,) = trash.iterdir()
+    assert _files(entry) == [
+        str(_FILED / "01 Airbag 1.flac"),
+        str(_FILED / "02 Airbag 2.flac"),
+    ]
+    assert _sidecar_log(caplog) == [f"lyric sidecar left, empty: {str(new / '01 Track 1.lrc')!r}"]
 
 
 def _beside(lib: Library, track: Path, *, album: str) -> None:

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import os
+import stat
 from collections.abc import Callable, Collection, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -29,6 +30,19 @@ if TYPE_CHECKING:
     from beets.library import Item
 
 _log = logging.getLogger(__name__)
+
+
+def _is_empty(path: str) -> bool:
+    """Whether ``path`` is a regular file of no bytes: that is not lyrics.
+
+    Size alone, from ``lstat``: nothing here opens a download's file to judge it,
+    so one holding only blank lines still counts.
+    """
+    try:
+        entry = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISREG(entry.st_mode) and entry.st_size == 0
 
 
 class ImportSidecars:
@@ -67,12 +81,19 @@ class ImportSidecars:
         comes back if the new one then cannot be written: a failed ``place``
         leaves the name free. A new file whose source would not go is in place,
         so then the old one stays in Trash.
+
+        An empty file is left where it is and displaces nothing. In the library
+        it would also pass for lyrics the track already has, and a fetch writes
+        only where there are none (:func:`app.beets.lyrics.write_lyric_sidecar`).
         """
         for src, dst in sidecar_moves(source, destination):
             # Popped whatever happens: after this track the name holds what THIS
             # import put there, or was kept.
             in_trash = self._given_up.pop(dst, None)
             if os.fsencode(src) in self._tracks:
+                continue
+            if _is_empty(src):
+                _log.warning("lyric sidecar left, empty: %r", src)
                 continue
             if in_trash is None or not is_sidecar(src) or not move_sidecar(dst, in_trash):
                 place(src, dst)
