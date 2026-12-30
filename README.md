@@ -64,8 +64,9 @@ beets and MusicDrop are co-located on the same host: beets' library (`library.db
   real sidecar, including one half of a mixed pair, is never deleted or replaced.
   Sidecars follow the same rule as artist art: a track whose album folder is only reachable
   through a symlink below the library root is skipped with a log line, and a bind mount is the
-  supported way to put part of a library on another disk. An import is the exception: it puts
-  a track's own lyrics file wherever beets filed the track.
+  supported way to put part of a library on another disk. That rule is for lyrics MusicDrop
+  writes; a lyrics file that travels with its track (import, reorganize, tag edit, delete)
+  goes wherever the track goes.
   A track with no lyrics to find, such as a film score, can be marked **instrumental** by hand
   on the album page: one track from its Lyrics cell, or every track without lyrics from the
   menu beside *Fetch missing lyrics*, and unmarked the same way. The mark lives in the library
@@ -73,7 +74,7 @@ beets and MusicDrop are co-located on the same host: beets' library (`library.db
 - **Edit tags** — album & track, from the UI. A rename that would land the album's cover on a name another file already holds is refused before anything moves — the tag changes still write, the files stay put, and the preview says why (beets alone would silently rename the cover to a `.1` sibling).
 - **Import** — interactive candidate picker, resume, an import-time duplicate guard (duplicates always route to review, whatever `duplicate_action` says — and when the match you apply is already in your library, the duplicate question opens next, on the same album), and search-by-release-ID when the right match isn't offered. **Stop this run** ends a folder import you started, at the album it is on: what already landed stays, and adding the folder again asks about the rest. Unattended runs, slskd's included, **bank** every album they cannot finish for later review instead of stalling, and the summary verifies each album actually **landed** in the library. A start whose source folder is not there, or cannot be read, is refused up front with the reason — it no longer runs to a hollow *Import finished — 0 albums imported*. So are your library or a folder that holds it, MusicDrop's own folders, and slskd's whole download folder or a folder that holds it; an album inside the library or inside slskd's folder still imports. A banked row whose folder stopped answering says so and names the fix; **Rescan folder** clears it once the folder reads again.
 - **Keep downloads** (Settings → Beets) — on, imports hardlink each file into the library and the download stays; off, they move. The switch writes beets' own `import.hardlink` / `import.move` and reloads beets. A hardlinked file is one file with two names, so tag writes change the download too (beets' `import.write: no` stops that, and your library's tagging with it). It needs one filesystem: see **One mount for music and downloads**.
-- **Lyrics files come along** — an import brings each track's `.lrc`/`.txt` into the library, renamed to match the track. With **Keep downloads** on it is a copy, so the download's own file never changes. A lyrics file already in the library is kept, except on Replace: the new download's wins and the old one goes to Trash with its album (where the new download has none, the old one stays). Restoring a deleted album brings its lyrics back; its cover stays in Trash. Files that match no track stay in the download folder.
+- **Lyrics files come along** — an import brings each track's `.lrc`/`.txt` into the library, renamed to match the track. With **Keep downloads** on it is a copy, so the download's own file never changes. A lyrics file already in the library is kept, except on Replace: the new download's wins and the old one goes to Trash with its album (where the new download has none, the old one stays; so does the old one when the library copy was renamed after the Replace was set aside in Review). Restoring a deleted album brings its lyrics back; its cover stays in Trash. Files that match no track stay in the download folder.
 - **Duplicates** — find & resolve duplicate albums (resolve one, or resolve-all).
 - **Release identity** — which release an album is (source · label · country · media · disambiguation), with view-release links.
 - **Delete & Trash** — delete albums or artists into a Trash; restore or empty it under
@@ -158,7 +159,8 @@ beets and MusicDrop are co-located on the same host: beets' library (`library.db
     to write or is unusable now — the server log has those two), its files were moved to Trash
     one by one — which is every album you delete — or its origin is no longer inside the
     library. Restore stays available in all three; the row just tells you it will not be exact.
-    Restoring brings back the album's tracks; what else the entry holds is what the entry lists.
+    Restoring brings back the album's tracks and their lyrics files; anything else stays in the
+    entry, which lists it.
   - **Files moved aside** — loose files MusicDrop moved out of the way when it replaced them:
     art a **Save art to library** run overwrote, or a portrait **Reset to auto** removed. They are
     not an album, so there is no Restore button — copy them out of the entry into the folder the row
