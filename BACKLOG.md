@@ -652,7 +652,7 @@ entry carries a dated correction block where the pass changed it._
    sources composed in `frontend/src/api/useActivity.ts`, and the operator log is terminal-only.
    Shape to design, not decided: one Settings route listing running and finished jobs with their
    outcomes, plus a readable log. The small half of the same complaint, dismissing a Done row, is
-   built on `feat/phone-album-rows-and-done-dismiss` (2026-12-30).
+   shipped in PR #301 = v0.60.0 (2026-12-30).
 
 10. ~~**Replace the six native `<select>`s with the shadcn Select**~~ — **SHIPPED 2026-12-29, PR #296 = v0.59.0,
     built on `feat/small-and-visible`** (owner, 2026-09-19, on the candidate page: *"the check button is
@@ -673,6 +673,8 @@ entry carries a dated correction block where the pass changed it._
 11. **Release notes owed for the beets 2.14 port** (`fix/beets-2.14`, 2026-09-23; the pin is now
     `beets==2.14.*`). **Shipped as v0.52.1** (#230, 2026-09-24). The short form of these notes is
     in PR #230's description; the GitHub release page has only the generated list.
+    **Published 2026-12-30 on the v0.52.1 release page, without the "Known limits" part**
+    (owner's choice while the repo is public); the two limits stay recorded below.
     Operator-facing, for the release that ships it:
     - **No database migration.** `beets/library/migrations.py` is byte-identical to 2.13.1, so a
       library 2.13 already opened gets no new `library.db-before-*.bak` on the first boot
@@ -765,7 +767,9 @@ entry carries a dated correction block where the pass changed it._
       all still deletes every other row.
 
 15. **Release notes owed for the beets 2.15 port** (Dependabot's beets PR, 2026-12-29; the pin is
-    now `beets==2.15.*`). Operator-facing, for the release that ships it:
+    now `beets==2.15.*`). **Published 2026-12-30 on the v0.59.3 release page, without the "Known
+    issues" part** (owner's choice while the repo is public); those stay recorded below.
+    Operator-facing, for the release that ships it:
     - **No database migration.** `beets/library/migrations.py` is byte-identical to 2.14.1; a
       library 2.14 opened gets no new `library.db-before-*.bak`, and a fresh install writes none.
       Rollback measured by the security seat: one library and history file went 2.14.1, 2.15.0,
@@ -1462,7 +1466,7 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   490 px without; the capped "Not shared" chip adds none). Needs a layout choice first: a slack
   column, `table-fixed`, or hiding Length below `sm`.
 - ~~**Medium: on a phone the ALBUM page's track table scrolls sideways too**~~ — **CLOSED
-  2026-12-30 on `feat/phone-album-rows-and-done-dismiss`** (the owner chose "second line", the
+  2026-12-30, PR #301 = v0.60.0, `feat/phone-album-rows-and-done-dismiss`** (the owner chose "second line", the
   playlist's pattern, with no placeholder dashes and Add at the right edge). Below 28rem of row
   the table lays out as a grid: number, title and artist on line one; Format, Length, the lyrics
   mark and Add to playlist on a second line; an empty cell draws nothing (screen readers still
@@ -1699,7 +1703,7 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   0.3-0.5 s delay injected before the park. Fix per test: wait on `awaiting_decision is True`, as
   `test_import_registry.py:532` already does. Search words: race, parked, KeyError no album parked.
 - ~~**Activity popover: a finished job's "Done" row cannot be dismissed and stays until the server
-  forgets the outcome.**~~ — **CLOSED 2026-12-30 on `feat/phone-album-rows-and-done-dismiss`**
+  forgets the outcome.**~~ — **CLOSED 2026-12-30, PR #301 = v0.60.0, `feat/phone-album-rows-and-done-dismiss`**
   (owner, 2026-09-19, from the TrueNAS instance: three Done rows with *"no way to clear them"*;
   owner, 2026-12-29: a dismissal lasts per browser). Done and failed rows both have the dismiss
   button; dismissals moved from `sessionStorage` to `localStorage`, so a row stays gone in every
@@ -1721,7 +1725,8 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   popover is non-modal, so Radix restores nothing
   (`@radix-ui/react-focus-scope/dist/index.mjs:66-68`). Fix shape: move focus to the popover
   itself, NOT to the next row's button (a held Enter would then clear every row).
-  `<Popover modal>` would make the page inert while open: a design decision. Search words:
+  `<Popover modal>` would make the page inert while open: **the owner declined it,
+  2026-12-30 ("leave it"), so the popover stays non-modal** and this stays a Low. Search words:
   dismiss, focus lost, ActivityPopover.
 - **Low: a double-click on the popover's BOTTOM dismiss button lands its second click on the
   page.** The row leaves, the popover shrinks, and the second click falls outside it: the
@@ -1729,8 +1734,8 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   built-in browser pane: it hit a heading on the album page, so nothing happened; a button
   there would be pressed. Before this branch the footer line sat under the last row and took
   that click. The popover's own guard cannot see a click outside it. `<Popover modal>` (Radix
-  makes the page inert while open) settles this and the focus entry above in one line, and is
-  the same design decision. Search words: double-click, click-through, popover closes.
+  makes the page inert while open) would settle this and the focus entry above in one line;
+  the owner declined it, 2026-12-30 ("leave it"). Search words: double-click, click-through, popover closes.
 - **Low, cosmetic: just above the 28rem switch the wide album table gives the title about
   130 px** (Format, Length, Lyrics and Add take 304 px of a 451 px list), so "Money, Money,
   Money" takes two lines there where the stacked list one step narrower gives it one.
@@ -6274,7 +6279,7 @@ Added by the 2026-08-28 sweeps:
 ## Recently shipped
 
 - **The album page's track list fits a phone, and a finished job's Done row can be dismissed
-  (`feat/phone-album-rows-and-done-dismiss`, 2026-12-30).** Two entries under Open bugs are
+  (PR #301 = v0.60.0, `feat/phone-album-rows-and-done-dismiss`, 2026-12-30).** Two entries under Open bugs are
   closed with their measurements: the album track table on a phone (now the playlist's "second
   line" pattern, and long titles wrap at every width) and the activity popover's Done rows
   (dismissable, per browser). With them: the popover fits a 320 px screen, a double-click
