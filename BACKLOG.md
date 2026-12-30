@@ -86,7 +86,9 @@ entry carries a dated correction block where the pass changed it._
    beets' per-track file events (`backend/app/beets/import_sidecars.py`;
    `beets/library/models.py:1059-1096`, 2.15.0) carry each track's `.lrc`/`.txt` during an
    import and at no other time: reorganize, tag edit, Delete and Trash keep their own carry.
-   A move moves the file, and beets then removes the emptied download folder itself; every
+   A move moves the file, and beets then removes the emptied album folder itself, except the
+   folder the import was pointed at, which stays, empty (beets' own rule; a row applied from
+   Review is pointed at its album folder, seen in a browser on a scratch library); every
    Keep-downloads operation (copy, hardlink, link, reflink) COPIES it, so the download's file
    is never touched (owner, 2026-12-30). After Replace the new download's file wins and the
    old one joins its track in the old album's Trash entry; where the new download has none,
@@ -827,6 +829,20 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     Replace ANY regular file at the name displaces the library's lyrics, an empty or
     unreadable one too (measured by the security seat); the old file is in Trash and the log
     says so. Whether an empty file counts as lyrics is not decided.
+  - **The album page does not count a carried file as lyrics.** Presence is beets' own
+    `lyrics` field (`backend/app/beets/library.py`, `has_lyrics`), so a track whose `.lrc`
+    was just imported reads "No lyrics" and is counted under *Fetch missing lyrics* (seen in a
+    browser on a scratch library). Plex reads the file. A fetch then fills the field and
+    leaves the file alone (fill-gaps-only). Older than this change for any hand-placed
+    sidecar; the import now makes it common. Reading the file into the field at import is a
+    new mechanism, with the owner.
+  - **Seen on the same scratch pass, not checked on `main`, not in this change's path:** a
+    banked no-match row that duplicates a library album cannot be replaced from Review. *Use
+    as-is* fails with "decide again with a duplicate action", and *Replace old* then reports
+    "the apply imported nothing"; nothing moves. With no candidates the session skips
+    (`import_session.py`, "Nothing to choose from"), so the duplicate answer has no as-is
+    choice to ride on. So Replace was NOT exercised in a browser for this change; it is
+    covered by the tests that run the real session and worker.
   - **`import.group_albums: yes` (off by default): Replace of two albums in one folder gives
     only the last its new lyrics.** beets then chooses every album of a folder before placing
     any, and the freed names are cleared at each choice (measured by the code seat: album A
