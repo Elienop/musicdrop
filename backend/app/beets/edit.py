@@ -34,6 +34,7 @@ via a ``ContextVar`` that a FastAPI threadpool thread does not inherit (memory
 from __future__ import annotations
 
 import os
+from collections.abc import Iterable
 from typing import Any
 
 from beets.library import Library
@@ -116,16 +117,16 @@ def _track_edits(request: AlbumEditRequest) -> dict[int, dict[str, Any]]:
     return out
 
 
-def _validate_track_ids(request: AlbumEditRequest, by_id: dict[int, Any]) -> None:
-    """Raise ForeignTrackError if any requested item_id is not in the album.
+def _validate_track_ids(track_ids: Iterable[int], by_id: dict[int, Any]) -> None:
+    """Raise ForeignTrackError if any requested track id is not in the album.
 
-    Covers every ``request.tracks[*].item_id`` — including no-op edits whose
-    fields are all None — so a request referencing a nonexistent track is
+    An edit passes every ``request.tracks[*].item_id`` — including no-op edits
+    whose fields are all None — so a request referencing a nonexistent track is
     rejected (422) rather than silently ignored by ``_track_edits``.
     """
-    for edit in request.tracks:
-        if edit.item_id not in by_id:
-            raise ForeignTrackError(f"track {edit.item_id} is not in album")
+    for track_id in track_ids:
+        if track_id not in by_id:
+            raise ForeignTrackError(f"track {track_id} is not in album")
 
 
 def _abs(item: Any) -> str:
@@ -370,7 +371,7 @@ def preview_album_edit(
 
         album_edits = _album_edits(request)
         track_edits = _track_edits(request)
-        _validate_track_ids(request, by_id)
+        _validate_track_ids((t.item_id for t in request.tracks), by_id)
 
         before_album = _album_side(album, items)
         before_titles = {_require_id(it.id): str(it.title) for it in items}
@@ -727,7 +728,7 @@ def apply_album_edit(
 
         album_edits = _album_edits(request)
         track_edits = _track_edits(request)
-        _validate_track_ids(request, by_id)
+        _validate_track_ids((t.item_id for t in request.tracks), by_id)
 
         # Collect every failure per item: write and move are independent, so a
         # track can fail both. A single error slot would let the move error

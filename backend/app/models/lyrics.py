@@ -1,12 +1,15 @@
 """Models for the lyrics completeness view (presence + fetch-into-files).
 
-MusicDrop never renders lyrics text — these carry the per-track fetch OUTCOME
-and album/library coverage, not the lyrics themselves.
+MusicDrop never renders lyrics text — these carry the per-track fetch OUTCOME,
+album/library coverage and the hand-set instrumental mark, not the lyrics
+themselves.
 """
 
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+
+from app.models.album import AlbumDetail
 
 #: Per-track fetch outcome. found -> written (if writes on); the rest leave the
 #: file untouched. instrumental = a backend answered "this track has no lyrics by
@@ -65,3 +68,27 @@ class LyricsBackfillStatus(BaseModel):
     error: str | None
     album_id: int | None  # None = library-wide; else the scoped album
     scope_label: str  # "library" or "artist - album" (banner/label text)
+
+
+class InstrumentalMarkRequest(BaseModel):
+    """Mark tracks of one album as instrumental, or take the mark back."""
+
+    instrumental: bool = Field(description="True to mark, false to take the mark back.")
+    # Required, though it may be null: a client that forgets the key must not
+    # mark a whole album.
+    track_ids: list[int] | None = Field(
+        description=(
+            "The tracks to change. Null means every track without lyrics when marking,"
+            " and every marked track when taking the mark back."
+        ),
+    )
+
+
+class InstrumentalMarkResult(BaseModel):
+    """The album after the change, and how many tracks changed."""
+
+    album: AlbumDetail
+    changed: int = Field(description="Tracks whose mark changed.")
+    skipped_with_lyrics: int = Field(
+        description="Tracks named in the request that were not marked because they have lyrics.",
+    )

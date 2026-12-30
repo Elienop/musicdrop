@@ -368,6 +368,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/albums/{album_id}/lyrics/instrumental": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mark Instrumental Endpoint
+         * @description Mark tracks instrumental by hand, or take the mark back. Changes the
+         *     library database only: no audio file, sidecar or lyrics text.
+         */
+        post: operations["mark_instrumental_endpoint_api_albums__album_id__lyrics_instrumental_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artists": {
         parameters: {
             query?: never;
@@ -4033,6 +4054,39 @@ export interface components {
             release?: components["schemas"]["ReleaseIdentity"] | null;
         };
         /**
+         * InstrumentalMarkRequest
+         * @description Mark tracks of one album as instrumental, or take the mark back.
+         */
+        InstrumentalMarkRequest: {
+            /**
+             * Instrumental
+             * @description True to mark, false to take the mark back.
+             */
+            instrumental: boolean;
+            /**
+             * Track Ids
+             * @description The tracks to change. Null means every track without lyrics when marking, and every marked track when taking the mark back.
+             */
+            track_ids: number[] | null;
+        };
+        /**
+         * InstrumentalMarkResult
+         * @description The album after the change, and how many tracks changed.
+         */
+        InstrumentalMarkResult: {
+            album: components["schemas"]["AlbumDetail"];
+            /**
+             * Changed
+             * @description Tracks whose mark changed.
+             */
+            changed: number;
+            /**
+             * Skipped With Lyrics
+             * @description Tracks named in the request that were not marked because they have lyrics.
+             */
+            skipped_with_lyrics: number;
+        };
+        /**
          * ItemWriteResult
          * @description The per-track outcome of an apply (replaces beets' silent all-or-nothing).
          */
@@ -7483,6 +7537,104 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mark_instrumental_endpoint_api_albums__album_id__lyrics_instrumental_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                album_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InstrumentalMarkRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InstrumentalMarkResult"];
+                };
+            };
+            /** @description Rejected by the host guard before the route ran: the Host header (or X-Forwarded-Host, when present) is not an allowed name (DNS-rebinding allowlist; bare IP literals, localhost, and MUSICDROP_ALLOWED_HOSTS pass). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Rejected by the session gate before the route ran: no valid MusicDrop session cookie was presented (missing, tampered with, or expired). Sign in at POST /api/auth/login. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Rejected by the cross-origin write guard before the route ran: the Origin header is not allowed to write (browser-CSRF protection; requests without an Origin pass). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description No album has that id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description A library operation is in progress, so the mark is refused until it finishes. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Rejected by the body-size guard before the route ran: the declared Content-Length exceeds the limit. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description One of the submitted track ids does not belong to that album, or the request failed validation. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"] | components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Writing the mark to the library failed, possibly after some tracks changed; the body carries the cause and a recovery hint. */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StructuredErrorDetail"];
                 };
             };
         };

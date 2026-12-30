@@ -390,15 +390,19 @@ export function useActivityRows(): ActivityRow[] {
   ].filter((row): row is ActivityRow => row !== null);
 }
 
-/** The activity rows a person sees: finished (done or failed) rows go once
- * dismissed, running rows never do. Ids are job-scoped, so a new run has a new
- * id and shows again; a finished job that changes state under the SAME id stays
- * hidden. */
+/** The activity rows a person sees, failed ones first. Finished (done or
+ * failed) rows go once dismissed, running rows never do. Ids are job-scoped, so
+ * a new run has a new id and shows again; a finished job that changes state
+ * under the SAME id stays hidden. */
 export function useActivity(): { rows: ActivityRow[]; runningCount: number } {
   const { dismissed } = useActivityDismissals();
-  const rows = useActivityRows().filter(
+  const visible = useActivityRows().filter(
     (row) => row.state === "running" || !dismissed.has(row.id),
   );
+  const rows = [
+    ...visible.filter((row) => row.state === "failed"),
+    ...visible.filter((row) => row.state !== "failed"),
+  ];
 
   return {
     rows,

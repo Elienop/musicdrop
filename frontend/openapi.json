@@ -1526,6 +1526,136 @@
         }
       }
     },
+    "/api/albums/{album_id}/lyrics/instrumental": {
+      "post": {
+        "tags": [
+          "albums"
+        ],
+        "summary": "Mark Instrumental Endpoint",
+        "description": "Mark tracks instrumental by hand, or take the mark back. Changes the\nlibrary database only: no audio file, sidecar or lyrics text.",
+        "operationId": "mark_instrumental_endpoint_api_albums__album_id__lyrics_instrumental_post",
+        "parameters": [
+          {
+            "name": "album_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Album Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstrumentalMarkRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstrumentalMarkResult"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No album has that id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A library operation is in progress, so the mark is refused until it finishes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "One of the submitted track ids does not belong to that album, or the request failed validation.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Writing the mark to the library failed, possibly after some tracks changed; the body carries the cause and a recovery hint.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StructuredErrorDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Rejected by the host guard before the route ran: the Host header (or X-Forwarded-Host, when present) is not an allowed name (DNS-rebinding allowlist; bare IP literals, localhost, and MUSICDROP_ALLOWED_HOSTS pass).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Rejected by the session gate before the route ran: no valid MusicDrop session cookie was presented (missing, tampered with, or expired). Sign in at POST /api/auth/login.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Rejected by the cross-origin write guard before the route ran: the Origin header is not allowed to write (browser-CSRF protection; requests without an Origin pass).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Rejected by the body-size guard before the route ran: the declared Content-Length exceeds the limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/artists": {
       "get": {
         "tags": [
@@ -15328,6 +15458,62 @@
         ],
         "title": "IncomingAlbum",
         "description": "A slim view of the album being imported \u2014 symmetric with ExistingAlbum.\n\nBuilt from the import task's current files (works for both an APPLY match and\nan ASIS import, neither of which is needed to render the duplicate decision).\n``has_current_art`` drives whether the FE attempts the current-files cover."
+      },
+      "InstrumentalMarkRequest": {
+        "properties": {
+          "instrumental": {
+            "type": "boolean",
+            "title": "Instrumental",
+            "description": "True to mark, false to take the mark back."
+          },
+          "track_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Track Ids",
+            "description": "The tracks to change. Null means every track without lyrics when marking, and every marked track when taking the mark back."
+          }
+        },
+        "type": "object",
+        "required": [
+          "instrumental",
+          "track_ids"
+        ],
+        "title": "InstrumentalMarkRequest",
+        "description": "Mark tracks of one album as instrumental, or take the mark back."
+      },
+      "InstrumentalMarkResult": {
+        "properties": {
+          "album": {
+            "$ref": "#/components/schemas/AlbumDetail"
+          },
+          "changed": {
+            "type": "integer",
+            "title": "Changed",
+            "description": "Tracks whose mark changed."
+          },
+          "skipped_with_lyrics": {
+            "type": "integer",
+            "title": "Skipped With Lyrics",
+            "description": "Tracks named in the request that were not marked because they have lyrics."
+          }
+        },
+        "type": "object",
+        "required": [
+          "album",
+          "changed",
+          "skipped_with_lyrics"
+        ],
+        "title": "InstrumentalMarkResult",
+        "description": "The album after the change, and how many tracks changed."
       },
       "ItemWriteResult": {
         "properties": {

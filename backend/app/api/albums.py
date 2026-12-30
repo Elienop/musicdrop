@@ -24,7 +24,7 @@ from app.beets.library import (
     get_album_detail,
     list_albums,
 )
-from app.beets.lyrics import start_album_lyrics_op
+from app.beets.lyrics import mark_instrumental_op, start_album_lyrics_op
 from app.config import resolve_cover_thumb_cache_dir
 from app.etag import size_scoped_etag
 from app.events.emit import emit_art_changed, emit_library_changed
@@ -34,7 +34,11 @@ from app.models.cover import CoverInstallResult
 from app.models.delete import DeleteResult
 from app.models.edit import AlbumEditPreview, AlbumEditRequest, AlbumEditResult
 from app.models.errors import ErrorDetail, StructuredErrorDetail, validation_or_detail_422
-from app.models.lyrics import LyricsBackfillStatus
+from app.models.lyrics import (
+    InstrumentalMarkRequest,
+    InstrumentalMarkResult,
+    LyricsBackfillStatus,
+)
 from app.playlists.reexport import reexport_playlists_containing
 from app.playlists.store import get_playlists_dir
 
@@ -77,9 +81,8 @@ _LYRICS_ALBUM_NOT_FOUND_RESPONSE: Final = {
 #: complete list:
 #:   - ``raise_if_library_busy`` - the whole FIVE-job union (import, lyrics,
 #:     artist-art, reorganize, disk-sync) with no exclusions, OR the beets swap
-#:     lock, which ELEVEN call sites take (config Apply, album edit, cover
-#:     install, artist rename, duplicate resolve x2, delete x2, trash
-#:     restore/empty x3) - hence "a beets swap", not a list that would go stale;
+#:     lock, whose holders ``app/library_busy.py`` names - hence "a beets
+#:     swap", not a list or a count that would go stale;
 #:   - then ``reg.start`` -> ``claim_slot``, which re-checks that union and
 #:     additionally refuses when the lyrics slot itself is already taken.
 _LYRICS_FETCH_BUSY_RESPONSE: Final = {
@@ -430,6 +433,40 @@ async def fetch_album_lyrics_endpoint(
     return start_album_lyrics_op(
         request, album_id, on_complete=lambda: emit_library_changed(request.app)
     )
+
+
+@router.post(
+    "/albums/{album_id}/lyrics/instrumental",
+    # All four are raised inside mark_instrumental_op (app/beets/lyrics.py).
+    responses={
+        404: _LYRICS_ALBUM_NOT_FOUND_RESPONSE,
+        409: {
+            "model": ErrorDetail,
+            "description": (
+                "A library operation is in progress, so the mark is refused until it finishes."
+            ),
+        },
+        422: validation_or_detail_422(_EDIT_FOREIGN_TRACK_422),
+        500: {
+            "model": StructuredErrorDetail,
+            "description": (
+                "Writing the mark to the library failed, possibly after some tracks"
+                " changed; the body carries the cause and a recovery hint."
+            ),
+        },
+    },
+)
+async def mark_instrumental_endpoint(
+    album_id: int,
+    payload: InstrumentalMarkRequest,
+    request: Request,
+    handle: Annotated[LibraryHandle, Depends(get_library)],
+) -> InstrumentalMarkResult:
+    """Mark tracks instrumental by hand, or take the mark back. Changes the
+    library database only: no audio file, sidecar or lyrics text."""
+    result = await mark_instrumental_op(request, album_id, payload)
+    emit_library_changed(request.app)
+    return result
 
 
 @router.delete(

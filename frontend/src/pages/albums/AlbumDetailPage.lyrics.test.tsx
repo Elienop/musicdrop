@@ -150,7 +150,7 @@ describe("AlbumDetailPage lyrics", () => {
     };
     await renderPage();
     expect(
-      await screen.findByText(/1 added · 4 instrumental · 2 none · 0 failed/),
+      await screen.findByText(/^Last fetch: 1 added · 4 instrumental · 2 none · 0 failed/),
     ).toBeInTheDocument();
   });
 
@@ -162,7 +162,7 @@ describe("AlbumDetailPage lyrics", () => {
       processed: 5, total: 5, skipped: 5,
     };
     await renderPage();
-    expect(await screen.findByText(/0 added .* 5 skipped/)).toBeInTheDocument();
+    expect(await screen.findByText(/^Last fetch: 0 added .* 5 skipped/)).toBeInTheDocument();
   });
 
   // An instrumental track is an answer, not a gap — no fetch re-searches one, so

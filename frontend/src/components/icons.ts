@@ -70,6 +70,8 @@ export {
   MinusIcon as Indeterminate,
   ChecksIcon as Merge,
   CaretDownIcon as Expand,
+  // The three-dot button that opens a menu of further actions.
+  DotsThreeIcon as More,
   ArrowSquareOutIcon as External,
   MusicNotesPlusIcon as AddToPlaylist,
   ArrowsClockwiseIcon as Refresh,

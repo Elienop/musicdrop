@@ -319,6 +319,20 @@ describe("useActivity", () => {
     expect(result.current.activity.runningCount).toBe(0);
   });
 
+  it("puts failed rows first and keeps the source order within each group", () => {
+    lyricsData = { ...idleLyrics, phase: "running", job_id: "L1" };
+    artistArtData = { ...idleArtistArt, phase: "done", job_id: "a1" };
+    reorganizeData = { ...idleReorganize, phase: "failed", job_id: "r1" };
+    diskSyncData = { ...idleDiskSync, phase: "failed", job_id: "d1" };
+    const { result } = renderActivity();
+    expect(result.current.activity.rows.map((row) => row.id)).toEqual([
+      "reorganize:r1",
+      "disk-sync:d1",
+      "lyrics:L1",
+      "artist-art:a1",
+    ]);
+  });
+
   it("drops idle and stopped phases entirely", () => {
     lyricsData = { ...idleLyrics, phase: "stopped", job_id: "L1" };
     artistArtData = { ...idleArtistArt, phase: "stopped", job_id: "a1" };

@@ -54,7 +54,7 @@ entry carries a dated correction block where the pass changed it._
    The full record moved to *Recently shipped* below; what remains from this item is not the
    item but the findings it produced, each filed separately under *Open bugs / hardening*.
 5. ~~**First-run password setup**~~ — **SHIPPED — PR #212, squash `2d6fbc4` = v0.50.0**
-   (2026-09-03; vault decisions 29). Original entry kept for its record. Why: on 2026-09-02 the owner's TrueNAS compose read `$Yy` and `$rSl`
+   (2026-09-03; vault decisions 29). Original entry kept for its record. Why: on 2026-09-02 the owner's TrueNAS compose read two `$name` runs
    inside the `MUSICDROP_PASSWORD_HASH` value as variables and blanked them (compose
    interpolates `$name` in `environment:`), startup said *set but UNREADABLE*, and the fix was
    the `$$` doubling README and `docker-compose.yml` already documented — a known footgun of
@@ -99,7 +99,25 @@ entry carries a dated correction block where the pass changed it._
    with beets carries sidecars such as `.lrc`; fetchart moves only the one cover image it picks
    (`beetsplug/fetchart.py:1536-1538`). beets' plugin index lists two third-party ones,
    `beets-copyartifacts` and `beets-filetote`; filetote also follows `beet move` (reference
-   checkout `docs/plugins/index.rst:475-491`). Neither is evaluated.
+   checkout `docs/plugins/index.rst:475-491`). ~~Neither is evaluated.~~
+   **Both evaluated 2026-12-30 on beets 2.15.0, real imports in a scratch library; the answer
+   is build, not adopt.** `beets-copyartifacts3` 0.1.7 stops a move or copy import after the
+   first track (`TypeError: cannot use a string pattern on a bytes-like object`) and carries
+   nothing under hardlink. `beets-filetote` 1.4.0 works from the `beet` command under move,
+   copy and hardlink, but acts only on `cli_exit`, which an in-process import never sends, so
+   here it carries nothing; called by hand after each run it skips a source folder it has seen
+   before and replays a growing queue. The build: listeners on beets' own `item_moved`,
+   `item_copied`, `item_hardlinked` and `item_reflinked` events
+   (`beets/library/models.py:1059-1096`, 2.15.0) that call `sidecars.move_sidecars` or a copy
+   twin. The sidecar leaves during the event, before beets prunes, so beets removes the
+   download folder itself and no extra tidying is needed (measured), except an album folder
+   picked directly, which stays, empty (beets' own rule). **One trap, measured:**
+   Replace moves the OLD album to Trash inside the import run, and those moves send
+   `item_moved` too, so the listener must be off for that disposal or the old album's lyrics
+   go to Trash with it. Owner decisions it needs: which `.lrc` wins after a Replace, and
+   whether a sidecar is copied or hard-linked when Keep downloads is on (copy leaves the
+   seeding file alone). Not run: the full web import session, cross-filesystem, multi-disc,
+   singletons, reflink.
 7. **Download providers** (owner ruling 2026-09-14, vault `decisions` #51; ~~not started~~ —
    **BUILT on `feat/sources-add-from-folder`**, branch 2, 2026-09-26, except what the bullets
    below still owe). Replaces the saved "Download folders" idea; ~~Add from folder's path is a
@@ -712,7 +730,19 @@ entry carries a dated correction block where the pass changed it._
     - **Zip is not covered by the tar default:** its member names can still move an outside
       file's mtime (open, Low; see *Open bugs / hardening*).
 
-12. **Mark a track instrumental by hand** (owner, 2026-09-24: record now, build later). A track
+12. ~~**Mark a track instrumental by hand**~~ — **BUILT 2026-12-30 in PR #304.**
+    `POST /api/albums/{id}/lyrics/instrumental` sets beets' `lyrics_instrumental` on named
+    tracks, or on every track of the album without lyrics, and takes it back. Both open
+    questions were answered by the owner the same day: a mark writes ONLY that flag, so
+    `lyrics_checked` stays and after an undo a recorded miss is a miss again (*Recheck misses*
+    retries it); and the same control takes the mark back. Unmark stores 0, it does not delete
+    the field: a track without a value of its own reads the album's
+    (`beets/library/models.py:845-856`, 2.15.0). A track that has lyrics is never marked. On
+    the album page the control is a small button in each track's Lyrics cell, and a three-dot
+    menu beside *Fetch missing lyrics* marks every track without lyrics or clears every mark
+    (owner's picks from two mockups). What it leaves open is under Open bugs, "What the
+    instrumental mark leaves open". The original entry:
+    (owner, 2026-09-24: record now, build later). A track
     reads *instrumental* only when LRCLib returns an entry flagged instrumental. A film score LRCLib
     has no entry for reads *none*, and *Recheck misses* cannot change that while LRCLib has none. Measured 2026-09-24: LRCLib returned 0 results for
     four of Tom Howe's *Dog Man* score tracks, while the album's one song returned 11. Engine:
@@ -765,7 +795,7 @@ entry carries a dated correction block where the pass changed it._
       reasons made a restore approximate, the pointer to the server log for a failed or
       unusable record, and that Restore "may still work" on a row with no readable tags.
       The link row's old ending, "Empty all removes only the link", read as if Empty all
-      spared every other row: reworded 2026-12-30 on `fix/cover-format-genius-trash-and-keys` (owner). The other three
+      spared every other row: reworded 2026-12-30 in PR #302 = v0.60.1 (owner). The other three
       stay out, to keep the sentences short.
 
 15. **Release notes owed for the beets 2.15 port** (Dependabot's beets PR, 2026-12-29; the pin is
@@ -811,11 +841,88 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
 
 ## Open bugs / hardening
 
+- **What the instrumental mark leaves open (2026-12-30, PR #304, from the
+  writers and the four standing seats).** Recorded, not built. One operator behind one
+  password is the threat model for all of them.
+  - **Medium, older than the branch, in beets: one failed COMMIT locks the library until a
+    restart.** `beets/dbcore/db.py:954-956` (2.15.0) commits and then releases its lock with
+    no `finally`; when the commit itself raises, the lock is never released and every later
+    library read or write blocks. Measured by the security seat on scratch libraries, on the
+    mark route and on album edit at the commit before this branch: another process holding
+    `library.db` open for a read past beets' timeout, or a database file that cannot grow (a
+    full disk), gives one 500, then every album page and every retry hangs.
+    `GET /api/health` keeps answering 200, so the container healthcheck stays green. No way
+    to trigger it from the web was found. The fix belongs upstream (a `finally`). Do NOT
+    add a library read to `/api/health` to show the hang: that route needs no session and
+    beets waits for this lock with no timeout (`beets/dbcore/db.py:934`), so the stuck lock
+    would then stop sign-in too (measured by the security seat: one health check silences
+    the app). Search words: database is locked, disk I/O error, hangs after 500, health
+    green.
+  - **Low: a 500 after a half-finished write sends no `library:changed`, so the browse list
+    stays stale** until the next change. beets commits a transaction even when its body
+    raised (`beets/dbcore/db.py:937-964`), so earlier tracks keep their mark. Album edit has
+    the same gap. The pattern to copy is Empty Trash, which sends the event before it raises
+    (`backend/app/api/trash.py`). Handle both routes together.
+  - **Low: a mark waits, with no limit and no message, while another request holds the swap
+    lock** (a config Apply, an album edit). Album edit and cover install wait the same way;
+    the album lyrics fetch beside it refuses with a 409 instead.
+  - **Low, owner's call: Clear instrumental marks is not an exact undo and asks nothing.** It
+    clears marks a lyrics fetch set too (the menu says so), and after it *Mark all* marks
+    every track without lyrics, not the ones that were marked before. An exact undo would
+    send the changed track ids back.
+  - **Low: `track_ids` has no length cap.** Bad list items cost about 470 times their size in
+    memory while pydantic refuses them (measured on small inputs). Only the signed-in
+    operator can send them, and album edit's list is costlier. Fix shape if wanted:
+    `Field(max_length=...)` on both models.
+  - **Low, hard to reach: with the flag only on the ALBUM row, a mark changes nothing.** The
+    page reads the flag through beets, which falls back to the album; the coverage and Browse
+    SQL read only the track's own row, so they show no mark and `changed` is 0. A plain album
+    store copies the flag to every track, so this needs `inherit=False` or a track added
+    later. The three readers disagreed about it before this branch.
+  - **Low, older: whitespace-only lyrics count as lyrics on the album page, in coverage and
+    for the mark, but not in Browse.** Such a track cannot be marked and keeps its album at
+    Partial in Browse. Unpinned by a test: the mark's own check with a lyric of one line break.
+  - **Low: no test pins that the mark reads the library handle AFTER it holds the swap
+    lock.** The code is right today (measured: a mark that waited behind a swapped handle
+    wrote to the new library).
+  - **Low, read from beets' source, not run: `beet lyrics` by hand, or beets' own lyrics step
+    during an import, does not look at the flag**, so it can search a hand-marked track and
+    replace the mark with what it finds. A re-import should keep the mark: beets copies a
+    track's flexible fields to the re-imported row (`beets/importer/tasks.py:801`).
+  - **Low: nothing on the row shows that a mark is being sent.** The route writes one
+    database field, so the wait is normally short; while it lasts every mark item on the page
+    is greyed. If it ever feels slow, swap the caret for the existing `Spinner`.
+  - **Low: the "More lyrics actions" tooltip opens after every pick from that menu**, because
+    the menu hands focus back to its button. Measured at 375 px: it sits above the button and
+    does not cover the count. *Add to playlist* has the same pattern, so this is app-wide.
+  - **Low, cosmetic, for the owner's eye: on the wide table the dash in the Lyrics cell sits
+    about 10 px left of the column's centre** (the button is centred, not the dash), so it no
+    longer lines up with the lyrics glyph of other rows. The track button has no tooltip;
+    its menu says what it does.
+  - **Low, NARROWED 2026-12-30, read, not run: a mark whose answer equals the album already
+    on screen leaves its focus target set** (for example the second click of a double-click
+    on a menu item). The repair now moves focus only when that cell's menu button is gone,
+    so what stays is one case: a later refetch gives that same track lyrics while nothing
+    has focus, and focus moves to its Lyrics cell. A refused mark clears the target;
+    clearing it on success too would run before the render and break the wanted focus
+    repair.
+  - **Info, read, not run, older than the branch: the playlist page and the bank review page
+    have no `key` on their record view**, the shape the album page just lost
+    (`PlaylistDetailPage.tsx`, `BankReviewPage.tsx`; `usePlaylists.ts` and `useBank.ts` write
+    an answer under the id of the latest render). The result would be a wrong page, not a
+    wrong write, and it takes a jump in browser history during a request. Fix shape:
+    `key={data.id}` on both, with a test that fails without it.
+  - **Low, read, not reproduced: album edit refetches the album after EVERY failure**, so a
+    failed edit followed by a failed refetch replaces the page with the load error. The mark
+    refetches only after its 500.
+  - **Nit, older: the comment at `frontend/src/styles.css:228` says `ring/50`; the utility
+    is `/70`.**
+
 - **What the beets 2.15 port leaves open (2026-12-29, from the writer and the two standing
   seats).** The port followed beets and added no mechanism; these are recorded, not built.
   One operator behind one password is the threat model for all of them.
   - ~~**Medium: with `fetchart.cover_format` set, the same fetch rewrites your own image.**~~
-    **CLOSED 2026-12-30 on `fix/cover-format-genius-trash-and-keys`** (owner: fix it). The throwaway plugin's
+    **CLOSED 2026-12-30 in PR #302 = v0.60.1** (owner: fix it). The throwaway plugin's
     `cover_format` is cleared on the instance (`_make_fetchart_plugin`), so the user's setting
     is never written; a fetched cover keeps its own format, and README says so. Measured by
     the security seat: 20,480 preview fetches on each image backend, over every combination
@@ -862,7 +969,7 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     (`beetsplug/fetchart.py`, `_logged_get`). A real limit is a new mechanism. Reach: the
     operator's own Fetch press against an art source that answers with such a body.
   - **Low, beets 2.15.0's bug: a refused Genius token raises `KeyError: 'meta'`. The album
-    job half is CLOSED 2026-12-30 on `fix/cover-format-genius-trash-and-keys`; the import half is open.**
+    job half is CLOSED 2026-12-30 in PR #302 = v0.60.1; the import half is open.**
     `_try_backend` now also catches `KeyError` and `TypeError` and the track reads
     `fetch_failed` (tested through the real job with beets' own Genius class and a faked
     401, five bodies). What stays:
@@ -1760,16 +1867,28 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   scratch server: 16 px each side at 320, 375 and 415, 384 px wide from 416; the button level
   with "View"; reload, second tab and a new run. The stored list is unbounded on purpose (about
   45 bytes a press). Not measured: a real phone's double tap, private mode, a full quota.
-- **Low: after a dismiss, keyboard focus drops to the page body** (measured 2026-12-30; older
+- ~~**Low: after a dismiss, keyboard focus drops to the page body**~~ — **CLOSED 2026-12-30 on
+  PR #304.** The popover itself takes focus before the row leaves, and
+  again inside the double-click guard (the second press of a double-click had already focused
+  the button that moved up). It also opens with focus on itself and is named "Activity".
+  Measured in the built-in browser pane: after a double-click on a middle row, Enter
+  dismisses nothing. The original entry: (measured 2026-12-30; older
   than the branch for failed rows, routine now). The pressed button leaves with its row and the
   popover is non-modal, so Radix restores nothing
   (`@radix-ui/react-focus-scope/dist/index.mjs:66-68`). Fix shape: move focus to the popover
   itself, NOT to the next row's button (a held Enter would then clear every row).
   `<Popover modal>` would make the page inert while open: **the owner declined it,
-  2026-12-30 ("leave it"), so the popover stays non-modal** and this stays a Low. Search words:
+  2026-12-30 ("leave it"), so the popover stays non-modal**. Search words:
   dismiss, focus lost, ActivityPopover.
-- **Low: a double-click on the popover's BOTTOM dismiss button lands its second click on the
-  page.** The row leaves, the popover shrinks, and the second click falls outside it: the
+- **Low, NARROWED 2026-12-30 in PR #304: a double-click on the
+  popover's BOTTOM dismiss button no longer reaches the page; a second press more than one
+  second later still does.** A pointer dismiss now holds the popover's height for one second
+  (`Element.animate`, no timer or state of ours), so the second click lands on the popover's
+  own empty space. Measured in the built-in browser pane with a real double-click: one row
+  gone, popover open, same page. What stays: a slow second press in the same spot after that
+  second closes the popover and presses what is under it; the double-click also selects a
+  word in the popover, as a double-click does anywhere; a touch double-tap was not tested.
+  The original entry: The row leaves, the popover shrinks, and the second click falls outside it: the
   popover closes and whatever sits under the pointer gets a click. Measured 2026-12-30 in the
   built-in browser pane: it hit a heading on the album page, so nothing happened; a button
   there would be pressed. Before this branch the footer line sat under the last row and took
@@ -1781,7 +1900,11 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   Money" takes two lines there where the stacked list one step narrower gives it one.
   Measured 2026-12-30. One threshold is decisions #125; narrower fixed columns would be the
   smaller change.
-- **Low: failed rows are not listed first in the popover.** The double-click guard covers the
+- ~~**Low: failed rows are not listed first in the popover.**~~ — **CLOSED 2026-12-30 on
+  PR #304**: `useActivity` lists failed rows first, for the popover and
+  the dashboard glance alike. **What stays, a Low:** a slow second press on the same spot
+  can still dismiss the row that moved up, and with failures grouped first that row is more
+  often another failure. The original entry: The double-click guard covers the
   measured case; a slow second press in the same spot can still dismiss the row that moved up,
   and that row can be a failure. `LibraryDashboard.tsx` already sorts failed first. Also from
   the guard: fast repeated clicks on one spot do nothing after the first, on a dismiss
@@ -1800,7 +1923,7 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   and the import worker's crash arm (`backend/app/import_jobs/runner.py`). The first is a
   dismissable failed row whose sentence repeats on the next run; the second has no failed row.
 - ~~**Low: a mistyped artist-image key is printed whole in the log.**~~ **CLOSED 2026-12-30
-  on `fix/cover-format-genius-trash-and-keys` for whitespace at either END of the key.** The four `artist_image_*`
+  in PR #302 = v0.60.1 for whitespace at either END of the key.** The four `artist_image_*`
   settings are trimmed with `AfterValidator(str.strip)`. NOT with
   `StringConstraints(strip_whitespace=True)`, the fix shape first recorded here: that also
   refuses non-UTF-8 text, so a key with such a byte stopped the app at import and printed the
@@ -1819,7 +1942,7 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   Related and not fixed by trimming: a key pasted with curly quotes or a zero-width space
   crashes the whole artist-art job, naming only the odd character.
 - ~~**Low: one crafted artist-ID tag ends the whole artist-art job.**~~ **CLOSED 2026-12-30
-  on `fix/cover-format-genius-trash-and-keys`**: `get_artist_mbid` returns `str(uuid.UUID(raw))`. Measured by the
+  in PR #302 = v0.60.1**: `get_artist_mbid` returns `str(uuid.UUID(raw))`. Measured by the
   security seat: nine crafted tags, each run reaching both artists with standard ids in every
   URL; 7 million random strings, every accepted one in standard form. No caller stores or
   compares the id. A crafted 31-digit tag now becomes a valid but wrong id: no image, or
@@ -1845,8 +1968,8 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
 - **Low: Review's sweep recap reads and writes `localStorage` unguarded** (`ReviewPage.tsx`,
   `SweepRecap`). In a browser that blocks site storage the read throws while rendering; the
   other `localStorage` users guard it. Found by reading, not reproduced.
-- **Low, cosmetic: the dismiss button has no tooltip** (the file's own note says tooltip equals
-  label), **touch sizes are 24 px (dismiss) and 32 px (Add to playlist)**, both at decision
+- **Low, cosmetic:** ~~the dismiss button has no tooltip~~ (it has one since 2026-12-30,
+  PR #304, equal to its label); **touch sizes are 24 px (dismiss) and 32 px (Add to playlist)**, both at decision
   #40's bar and under 44 px, **and four test-only class strings ship in the built CSS**
   (`AlbumDetailPage.test.tsx` builds `col-[2/-1]`, `col-start-5`,
   `grid-cols-[auto_auto_auto_auto_1fr]` and `grid-cols-subgrid` as bare utilities, which
@@ -6342,8 +6465,17 @@ Added by the 2026-08-28 sweeps:
 
 ## Recently shipped
 
+- **Mark a track instrumental by hand, and four activity-popover fixes (PR #304,
+  2026-12-30).** Next up 12 is built: a button in each track's Lyrics cell and a menu beside
+  *Fetch missing lyrics* set and clear beets' own `lyrics_instrumental` flag, in the library
+  database only. The popover keeps focus after a dismiss, holds its height for a second so a
+  double-click on the bottom row stays inside it, lists failed rows first and names its
+  dismiss button. On a phone the track button is the caret alone, without the dash (owner's
+  choice, 2026-12-30). What both leave open is under Open bugs. The `.lrc` plugins were evaluated
+  on the way (Next up 6): build, not adopt.
+
 - **A cover fetch keeps your own image under `cover_format`, a refused Genius key reads as a
-  failed fetch, and three small fixes (`fix/cover-format-genius-trash-and-keys`, 2026-12-30).** Owner's picks from the
+  failed fetch, and three small fixes (PR #302 = v0.60.1, 2026-12-30).** Owner's picks from the
   parked list. Closed under Open bugs with their measurements: the `cover_format` rewrite
   (Medium), the album-job half of the Genius `KeyError`, the mistyped artist-image key (ends
   of the key) and the crafted artist-ID tag. The Trash link row now ends "Empty all removes
