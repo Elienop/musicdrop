@@ -38,7 +38,7 @@ beets and MusicDrop are co-located on the same host: beets' library (`library.db
 
 - **Browse** — artist → albums → tracklist, with cover art, lyrics, and a release's missing tracks.
 - **Search** across the library.
-- **Cover art** — fetch + replace. A cover you fetch keeps the format it came in; beets' `fetchart.cover_format` still applies to covers fetched during an import.
+- **Cover art** — fetch + replace. A cover you fetch keeps the format it came in; beets' `fetchart.cover_format` still applies during an import, to a cover it fetches or finds in the folder.
 - **Artist images** — portraits resolve automatically from the configured sources (fanart.tv → Spotify → Deezer, first verified match wins; Deezer needs no key) and are written into the library for Plex. To change one, open an artist and use the image action: pick a source, **Fetch**, and **Use this image** to keep it — or upload a file / paste a URL. **Reset to auto** asks first, then forgets both your pick and the cached automatic image, so the artist is looked up again from scratch; an image you uploaded or pasted moves to the Trash rather than being deleted, into an entry named after the artist, and if the Trash cannot be used the reset stops — check the Trash before retrying, because a move that failed part-way left the image there. An artist whose portrait isn't cached yet shows their initials while it resolves in the background; it appears without a reload when it lands.
 - **Artist art for Plex** — turn the **Settings → Artist art for Plex** toggle on and MusicDrop
   writes `artist-poster.*` and `artist-background.*` into each of an artist's folders, the names

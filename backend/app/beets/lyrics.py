@@ -3,8 +3,8 @@
 All beets lyrics access lives here (CLAUDE.md rule 3). We construct beets'
 ``LyricsPlugin`` with ``auto=False`` (so it does NOT register an import stage —
 mirrors ``cover._make_fetchart_plugin``) and call the resolved backends DIRECTLY
-rather than ``plugin.get_lyrics`` so we can tell a network ``fetch_failed`` apart
-from a real ``not_found`` (``get_lyrics`` wraps each call in ``handle_request``,
+rather than ``plugin.get_lyrics`` so we can tell a ``fetch_failed`` (a network
+error, or a reply the backend could not read) apart from a real ``not_found`` (``get_lyrics`` wraps each call in ``handle_request``,
 which swallows both to None — the same gotcha as ``completeness`` and
 ``metadata_plugins.album_for_id``). LRCLib is the default keyless source; we
 store plain lyrics into ``item.lyrics`` + flex fields, write the file tag
@@ -700,7 +700,8 @@ def fetch_item_lyrics(
     carries a ``lyrics_checked`` flag and is skipped (``skipped_checked``) on bulk
     runs unless ``recheck_misses``/``force`` — so obscure tracks aren't
     re-searched every backfill. A clean ``not_found`` sets the flag; a network
-    error stays ``fetch_failed`` (transient) and is NOT marked. A track already
+    error, or a reply the backend could not read, stays ``fetch_failed``
+    (transient) and is NOT marked. A track already
     flagged instrumental is skipped by EVERY sweep (``recheck_misses`` included)
     — an instrumental is an answer, not a miss; only ``force`` re-searches one.
 

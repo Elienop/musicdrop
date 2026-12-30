@@ -9,8 +9,9 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # artist-image cache lands in the gitignored repo-root data/, not backend/data/.
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
-# Trimmed because the HTTP library quotes a header value it refuses: a stray line
-# break in a pasted key would print the whole key in the log.
+# Trimmed at both ends because the HTTP library quotes a header value it refuses:
+# a stray space or line break around a pasted key would print the whole key in the
+# log. One INSIDE the key is not removed and still does.
 _Credential = Annotated[str, StringConstraints(strip_whitespace=True)]
 
 
