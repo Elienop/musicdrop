@@ -149,9 +149,10 @@ def beets_read_failures(cfg: confuse.Configuration) -> list[ReadFailure]:
       because it changes ``sys.path``, ``beetsplug.__path__`` and the global
       config); ``:204-206`` (``_verify_config``, sent on ``pluginload``), asked
       of every enabled plugin; ``:273`` (``verbose``, read by every plugin
-      listener); ``app/beets/setup.py:278-279``; ``beets/library/library.py:104``
-      and ``:80-87``; ``beets/dbcore/db.py:1061`` (on a migration).
-    * import: MusicDrop's pre-check (``app/beets/import_session.py:2510-2511``);
+      listener, MusicDrop's own in ``app/beets/import_sidecars.py`` included);
+      ``app/beets/setup.py:278-279``; ``beets/library/library.py:104`` and
+      ``:80-87``; ``beets/dbcore/db.py:1061`` (on a migration).
+    * import: MusicDrop's pre-check (``app/beets/import_session.py:2546-2547``);
       ``beets/importer/stages.py:380``; ``beets/importer/tasks.py:499-501,1453``;
       ``beets/importer/session.py:109-112,140,179-181``; and
       ``beets/autotag/match.py:285,288`` for the two thresholds MusicDrop limits.
@@ -194,8 +195,8 @@ def beets_read_failures(cfg: confuse.Configuration) -> list[ReadFailure]:
     for name in enabled:
         if not _is_list_section(cfg[name]):
             read((name,), partial(cfg[name].__contains__, "source_weight"))
-    if enabled:
-        read(("verbose",), lambda: cfg["verbose"].get(int))
+    # With no plugin enabled too: MusicDrop's own listener makes beets read it.
+    read(("verbose",), lambda: cfg["verbose"].get(int))
     read(("library",), lambda: cfg["library"].as_filename())
     read(("directory",), lambda: cfg["directory"].as_filename())
     read(("timeout",), lambda: cfg["timeout"].as_number())

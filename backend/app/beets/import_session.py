@@ -1257,18 +1257,22 @@ class WebImportSession(ImportSession):
                 else:
                     raise _ReplaceStateChanged(f"album {album_id} answered {state} at disposal")
                 self._hook_replaced_album_ids.add(album_id)
-            # Another album's track can sit on the same stem, and its lyrics are
-            # not this Replace's to take (the rule Delete follows). After the
-            # loop: a row this Replace also drops claims nothing.
-            if moved_audio:
-                claimed = _stems_in_use(lib, {os.path.dirname(old) for old, _ in moved_audio})
-                self._sidecars.album_replaced(
-                    [pair for pair in moved_audio if sidecar_base(pair[0]) not in claimed]
-                )
+            self._free_replaced_sidecar_names(moved_audio)
         except Exception:
             logger.exception("import replace: disposing of a library copy failed")
             return _replace_partial_note(moved, len(states))
         return None
+
+    def _free_replaced_sidecar_names(self, moved_audio: list[tuple[str, str]]) -> None:
+        """Let the new download's lyrics take the names of the tracks just moved to Trash."""
+        # Another album's track can sit on the same stem, and its lyrics are
+        # not this Replace's to take (the rule Delete follows). Called after the
+        # loop: a row this Replace also drops claims nothing.
+        if moved_audio:
+            claimed = _stems_in_use(self.lib, {os.path.dirname(old) for old, _ in moved_audio})
+            self._sidecars.album_replaced(
+                [pair for pair in moved_audio if sidecar_base(pair[0]) not in claimed]
+            )
 
     # ----- import-gate guard: typographic-variant duplicates -----
 

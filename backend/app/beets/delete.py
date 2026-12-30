@@ -447,7 +447,7 @@ def _stems_in_use(lib: Library, directories: set[str]) -> set[str]:
     """The sidecar stems the REMAINING item rows in ``directories`` occupy.
 
     Import Replace asks the same of the albums it moved to Trash
-    (``import_session._dispose_duplicates_now``).
+    (``import_session._free_replaced_sidecar_names``).
 
     Stems compared whole, not as a prefix: ``01 T1.1.mp3`` — beets' own collision
     divert — and ``01 T1.5 (remix).mp3`` both start with ``01 T1.`` and neither

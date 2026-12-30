@@ -386,6 +386,8 @@ def test_a_replaced_name_is_given_up_once(tmp_path: Path, had_lyrics: bool) -> N
 
     The old album having no lyrics is the sharp half: its place in Trash is free,
     so nothing but the pop keeps the first track's new lyrics out of it.
+
+    Again with ``x.lrc`` itself a track: not carried, and it uses the name up too.
     """
     for folder in ("lib", "trash", "dl"):
         (tmp_path / folder).mkdir()
@@ -393,16 +395,20 @@ def test_a_replaced_name_is_given_up_once(tmp_path: Path, had_lyrics: bool) -> N
         (tmp_path / "lib" / "01 A.lrc").write_text("old")
     (tmp_path / "dl" / "x.lrc").write_text("first")
     (tmp_path / "dl" / "y.lrc").write_text("second")
-    carrier = ImportSidecars()
-    carrier.album_replaced([(str(tmp_path / "lib/01 A.flac"), str(tmp_path / "trash/01 A.flac"))])
+    pair = (str(tmp_path / "lib/01 A.flac"), str(tmp_path / "trash/01 A.flac"))
+    for tracks in (set[bytes](), {os.fsencode(tmp_path / "dl/x.lrc")}):
+        carrier = ImportSidecars(tracks)
+        carrier.album_replaced([pair])
 
-    for source, landed in (("dl/x.flac", "lib/01 A.flac"), ("dl/y.mp3", "lib/01 A.mp3")):
-        carrier.carry(
-            os.fsencode(tmp_path / source), os.fsencode(tmp_path / landed), sidecars.copy_sidecar
-        )
+        for source, landed in (("dl/x.flac", "lib/01 A.flac"), ("dl/y.mp3", "lib/01 A.mp3")):
+            carrier.carry(
+                os.fsencode(tmp_path / source),
+                os.fsencode(tmp_path / landed),
+                sidecars.copy_sidecar,
+            )
 
-    assert (tmp_path / "lib/01 A.lrc").read_text() == "first"
-    assert _files(tmp_path / "trash") == (["01 A.lrc"] if had_lyrics else [])
+        assert (tmp_path / "lib/01 A.lrc").read_text() == "first"
+        assert _files(tmp_path / "trash") == (["01 A.lrc"] if had_lyrics else [])
 
 
 def test_a_replace_whose_new_lyrics_cannot_be_written_puts_the_old_ones_back(
@@ -661,39 +667,85 @@ def test_a_share_that_takes_no_date_or_mode_still_gets_the_file(
     assert _sidecar_log(caplog) == []
 
 
-@pytest.mark.parametrize("really_gone", [False, True])
-def test_a_source_that_will_not_unlink_is_the_only_copy_left(
+def _unlink_answers(
+    monkeypatch: pytest.MonkeyPatch, path: Path, code: int, *, removes: bool
+) -> None:
+    """Deleting ``path`` answers ``code``; with ``removes`` the file goes all the same."""
+    real_unlink = os.unlink
+
+    def unlink(name: str) -> None:
+        if name != str(path):
+            real_unlink(name)
+            return
+        if removes:
+            real_unlink(name)
+        raise OSError(code, os.strerror(code), name)
+
+    monkeypatch.setattr("app.beets.sidecars.os.unlink", unlink)
+
+
+@pytest.mark.parametrize(
+    ("code", "removes", "moved"),
+    [(errno.EACCES, False, False), (errno.EIO, True, False), (errno.ENOENT, True, True)],
+    ids=["refused", "removed-but-answers-an-error", "already-gone"],
+)
+def test_a_finished_copy_is_never_taken_back(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
-    really_gone: bool,
+    code: int,
+    removes: bool,
+    moved: bool,
 ) -> None:
-    """Refused, the copy is taken back. Already gone, the copy is all there is: kept."""
+    """A failed delete does not say the source is still there: a share can lose its answer."""
     src, dst = tmp_path / "dl/01 A.lrc", tmp_path / "02 B.lrc"
     src.parent.mkdir()
     src.write_text("whole")
     _two_filesystems(monkeypatch, src.parent)
-    real_unlink = os.unlink
-
-    def unlink(path: str) -> None:
-        if path != str(src):
-            real_unlink(path)
-        elif really_gone:
-            real_unlink(path)
-            raise FileNotFoundError(errno.ENOENT, "No such file or directory", path)
-        else:
-            raise PermissionError(errno.EACCES, "Permission denied", path)
-
-    monkeypatch.setattr("app.beets.sidecars.os.unlink", unlink)
+    _unlink_answers(monkeypatch, src, code, removes=removes)
     with caplog.at_level(logging.WARNING, logger="app.beets"):
-        assert sidecars.move_sidecar(str(src), str(dst)) is really_gone
+        assert sidecars.move_sidecar(str(src), str(dst)) is moved
 
-    kept, missing = (dst, src) if really_gone else (src, dst)
-    assert kept.read_text() == "whole"
-    assert not missing.exists()
+    assert dst.read_text() == "whole"
+    assert src.exists() is not removes
     assert [line.split(":")[0] for line in _sidecar_log(caplog)] == (
-        [] if really_gone else ["lyric sidecar move failed"]
+        [] if moved else ["lyric sidecar move failed"]
     )
+
+
+@pytest.mark.parametrize("removes", [False, True])
+def test_a_replace_keeps_the_new_lyrics_whose_source_will_not_go(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    removes: bool,
+) -> None:
+    """The new file is in place, so the old one stays in Trash and the log says so."""
+    for folder in ("lib", "trash", "dl"):
+        (tmp_path / folder).mkdir()
+    lyrics, in_trash = tmp_path / "lib/01 A.lrc", tmp_path / "trash/01 A.lrc"
+    new = tmp_path / "dl/x.lrc"
+    lyrics.write_text("old")
+    new.write_text("new")
+    carrier = ImportSidecars()
+    carrier.album_replaced([(str(tmp_path / "lib/01 A.flac"), str(tmp_path / "trash/01 A.flac"))])
+    _two_filesystems(monkeypatch, tmp_path / "dl")
+    _unlink_answers(monkeypatch, new, errno.EIO, removes=removes)
+
+    with caplog.at_level(logging.WARNING, logger="app.beets"):
+        carrier.carry(
+            os.fsencode(tmp_path / "dl/x.flac"),
+            os.fsencode(tmp_path / "lib/01 A.flac"),
+            sidecars.move_sidecar,
+        )
+
+    assert (lyrics.read_text(), in_trash.read_text()) == ("new", "old")
+    assert new.exists() is not removes
+    assert _sidecar_log(caplog) == [
+        f"lyric sidecar move failed: {str(new)!r} -> {str(lyrics)!r}",
+        f"lyric sidecar kept, destination exists: {str(in_trash)!r} -> {str(lyrics)!r}",
+        f"lyric sidecar replaced, moved to Trash: {str(lyrics)!r} -> {str(in_trash)!r}",
+    ]
 
 
 # --- what the log is told ------------------------------------------------------

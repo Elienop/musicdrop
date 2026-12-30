@@ -65,7 +65,8 @@ class ImportSidecars:
         A file already at the name wins, except the replaced album's own: the new
         download's lyrics take its place and it joins its track in Trash. It
         comes back if the new one then cannot be written: a failed ``place``
-        leaves no part of a file at the name.
+        leaves the name free. A new file whose source would not go is in place,
+        so then the old one stays in Trash.
         """
         for src, dst in sidecar_moves(source, destination):
             # Popped whatever happens: after this track the name holds what THIS

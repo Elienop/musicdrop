@@ -402,10 +402,10 @@ def write_lyric_sidecar(item: Any, lyrics: Lyrics, *, root: Path) -> str | None:
     :func:`app.beets.sidecars.move_sidecars` already states ("keeping one
     recoverable beats silently destroying either"). Three consequences worth
     naming: a plain result never REPLACES a synced ``.lrc`` (no downgrade), it is
-    not written BESIDE one either (no coexistence — nothing in this repo
-    establishes what Plex prefers when both are present, so the case is never
-    created), and a same-extension atomic rewrite is refused too, an atomic
-    replace being destruction all the same.
+    not written BESIDE one either (which of the two Plex shows: could not
+    confirm, so this writer never makes the pair; an import can bring one in),
+    and a same-extension atomic rewrite is refused too, an atomic replace being
+    destruction all the same.
 
     The single exception is content-proven and points the other way: when EVERY
     existing sidecar is an "[Instrumental]" marker

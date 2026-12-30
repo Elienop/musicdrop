@@ -2,14 +2,14 @@
 """The lyric-sidecar naming contract, and carrying sidecars when audio moves.
 
 MusicDrop writes Plex-readable lyric sidecars NEXT TO the audio file, named after
-the audio file's stem (``01 Song.flac`` -> ``01 Song.lrc``). Four features
+the audio file's stem (``01 Song.flac`` -> ``01 Song.lrc``). Several features
 depend on that rule — :mod:`app.beets.lyrics` writes and removes them,
-:mod:`app.beets.reorganize` and :mod:`app.beets.delete` carry them when beets
-moves the audio, :mod:`app.beets.import_sidecars` brings them in with an import
-— so the extension pair, the stem derivation and the carry live HERE. The failure
-mode of a second copy is silent data loss: beets moves audio + album art only, so
-a sidecar left behind sits in a now audio-empty folder that the post-reorganize
-orphan sweep moves to Trash.
+:mod:`app.beets.reorganize`, :mod:`app.beets.edit` and :mod:`app.beets.delete`
+carry them when beets moves the audio, :mod:`app.beets.import_sidecars` brings
+them in with an import — so the extension pair, the stem derivation and the
+carry live HERE. The failure mode of a second copy is silent data loss: beets
+moves audio + album art only, so a sidecar left behind sits in a now audio-empty
+folder that the post-reorganize orphan sweep moves to Trash.
 
 :func:`carry_sidecars` lives here rather than in ``reorganize`` so that
 ``delete`` does not import it: this module stays a leaf in the APP graph (it
@@ -31,7 +31,8 @@ from beets.util import prune_dirs
 
 _log = logging.getLogger(__name__)
 
-#: Timestamped lyrics (LRCLib synced) — what Plex prefers.
+#: Timestamped lyrics (LRCLib synced). Which of the two Plex shows when both are
+#: beside a track: could not confirm.
 SYNCED_EXT = ".lrc"
 #: Plain lyrics, timestamps stripped.
 PLAIN_EXT = ".txt"
@@ -106,6 +107,9 @@ def move_sidecar(src: str, dst: str) -> bool:
 def _move_across(src: str, dst: str) -> bool:
     """:func:`move_sidecar` onto another filesystem: whole at ``dst``, or not there.
 
+    Two exceptions leave a part at ``dst``: a process killed inside the copy, and
+    a failed copy whose part cannot be removed. ``src`` is whole in both.
+
     Neither library move does this. ``shutil.move`` writes straight onto ``dst``
     and leaves the part it wrote when the disk fills up; beets' ``util.move``
     leaves that part under a temporary name instead
@@ -117,13 +121,11 @@ def _move_across(src: str, dst: str) -> bool:
     # refuses is no failed move (beets ignores it too, ``:534-538``).
     with contextlib.suppress(OSError):
         shutil.copystat(src, dst)
-    try:
+    # A source that will not go leaves two copies. ``dst`` is never taken back: a
+    # share can carry out a delete and lose its answer, and then it is the only one
+    # (beets and ``shutil.move`` keep it too, ``:542-549``).
+    with contextlib.suppress(FileNotFoundError):
         os.unlink(src)
-    except FileNotFoundError:
-        pass  # gone already, so ``dst`` is the only copy: keep it
-    except OSError:
-        os.unlink(dst)
-        raise
     return True
 
 
@@ -165,7 +167,7 @@ def copy_sidecar(src: str, dst: str) -> bool:
 
 def move_sidecars(old_audio: str | bytes | None, new_audio: str | bytes | None) -> list[str]:
     """Carry a track's lyric sidecars from beside ``old_audio`` to beside
-    ``new_audio``; return the destination paths written.
+    ``new_audio``; return the destinations of the moves that finished.
 
     Best-effort and never raises. The audio file has ALREADY moved by the time
     this runs, so no sidecar problem may rewrite that outcome — every skip and
