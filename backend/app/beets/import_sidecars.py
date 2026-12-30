@@ -4,7 +4,8 @@ beets imports audio only, so the ``.lrc``/``.txt`` beside a download stayed
 behind, and under a move that one file kept the emptied folder alive. beets sends
 an event right after each file operation, with both paths
 (``beets/library/models.py:1059-1096``); the listeners here carry the sidecars on
-it. Before beets prunes, so beets then removes the download folder itself.
+it. Before beets prunes, so beets then removes the emptied album folder itself
+(never the folder it was pointed at: one picked directly stays, empty).
 
 The listeners act only inside :func:`carrying`. Reorganize, tag edit and the
 Trash moves send the same events and have their own answer
@@ -14,7 +15,8 @@ Trash moves send the same events and have their own answer
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Iterator
+import os
+from collections.abc import Callable, Collection, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import TYPE_CHECKING
@@ -30,15 +32,26 @@ _log = logging.getLogger(__name__)
 
 
 class ImportSidecars:
-    """One import run's sidecar carry, and the names a Replace gave up."""
+    """One import run's sidecar carry, and the names a Replace gave up.
 
-    def __init__(self) -> None:
+    ``tracks`` is the run's own live record of the files beets reads as audio.
+    beets goes by content, so a track can be named ``.lrc``.
+    """
+
+    def __init__(self, tracks: Collection[bytes] = frozenset()) -> None:
+        self._tracks = tracks
         # The replaced album's sidecar names, each with the name beside the same
-        # track in Trash. Only ever about the album beets is placing now.
+        # track in Trash. Only ever about the album chosen last.
         self._given_up: dict[str, str] = {}
 
     def next_album(self) -> None:
-        """Forget the last album's Replace: its names are not the next one's to take."""
+        """Forget the last album's Replace: its names are not the next one's to take.
+
+        Called as an album is CHOSEN, which is after the previous one was placed,
+        except under ``import.group_albums``: beets then chooses every album of a
+        folder before it places any (``beets/util/pipeline.py:560-570``), so all
+        but the last lose their names here and keep the replaced album's lyrics.
+        """
         self._given_up.clear()
 
     def album_replaced(self, moved_audio: list[tuple[str, str]]) -> None:
@@ -51,16 +64,19 @@ class ImportSidecars:
 
         A file already at the name wins, except the replaced album's own: the new
         download's lyrics take its place and it joins its track in Trash. It
-        comes back if the new one then cannot be written.
+        comes back if the new one then cannot be written: a failed ``place``
+        leaves no part of a file at the name.
         """
         for src, dst in sidecar_moves(source, destination):
             # Popped whatever happens: after this track the name holds what THIS
             # import put there, or was kept.
             in_trash = self._given_up.pop(dst, None)
+            if os.fsencode(src) in self._tracks:
+                continue
             if in_trash is None or not is_sidecar(src) or not move_sidecar(dst, in_trash):
                 place(src, dst)
-            elif not place(src, dst):
-                move_sidecar(in_trash, dst)
+            elif place(src, dst) or not move_sidecar(in_trash, dst):
+                _log.warning("lyric sidecar replaced, moved to Trash: %r -> %r", dst, in_trash)
 
 
 _running: ContextVar[ImportSidecars | None] = ContextVar("import_sidecars", default=None)

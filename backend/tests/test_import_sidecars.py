@@ -11,13 +11,18 @@ from __future__ import annotations
 import errno
 import logging
 import os
+import resource
+import shutil
 import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from beets import config
 from beets.autotag.match import Recommendation as BeetsRec
+from beets.library import Item
 from beets.plugins import BeetsPlugin
 from beets.util import FilesystemError
 
@@ -95,6 +100,33 @@ def _files(root: Path) -> list[str]:
     return sorted(str(p.relative_to(root)) for p in root.rglob("*") if not p.is_dir())
 
 
+def _sidecar_log(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [m for r in caplog.records if "lyric sidecar" in (m := r.getMessage())]
+
+
+def _two_filesystems(monkeypatch: pytest.MonkeyPatch, one: Path) -> None:
+    """A rename into or out of ``one`` answers what the kernel says between two mounts."""
+    real_rename = os.rename
+
+    def rename(src: str, dst: str, **kwargs: int | None) -> None:
+        if Path(src).is_relative_to(one) != Path(dst).is_relative_to(one):
+            raise OSError(errno.EXDEV, "Invalid cross-device link", src, None, dst)
+        real_rename(src, dst, **kwargs)
+
+    monkeypatch.setattr(os, "rename", rename)
+
+
+@contextmanager
+def _no_file_over(size: int) -> Iterator[None]:
+    """The kernel stops every write at ``size``, whichever way a file is copied."""
+    soft, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
+    resource.setrlimit(resource.RLIMIT_FSIZE, (size, hard))
+    try:
+        yield
+    finally:
+        resource.setrlimit(resource.RLIMIT_FSIZE, (soft, hard))
+
+
 @pytest.fixture(autouse=True)
 def _strong_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
     _install_lookup(monkeypatch, BeetsRec.strong)
@@ -163,6 +195,34 @@ def test_an_import_that_keeps_the_download_copies_the_lyrics(
     assert landed.stat().st_nlink == 1
 
 
+@pytest.mark.parametrize("operation", ["move", "hardlink"])
+def test_tracks_without_lyrics_are_imported_without_a_word(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, operation: str
+) -> None:
+    lib = _library(tmp_path, operation)
+    with caplog.at_level(logging.WARNING, logger="app.beets"):
+        _run(lib, _source_folder(tmp_path))
+
+    assert len(_files(tmp_path / "music" / _FILED)) == 2
+    assert _sidecar_log(caplog) == []
+
+
+@pytest.mark.parametrize("operation", ["move", "hardlink"])
+def test_a_track_named_like_lyrics_is_filed_as_a_track(tmp_path: Path, operation: str) -> None:
+    """beets reads audio by content: a FLAC named ``01 Track 1.lrc`` is track 2."""
+    lib = _library(tmp_path, operation)
+    source = _source_folder(tmp_path)
+    (source / "02 Track 2.flac").rename(source / "01 Track 1.lrc")
+
+    _run(lib, source)
+
+    filed = tmp_path / "music" / _FILED
+    with lib.music_dir_context():
+        rows = {i.track: Path(os.fsdecode(i.filepath)).name for i in lib.items()}
+    assert rows == {1: "01 Airbag 1.flac", 2: "02 Airbag 2.lrc"}
+    assert _files(filed) == ["01 Airbag 1.flac", "02 Airbag 2.lrc"]
+
+
 # --- only during an import -----------------------------------------------------
 
 
@@ -207,7 +267,7 @@ def test_a_run_that_raises_half_way_stops_carrying(
 
 @pytest.mark.parametrize("operation", ["move", "hardlink"])
 def test_after_a_replace_the_new_downloads_lyrics_win_track_by_track(
-    tmp_path: Path, operation: str
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, operation: str
 ) -> None:
     lib = _library(tmp_path, operation)
     old = _source_folder(tmp_path, "old")
@@ -219,7 +279,8 @@ def test_after_a_replace_the_new_downloads_lyrics_win_track_by_track(
     _lyrics(new, "new", "01 Track 1.lrc")
     trash = tmp_path / "trash"
 
-    _run(lib, new, duplicates=(DuplicateAction.replace,), trash_dir=trash)
+    with caplog.at_level(logging.WARNING, logger="app.beets"):
+        _run(lib, new, duplicates=(DuplicateAction.replace,), trash_dir=trash)
 
     assert (filed / "01 Airbag 1.lrc").read_text() == "[00:01.00] new 01 Track 1.lrc\n"
     assert (filed / "01 Airbag 1.txt").read_text() == "[00:01.00] old 01 Track 1.txt\n"
@@ -234,7 +295,64 @@ def test_after_a_replace_the_new_downloads_lyrics_win_track_by_track(
         str(_FILED / "01 Airbag 1.lrc"),
         str(_FILED / "02 Airbag 2.flac"),
     ]
-    assert (entry / _FILED / "01 Airbag 1.lrc").read_text() == "[00:01.00] old 01 Track 1.lrc\n"
+    in_trash = entry / _FILED / "01 Airbag 1.lrc"
+    assert in_trash.read_text() == "[00:01.00] old 01 Track 1.lrc\n"
+    assert _sidecar_log(caplog) == [
+        f"lyric sidecar replaced, moved to Trash: {str(filed / '01 Airbag 1.lrc')!r}"
+        f" -> {str(in_trash)!r}"
+    ]
+
+
+def _beside(lib: Library, track: Path, *, album: str) -> None:
+    """A library album holding ``track`` alone, whether or not the file is there."""
+    item = Item(album=album, albumartist="Radiohead", artist="Radiohead", title="Airbag 1", track=1)
+    item.path = os.fsencode(track)
+    with lib.music_dir_context():
+        lib.add_album([item])
+
+
+def test_a_replace_leaves_a_sidecar_another_albums_track_claims(tmp_path: Path) -> None:
+    """One ``.lrc``, two albums' tracks: it is both albums' lyrics.
+
+    Delete's half is
+    ``test_delete.py::test_a_delete_leaves_a_sidecar_another_albums_track_claims``.
+    """
+    lib = _library(tmp_path, "move")
+    config["paths"]["default"] = "$albumartist/$track $title"
+    _run(lib, _source_folder(tmp_path, "old"))
+    folder = tmp_path / "music" / "Radiohead"
+    shutil.copyfile(folder / "01 Airbag 1.flac", folder / "01 Airbag 1.mp3")
+    _beside(lib, folder / "01 Airbag 1.mp3", album="B-Sides")
+    for name in ("01 Airbag 1.lrc", "02 Airbag 2.lrc"):
+        (folder / name).write_text("curated")
+    new = _source_folder(tmp_path, "new")
+    _lyrics(new, "new", "01 Track 1.lrc", "02 Track 2.lrc")
+    trash = tmp_path / "trash"
+
+    _run(lib, new, duplicates=(DuplicateAction.replace,), trash_dir=trash)
+
+    assert (folder / "01 Airbag 1.lrc").read_text() == "curated"
+    assert (new / "01 Track 1.lrc").is_file(), "the download's own stays, not lost"
+    # The control: the replaced album's other track shares its stem with nobody.
+    assert (folder / "02 Airbag 2.lrc").read_text() == "[00:01.00] new 02 Track 2.lrc\n"
+    assert [p.name for p in trash.rglob("*.lrc")] == ["02 Airbag 2.lrc"]
+
+
+def test_a_row_the_same_replace_drops_claims_no_sidecar(tmp_path: Path) -> None:
+    """Two copies of the album replaced at once, one of them a row whose file is gone."""
+    lib = _library(tmp_path, "move")
+    old = _source_folder(tmp_path, "old")
+    _lyrics(old, "old", "01 Track 1.lrc")
+    _run(lib, old)
+    filed = tmp_path / "music" / _FILED
+    _beside(lib, filed / "01 Airbag 1.mp3", album="OK Computer")
+    new = _source_folder(tmp_path, "new")
+    _lyrics(new, "new", "01 Track 1.lrc")
+
+    _run(lib, new, duplicates=(DuplicateAction.replace,), trash_dir=tmp_path / "trash")
+
+    assert len(list(lib.albums())) == 1, "both old copies were replaced"
+    assert (filed / "01 Airbag 1.lrc").read_text() == "[00:01.00] new 01 Track 1.lrc\n"
 
 
 def test_a_replace_gives_up_no_name_to_the_next_album_of_the_run(tmp_path: Path) -> None:
@@ -311,6 +429,55 @@ def test_a_replace_whose_new_lyrics_cannot_be_written_puts_the_old_ones_back(
     assert "lyric sidecar copy failed" in caplog.text
 
 
+def test_a_replace_whose_new_lyrics_stop_half_way_across_filesystems_keeps_the_old(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Under a move, with the download on its own mount and the write failing part-way."""
+    lib = _library(tmp_path, "move")
+    old = _source_folder(tmp_path, "old")
+    _lyrics(old, "old", "01 Track 1.lrc")
+    _run(lib, old)
+    new = _source_folder(tmp_path, "new")
+    size = 2 << 20
+    (new / "01 Track 1.lrc").write_bytes(b"x" * size)
+    trash = tmp_path / "trash"
+
+    _two_filesystems(monkeypatch, tmp_path / "downloads")
+    with caplog.at_level(logging.WARNING, logger="app.beets"), _no_file_over(size // 2):
+        _run(lib, new, duplicates=(DuplicateAction.replace,), trash_dir=trash)
+
+    filed = tmp_path / "music" / _FILED
+    assert _files(filed) == ["01 Airbag 1.flac", "01 Airbag 1.lrc", "02 Airbag 2.flac"]
+    assert (filed / "01 Airbag 1.lrc").read_text() == "[00:01.00] old 01 Track 1.lrc\n"
+    assert (new / "01 Track 1.lrc").stat().st_size == size
+    assert list(trash.rglob("*.lrc")) == []
+    # It went to Trash and came back, so nothing says it is there.
+    (line,) = _sidecar_log(caplog)
+    assert line.startswith("lyric sidecar copy failed")
+
+
+def test_a_replaced_sidecar_that_cannot_come_back_is_said_to_be_in_trash(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    for folder in ("lib", "trash", "dl"):
+        (tmp_path / folder).mkdir()
+    old, new = tmp_path / "lib/01 A.lrc", tmp_path / "dl/x.lrc"
+    old.write_text("old")
+    new.write_text("new")
+    carrier = ImportSidecars()
+    carrier.album_replaced([(str(tmp_path / "lib/01 A.flac"), str(tmp_path / "trash/01 A.flac"))])
+
+    def taken(_src: str, dst: str) -> bool:
+        Path(dst).write_text("someone else's")
+        return False
+
+    with caplog.at_level(logging.WARNING, logger="app.beets"):
+        carrier.carry(os.fsencode(new.with_suffix(".flac")), os.fsencode(old), taken)
+
+    assert (tmp_path / "trash/01 A.lrc").read_text() == "old"
+    assert _sidecar_log(caplog)[-1].startswith("lyric sidecar replaced, moved to Trash: ")
+
+
 def test_replacing_an_album_whose_audio_is_gone_keeps_its_lyrics(tmp_path: Path) -> None:
     """Nothing of that album goes to Trash, so its lyrics have no entry to go to."""
     lib = _library(tmp_path, "move")
@@ -334,7 +501,9 @@ def test_replacing_an_album_whose_audio_is_gone_keeps_its_lyrics(tmp_path: Path)
 
 
 @pytest.mark.parametrize("operation", ["move", "hardlink"])
-def test_a_file_already_at_the_name_wins(tmp_path: Path, operation: str) -> None:
+def test_a_file_already_at_the_name_wins(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, operation: str
+) -> None:
     lib = _library(tmp_path, operation)
     source = _source_folder(tmp_path)
     _lyrics(source, "new", "01 Track 1.lrc")
@@ -342,11 +511,32 @@ def test_a_file_already_at_the_name_wins(tmp_path: Path, operation: str) -> None
     filed.mkdir(parents=True)
     (filed / "01 Airbag 1.lrc").write_text("mine")
 
-    _run(lib, source)
+    with caplog.at_level(logging.WARNING, logger="app.beets"):
+        _run(lib, source)
 
     assert (filed / "01 Airbag 1.flac").is_file()
     assert (filed / "01 Airbag 1.lrc").read_text() == "mine"
     assert (source / "01 Track 1.lrc").read_text() == "[00:01.00] new 01 Track 1.lrc\n"
+    (line,) = _sidecar_log(caplog)
+    assert line.startswith("lyric sidecar kept, destination exists: ")
+
+
+@pytest.mark.parametrize("place", [sidecars.move_sidecar, sidecars.copy_sidecar])
+def test_a_dangling_link_at_the_name_wins_too(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, place: Callable[[str, str], bool]
+) -> None:
+    src, dst = tmp_path / "01 A.lrc", tmp_path / "02 B.lrc"
+    src.write_text("whole")
+    dst.symlink_to(tmp_path / "gone")
+
+    with caplog.at_level(logging.WARNING, logger="app.beets"):
+        assert place(str(src), str(dst)) is False
+
+    assert os.readlink(dst) == str(tmp_path / "gone")
+    assert not (tmp_path / "gone").exists()
+    assert src.read_text() == "whole"
+    (line,) = _sidecar_log(caplog)
+    assert line.startswith("lyric sidecar kept, destination exists: ")
 
 
 @pytest.mark.parametrize("operation", ["move", "hardlink"])
@@ -385,7 +575,7 @@ def test_a_pipe_at_the_lyrics_name_neither_blocks_nor_travels(
     """Asked of the helpers: beets itself blocks on a pipe in the folder, before any event.
 
     ``swapped_in`` answers the check as if the pipe arrived after it. Copy only: a
-    move renames the entry and never opens it.
+    move renames the entry unopened, and between filesystems it IS this copy.
     """
     if swapped_in:
         monkeypatch.setattr(sidecars, "is_sidecar", lambda _path: True)
@@ -428,6 +618,125 @@ def test_a_copy_that_fails_leaves_no_part_of_a_file(
 
     assert sidecars.copy_sidecar(str(src), str(dst)) is False
     assert not dst.exists()
+
+
+# --- a move between filesystems -------------------------------------------------
+
+
+def test_a_move_between_filesystems_brings_the_date_and_mode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src, dst = tmp_path / "dl/01 A.lrc", tmp_path / "02 B.lrc"
+    src.parent.mkdir()
+    src.write_text("whole")
+    src.chmod(0o640)
+    os.utime(src, ns=(1_500_000_000_000_000_000, 1_400_000_000_000_000_000))
+    _two_filesystems(monkeypatch, src.parent)
+
+    assert sidecars.move_sidecar(str(src), str(dst)) is True
+
+    assert dst.read_text() == "whole"
+    assert dst.stat().st_mtime_ns == 1_400_000_000_000_000_000
+    assert dst.stat().st_mode & 0o777 == 0o640
+    assert not src.exists()
+
+
+def test_a_share_that_takes_no_date_or_mode_still_gets_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    src, dst = tmp_path / "dl/01 A.lrc", tmp_path / "02 B.lrc"
+    src.parent.mkdir()
+    src.write_text("whole")
+    _two_filesystems(monkeypatch, src.parent)
+
+    def refused(*_args: object, **_kwargs: object) -> None:
+        raise PermissionError(errno.EPERM, "Operation not permitted")
+
+    monkeypatch.setattr("app.beets.sidecars.shutil.copystat", refused)
+    with caplog.at_level(logging.WARNING, logger="app.beets"):
+        assert sidecars.move_sidecar(str(src), str(dst)) is True
+
+    assert dst.read_text() == "whole"
+    assert not src.exists()
+    assert _sidecar_log(caplog) == []
+
+
+@pytest.mark.parametrize("really_gone", [False, True])
+def test_a_source_that_will_not_unlink_is_the_only_copy_left(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    really_gone: bool,
+) -> None:
+    """Refused, the copy is taken back. Already gone, the copy is all there is: kept."""
+    src, dst = tmp_path / "dl/01 A.lrc", tmp_path / "02 B.lrc"
+    src.parent.mkdir()
+    src.write_text("whole")
+    _two_filesystems(monkeypatch, src.parent)
+    real_unlink = os.unlink
+
+    def unlink(path: str) -> None:
+        if path != str(src):
+            real_unlink(path)
+        elif really_gone:
+            real_unlink(path)
+            raise FileNotFoundError(errno.ENOENT, "No such file or directory", path)
+        else:
+            raise PermissionError(errno.EACCES, "Permission denied", path)
+
+    monkeypatch.setattr("app.beets.sidecars.os.unlink", unlink)
+    with caplog.at_level(logging.WARNING, logger="app.beets"):
+        assert sidecars.move_sidecar(str(src), str(dst)) is really_gone
+
+    kept, missing = (dst, src) if really_gone else (src, dst)
+    assert kept.read_text() == "whole"
+    assert not missing.exists()
+    assert [line.split(":")[0] for line in _sidecar_log(caplog)] == (
+        [] if really_gone else ["lyric sidecar move failed"]
+    )
+
+
+# --- what the log is told ------------------------------------------------------
+
+
+def test_a_downloads_file_name_cannot_forge_a_log_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Every line that prints a path, each asked with a newline and an escape in it."""
+    forged = "01 A\nERROR:    not from here\x1b[2K"
+    lrc, free = str(tmp_path / f"{forged}.lrc"), str(tmp_path / f"{forged} free.lrc")
+    folder = str(tmp_path / f"{forged} folder.lrc")
+    Path(lrc).write_text("whole")
+    os.mkdir(folder)
+    in_trash = str(tmp_path / f"{forged} trash.lrc")
+
+    def refused(*_args: object, **_kwargs: object) -> None:
+        raise PermissionError(errno.EACCES, "Permission denied")
+
+    with caplog.at_level(logging.WARNING, logger="app.beets"):
+        sidecars.is_sidecar(folder)
+        sidecars.move_sidecar(lrc, folder)
+        sidecars.copy_sidecar(lrc, folder)
+        with monkeypatch.context() as broken:
+            broken.setattr("app.beets.sidecars.os.rename", refused)
+            broken.setattr("app.beets.sidecars.shutil.copyfileobj", refused)
+            sidecars.move_sidecar(lrc, free)
+            sidecars.copy_sidecar(lrc, free)
+        shutil.copyfile(lrc, free)
+        carrier = ImportSidecars()
+        carrier.album_replaced([(free, in_trash)])
+        carrier.carry(os.fsencode(lrc), os.fsencode(free), sidecars.move_sidecar)
+
+    lines = _sidecar_log(caplog)
+    assert [line.split(": ")[0] for line in lines] == [
+        "lyric sidecar kept, not a regular file",
+        "lyric sidecar kept, destination exists",
+        "lyric sidecar kept, destination exists",
+        "lyric sidecar move failed",
+        "lyric sidecar copy failed",
+        "lyric sidecar replaced, moved to Trash",
+    ]
+    assert [line for line in lines if not line.isprintable()] == []
 
 
 # --- a sidecar problem is never the import's ----------------------------------

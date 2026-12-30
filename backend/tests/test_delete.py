@@ -118,19 +118,16 @@ def test_a_sidecar_that_will_not_move_does_not_fail_the_delete(
     half-moved.
 
     The fault is injected by suffix so only the sidecar move fails: patching
-    ``shutil.move`` outright would also hit the movers in ``trash.py``.
+    ``os.rename`` outright would also hit the movers in ``trash.py``.
     """
-    import shutil as shutil_mod
+    real_rename = os.rename
 
-    real_move = shutil_mod.move
-
-    def _refuses_sidecars(src: str, dst: str, *args: object, **kwargs: object) -> str:
+    def _refuses_sidecars(src: str, dst: str, **kwargs: int | None) -> None:
         if src.endswith((".lrc", ".txt")):
             raise PermissionError(13, "Permission denied")
-        moved: str = real_move(src, dst, *args, **kwargs)  # type: ignore[arg-type]  # passthrough
-        return moved
+        real_rename(src, dst, **kwargs)
 
-    monkeypatch.setattr("app.beets.sidecars.shutil.move", _refuses_sidecars)
+    monkeypatch.setattr("app.beets.sidecars.os.rename", _refuses_sidecars)
     trash = tmp_path / "trash"
     album = next(a for a in duplicates_lib.albums() if a.albumartist == "Daft Punk")
     album_id = _require_id(album.id)

@@ -18,6 +18,7 @@ imports no ``app.beets`` module), which is what its callers depend on.
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import logging
 import os
@@ -77,7 +78,7 @@ def is_sidecar(path: str) -> bool:
     except OSError:
         return False
     if not stat.S_ISREG(entry.st_mode):
-        _log.warning("lyric sidecar kept, not a regular file: %s", path)
+        _log.warning("lyric sidecar kept, not a regular file: %r", path)
         return False
     return True
 
@@ -87,14 +88,42 @@ def move_sidecar(src: str, dst: str) -> bool:
     if not is_sidecar(src):
         return False
     if os.path.lexists(dst):
-        _log.warning("lyric sidecar kept, destination exists: %s -> %s", src, dst)
+        _log.warning("lyric sidecar kept, destination exists: %r -> %r", src, dst)
         return False
     try:
-        # shutil.move, not os.replace: a library can span filesystems.
-        shutil.move(src, dst)
+        try:
+            os.rename(src, dst)
+        except OSError as exc:
+            if exc.errno != errno.EXDEV:
+                raise
+            return _move_across(src, dst)
     except OSError:
-        _log.warning("lyric sidecar move failed: %s -> %s", src, dst, exc_info=True)
+        _log.warning("lyric sidecar move failed: %r -> %r", src, dst, exc_info=True)
         return False
+    return True
+
+
+def _move_across(src: str, dst: str) -> bool:
+    """:func:`move_sidecar` onto another filesystem: whole at ``dst``, or not there.
+
+    Neither library move does this. ``shutil.move`` writes straight onto ``dst``
+    and leaves the part it wrote when the disk fills up; beets' ``util.move``
+    leaves that part under a temporary name instead
+    (``beets/util/__init__.py:513-532``).
+    """
+    if not copy_sidecar(src, dst):
+        return False
+    # The date and mode, as far as the filesystem takes them: a share that
+    # refuses is no failed move (beets ignores it too, ``:534-538``).
+    with contextlib.suppress(OSError):
+        shutil.copystat(src, dst)
+    try:
+        os.unlink(src)
+    except FileNotFoundError:
+        pass  # gone already, so ``dst`` is the only copy: keep it
+    except OSError:
+        os.unlink(dst)
+        raise
     return True
 
 
@@ -126,10 +155,10 @@ def copy_sidecar(src: str, dst: str) -> bool:
                 os.unlink(dst)
                 raise
     except FileExistsError:
-        _log.warning("lyric sidecar kept, destination exists: %s -> %s", src, dst)
+        _log.warning("lyric sidecar kept, destination exists: %r -> %r", src, dst)
         return False
     except OSError:
-        _log.warning("lyric sidecar copy failed: %s -> %s", src, dst, exc_info=True)
+        _log.warning("lyric sidecar copy failed: %r -> %r", src, dst, exc_info=True)
         return False
     return True
 

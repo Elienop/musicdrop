@@ -39,6 +39,7 @@ from beets.util import FilesystemError, normpath
 
 from app.bank import store as bank_store
 from app.bank.fingerprint import folder_fingerprint
+from app.beets.delete import _stems_in_use
 from app.beets.duplicates import _fuzzy_part
 from app.beets.existing_album import to_existing_album
 from app.beets.import_mapping import (
@@ -68,6 +69,7 @@ from app.beets.merge_preview import build_merge_preview
 from app.beets.release_identity import release_identity
 from app.beets.relookup import relookup
 from app.beets.research import _read_items, lookup_items
+from app.beets.sidecars import sidecar_base
 from app.beets.store_layout import (
     StoreLayoutError,
     check_store_layout,
@@ -836,8 +838,8 @@ class WebImportSession(ImportSession):
         # choose_item before the next choose_match runs.
         self._astracks_in_flight: bool = False
         # The .lrc/.txt files beside this run's tracks, and the names a Replace
-        # freed for the album being placed.
-        self._sidecars = ImportSidecars()
+        # freed for the album chosen last.
+        self._sidecars = ImportSidecars(self._source_files.paths)
 
     # ----- the four decision hooks -----
 
@@ -1212,6 +1214,7 @@ class WebImportSession(ImportSession):
         ):
             return _REPLACE_NO_TRASH
         moved = 0
+        moved_audio: list[tuple[str, str]] = []
         # Defensive re-note, for a caller that reaches the hook without passing
         # choose_match.
         self._source_files.note(task)
@@ -1235,7 +1238,6 @@ class WebImportSession(ImportSession):
                     # container it made, so counting it would make
                     # _replace_partial_note name a container that is not there.
                     lands_in_trash = _album_file_state(lib, album) is _FileState.present
-                    moved_audio: list[tuple[str, str]] = []
                     # This move is the old album's, not the import's: its lyrics
                     # stay for the tracks the new download has none for.
                     with carrying(None):
@@ -1246,7 +1248,6 @@ class WebImportSession(ImportSession):
                             origins_dir=origins_dir,
                             moved_audio=moved_audio,
                         )
-                    self._sidecars.album_replaced(moved_audio)
                     if lands_in_trash:
                         moved += 1
                 elif state is _FileState.absent:
@@ -1256,6 +1257,14 @@ class WebImportSession(ImportSession):
                 else:
                     raise _ReplaceStateChanged(f"album {album_id} answered {state} at disposal")
                 self._hook_replaced_album_ids.add(album_id)
+            # Another album's track can sit on the same stem, and its lyrics are
+            # not this Replace's to take (the rule Delete follows). After the
+            # loop: a row this Replace also drops claims nothing.
+            if moved_audio:
+                claimed = _stems_in_use(lib, {os.path.dirname(old) for old, _ in moved_audio})
+                self._sidecars.album_replaced(
+                    [pair for pair in moved_audio if sidecar_base(pair[0]) not in claimed]
+                )
         except Exception:
             logger.exception("import replace: disposing of a library copy failed")
             return _replace_partial_note(moved, len(states))
@@ -1512,7 +1521,9 @@ class WebImportSession(ImportSession):
         # pipeline): clear the flag so this album's own singletons default to
         # SKIP unless it too is decided astracks below.
         self._astracks_in_flight = False
-        # Same window: a Replace frees names for its own album alone.
+        # A Replace frees names for its own album alone. Under
+        # ``import.group_albums`` the previous album is chosen but NOT yet placed
+        # here, so its freed names go too early (``ImportSidecars.next_album``).
         self._sidecars.next_album()
         # This hook only fires for album tasks, so every candidate is an
         # AlbumMatch; typed as Any since beets' task.candidates is the wider
