@@ -2545,6 +2545,10 @@ def run_import_worker(
         # files the album and then fails the job.
         for validated in ("copy", "move", "write"):
             config["import"][validated].get(bool)
+        # The same for ``verbose``: beets reads it with ``.get(int)`` round every
+        # plugin listener (``beets/plugins.py:273``), and the lyric-sidecar carry
+        # listens to each file operation, so the first track would move first.
+        config["verbose"].get(int)
         forced: dict[str, object] = {
             "duplicate_action": "ask",
             "autotag": True,

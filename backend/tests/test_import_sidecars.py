@@ -215,28 +215,36 @@ def test_an_empty_lyrics_file_stays_in_the_download(
     lib = _library(tmp_path, operation)
     source = _source_folder(tmp_path)
     (source / "01 Track 1.lrc").write_bytes(b"")
-    _lyrics(source, "new", "02 Track 2.txt")
+    _lyrics(source, "new", "01 Track 1.txt")
+    (source / "02 Track 2.txt").write_bytes(b"")
 
     with caplog.at_level(logging.WARNING, logger="app.beets"):
         _run(lib, source)
 
     assert _files(tmp_path / "music" / _FILED) == [
         "01 Airbag 1.flac",
+        "01 Airbag 1.txt",
         "02 Airbag 2.flac",
-        "02 Airbag 2.txt",
     ]
     assert (source / "01 Track 1.lrc").read_bytes() == b""
+    assert (source / "02 Track 2.txt").read_bytes() == b""
     assert _sidecar_log(caplog) == [
-        f"lyric sidecar left, empty: {str(source / '01 Track 1.lrc')!r}"
+        f"lyric sidecar left, empty: {str(source / '01 Track 1.lrc')!r}",
+        f"lyric sidecar left, empty: {str(source / '02 Track 2.txt')!r}",
     ]
 
 
-def test_a_pipe_named_like_lyrics_is_refused_for_what_it_is(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+@pytest.mark.parametrize("kind", ["pipe", "link to an empty file"])
+def test_what_is_not_a_file_is_refused_for_what_it_is(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, kind: str
 ) -> None:
-    """A FIFO has no bytes either. "Empty" is said of a file only."""
-    pipe = tmp_path / "01 Track 1.lrc"
-    os.mkfifo(pipe)
+    """Neither has bytes of its own. "Empty" is said of a file only."""
+    odd = tmp_path / "01 Track 1.lrc"
+    if kind == "pipe":
+        os.mkfifo(odd)
+    else:
+        (tmp_path / "empty").write_bytes(b"")
+        odd.symlink_to(tmp_path / "empty")
 
     with caplog.at_level(logging.WARNING, logger="app.beets"):
         ImportSidecars().carry(
@@ -245,8 +253,8 @@ def test_a_pipe_named_like_lyrics_is_refused_for_what_it_is(
             sidecars.move_sidecar,
         )
 
-    assert _sidecar_log(caplog) == [f"lyric sidecar kept, not a regular file: {str(pipe)!r}"]
-    assert not (tmp_path / "01 Airbag 1.lrc").exists()
+    assert _sidecar_log(caplog) == [f"lyric sidecar kept, not a regular file: {str(odd)!r}"]
+    assert not os.path.lexists(tmp_path / "01 Airbag 1.lrc")
 
 
 @pytest.mark.parametrize("operation", ["move", "hardlink"])

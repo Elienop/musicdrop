@@ -829,11 +829,15 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     the two Plex shows is not confirmed here). (2) An empty lyrics file does not count: BUILT,
     an import leaves a zero-byte one in the download, so it displaces nothing on Replace and
     never lands in the library, where it would stop a fetch from writing a real one.
-    **Left open:** the test is size alone, so a file holding only blank lines, or one that
-    cannot be read, still counts and still displaces on Replace (the old file is in Trash and
-    the log says so); MusicDrop's own writer strips first (`app/beets/lyrics.py`), the import
-    does not open a download's file to judge it. And an empty file ALREADY in the library
-    still holds its name against a new download's lyrics outside Replace.
+    **Left open:** the test is size alone, so a file holding only blank lines still counts
+    and still displaces on Replace (the old file is in Trash and the log says so); so does one
+    that cannot be read, under a move on one filesystem (under Keep downloads or between two
+    filesystems the copy fails and the old one comes back, measured). MusicDrop's own writer
+    strips first (`app/beets/lyrics.py`); the import does not open a download's file to judge
+    it. An empty file ALREADY in the library still holds its name against a new download's
+    lyrics outside Replace. And on Replace, when two tracks share a stem and the first one's
+    file is empty, the second's real lyrics stay in the download and the old ones stay
+    (measured; a track with no lyrics file uses the freed name up the same way).
   - **The album page does not count a carried file as lyrics.** Presence is beets' own
     `lyrics` field (`backend/app/beets/library.py`, `has_lyrics`), so a track whose `.lrc`
     was just imported reads "No lyrics" and is counted under *Fetch missing lyrics* (seen in a
@@ -895,8 +899,10 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     none through in four million tries. MusicDrop's own reader refuses links and pipes; what
     Plex does with one is not measured. Read, same window: a file another program creates at
     the name between the check and the rename is overwritten, as in reorganize and Delete.
-  - **What stays in the download:** `Song.LRC`, `Song.en.lrc` and any file matching no track.
-    Under move that keeps the folder. Two tracks sharing a stem share one sidecar: both get a
+  - **What stays in the download:** `Song.LRC`, `Song.en.lrc`, any file matching no track,
+    and an empty lyrics file. Under move that keeps the folder, and an album deleted while
+    its lyrics file was empty leaves that file behind in its Trash entry after Restore
+    (measured). Two tracks sharing a stem share one sidecar: both get a
     copy under Keep downloads, the first takes it under move.
   - **A case-insensitive library:** an old sidecar whose name differs only in case is not
     seen as replaced; it is kept, the new one stays in the download, and the log says so
@@ -907,9 +913,10 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     also leaves the part of the lyrics file written so far at the name, and that part wins
     from then on (measured with the kill placed inside the copy); the download's own file
     stays whole.
-  - **A Move import of an archive with lyrics inside now deletes the archive.** The lyrics
-    used to stay behind in the unpacked folder, which counted as partly imported and kept
-    the archive (measured, tar and zip). See "a Move import of an archive FILE deletes the
+  - **A Move import of an archive with lyrics inside now deletes the archive,** unless one
+    of the lyrics files is empty: that one stays, and beets keeps an archive when any file
+    is left (measured). The lyrics used to stay behind in the unpacked folder, which counted
+    as partly imported and kept the archive (measured, tar and zip). See "a Move import of an archive FILE deletes the
     archive outright" below.
   - **No size cap on a lyrics file,** on purpose: a download can already fill the disk with
     audio, and under Keep downloads a hard-linked track costs nothing while its `.lrc` is
@@ -924,13 +931,21 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     even with no plugin on** (`verbose: must be a number`; before, only with a plugin).
     MusicDrop's own listener object makes beets read the setting when plugins load
     (`beets/plugins.py:193`, `:273`). Validate flags it since the same change; the start-up
-    refusal itself has no test (the suite's teardown clears beets' listeners).
+    refusal itself has no test (the suite's teardown clears beets' listeners). Settings Apply
+    does not refuse it when no plugin is on (it clears that listener and does not run
+    Validate's check; code seat, measured): the value then waits for the next import, which
+    refuses it before anything is filed, where it used to stop after the first track moved.
   - **A lost answer on the way to Trash is logged as a failed move only.** When a Replace
     moves the old lyrics to Trash, the share carries it out and answers with an error, the
     new lyrics land and the old file IS in Trash, but the log has just "move failed" (measured
     on a stand-in mount). Saying where the file ended needs a second look at the disk. Older,
     same fault: a delete, reorganize or edit whose one lyrics file hits it leaves the emptied
-    folder unpruned (read).
+    folder unpruned (read). The refused twin, between two filesystems: the old lyrics are
+    copied to Trash and their delete is refused, so they are in the library AND in Trash and
+    the new lyrics stay in the download (measured; a finished copy is never taken back). And
+    after two faults on one track (the new lyrics fail to land, then Trash's own delete fails
+    on the way back) the log says "replaced, moved to Trash" while the old file is back in
+    place; the "move failed" line before it is true (measured).
   - **Not run:** a real NFS or SMB share (the lost-answer cases used a stand-in mount), a
     real reflink (`auto` may have copied), albums already imported (Fetch lyrics covers
     those). The Keep downloads switch, which reloads beets, was run in a browser before an
