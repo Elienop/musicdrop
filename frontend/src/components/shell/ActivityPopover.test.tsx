@@ -1,5 +1,6 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useSyncExternalStore } from "react";
 import { useLocation } from "react-router";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
@@ -8,13 +9,23 @@ import { ActivityButton } from "@/components/shell/ActivityPopover";
 import { renderWithProviders } from "@/test/render";
 
 let rows: ActivityRow[] = [];
-const dismiss = vi.fn();
+const listeners = new Set<() => void>();
+const dismiss = vi.fn<(id: string) => void>();
 
 vi.mock("@/api/useActivity", () => ({
-  useActivity: () => ({
-    rows,
-    runningCount: rows.filter((row) => row.state === "running").length,
-  }),
+  useActivity: () => {
+    const current = useSyncExternalStore(
+      (listener) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      () => rows,
+    );
+    return {
+      rows: current,
+      runningCount: current.filter((row) => row.state === "running").length,
+    };
+  },
   useActivityDismissals: () => ({ dismissed: new Set<string>(), dismiss }),
 }));
 
@@ -57,6 +68,14 @@ const doneArtistArt: ActivityRow = {
   href: "/settings/metadata",
 };
 
+/** Make `dismiss` take the row out, as the real store does. */
+function dismissRemovesTheRow() {
+  dismiss.mockImplementation((id) => {
+    rows = rows.filter((row) => row.id !== id);
+    listeners.forEach((listener) => listener());
+  });
+}
+
 /** Where the router is, so a followed "View" link shows. */
 function Where() {
   const { pathname, search } = useLocation();
@@ -64,9 +83,14 @@ function Where() {
 }
 
 describe("ActivityButton", () => {
+  // jsdom has no Web Animations.
+  const animate = vi.fn<Element["animate"]>();
+
   beforeEach(() => {
     rows = [];
-    dismiss.mockClear();
+    dismiss.mockReset();
+    animate.mockReset();
+    HTMLElement.prototype.animate = animate;
   });
 
   it("shows no badge and no pulse when nothing is running", () => {
@@ -160,8 +184,108 @@ describe("ActivityButton", () => {
     button.focus();
     await user.keyboard("{Enter}");
     expect(dismiss).toHaveBeenCalledTimes(2);
+    // The mock leaves the row in place, and a dismiss moves focus off its button.
+    button.focus();
     await user.keyboard(" ");
     expect(dismiss).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps focus on the popover itself when a dismissed row takes its button away", async () => {
+    dismissRemovesTheRow();
+    rows = [failedReorganize, doneArtistArt];
+    const user = userEvent.setup();
+    renderWithProviders(<ActivityButton />);
+    const trigger = screen.getByRole("button", { name: /^Activity/ });
+    await user.click(trigger);
+    const popover = await screen.findByRole("dialog");
+
+    // `fireEvent`, so a focus move made only after the row has gone is too late.
+    const first = screen.getByRole("button", { name: "Dismiss Reorganize" });
+    first.focus();
+    fireEvent.click(first, { detail: 1 });
+    expect(first).not.toBeInTheDocument();
+    expect(popover).toHaveFocus();
+
+    // Tab still reaches what is left.
+    await user.tab();
+    expect(screen.getByRole("link", { name: "View" })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Dismiss Writing artist art" })).toHaveFocus();
+
+    // The last row, by keyboard.
+    await user.keyboard("{Enter}");
+    expect(popover).toHaveTextContent(/^Nothing running\.$/);
+    expect(popover).toHaveFocus();
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await waitFor(() => expect(trigger).toHaveFocus());
+  });
+
+  it("dismisses one row while Enter is held down", async () => {
+    dismissRemovesTheRow();
+    rows = [failedReorganize, doneArtistArt];
+    const user = userEvent.setup();
+    renderWithProviders(<ActivityButton />);
+    await user.click(screen.getByRole("button", { name: /^Activity/ }));
+
+    (await screen.findByRole("button", { name: "Dismiss Reorganize" })).focus();
+    await user.keyboard("{Enter>5/}");
+    expect(dismiss.mock.calls).toEqual([["reorganize:r1"]]);
+  });
+
+  it("holds the popover's height for a second after a pointer dismiss, not after a key press", async () => {
+    // Only the request: jsdom has no layout and no animations, so where the
+    // second click of a double-click lands is for a browser to say.
+    const height = vi
+      .spyOn(HTMLElement.prototype, "offsetHeight", "get")
+      .mockImplementation(function (this: HTMLElement) {
+        return 100 * this.querySelectorAll("li").length;
+      });
+    onTestFinished(() => height.mockRestore());
+    dismissRemovesTheRow();
+    rows = [failedReorganize, doneArtistArt];
+    const user = userEvent.setup();
+    renderWithProviders(<ActivityButton />);
+    await user.click(screen.getByRole("button", { name: /^Activity/ }));
+    const popover = await screen.findByRole("dialog");
+
+    await user.click(screen.getByRole("button", { name: "Dismiss Writing artist art" }));
+    expect(animate.mock.calls).toEqual([[{ minHeight: ["200px", "200px"] }, 1000]]);
+    expect(animate.mock.contexts).toEqual([popover]);
+
+    screen.getByRole("button", { name: "Dismiss Reorganize" }).focus();
+    await user.keyboard("{Enter}");
+    expect(dismiss).toHaveBeenCalledTimes(2);
+    expect(animate).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens on the popover itself, with no tooltip up, so one Escape closes it", async () => {
+    rows = [failedReorganize];
+    const user = userEvent.setup();
+    renderWithProviders(<ActivityButton />);
+    await user.click(screen.getByRole("button", { name: /^Activity/ }));
+
+    expect(await screen.findByRole("dialog")).toHaveFocus();
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("names the dismiss button in a tooltip, and the click still dismisses", async () => {
+    dismissRemovesTheRow();
+    rows = [failedReorganize];
+    const user = userEvent.setup();
+    renderWithProviders(<ActivityButton />);
+    await user.click(screen.getByRole("button", { name: /^Activity/ }));
+
+    const button = await screen.findByRole("button", { name: "Dismiss Reorganize" });
+    await user.hover(button);
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(/^Dismiss Reorganize$/);
+
+    await user.click(button);
+    expect(dismiss.mock.calls).toEqual([["reorganize:r1"]]);
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
   });
 
   it("follows a View link once per press: not on the second click of a double-click", async () => {

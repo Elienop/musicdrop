@@ -6,7 +6,7 @@
 // never as permanent chrome. Stop actions are deliberately absent in Phase 2:
 // the stop mutations stay on their settings panels until Phase 3, so
 // JobProgress's onStop simply isn't passed.
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { useActivity, useActivityDismissals } from "@/api/useActivity";
 import { Activity, Close } from "@/components/icons";
@@ -31,6 +31,24 @@ export function ActivityButton() {
   // navigates (same posture as the mobile drawer) — otherwise it lingers
   // over the new page with keyboard focus trapped inside it.
   const [open, setOpen] = useState(false);
+  const popoverRef = useRef<HTMLDivElement>(null);
+
+  function dismissRow(id: string, clickCount: number) {
+    const popover = popoverRef.current;
+    // The pressed button leaves with its row, which would drop focus to the
+    // page body. The popover takes it, not the next row's button: a held Enter
+    // would then clear every row.
+    popover?.focus({ preventScroll: true });
+    // Without the bottom row the popover is shorter, so the second click of a
+    // double-click would land on the page under it. Hold the height for a
+    // second, longer than the usual 500 ms double-click. A key press is 0.
+    // `?.`: jsdom has no `animate`, and a missing hold must not stop a dismiss.
+    if (popover && clickCount > 0) {
+      const height = `${popover.offsetHeight}px`;
+      popover.animate?.({ minHeight: [height, height] }, 1000);
+    }
+    dismiss(id);
+  }
 
   // The icon-action dialect: tooltip text === aria-label, and the label
   // carries the live count so hover/SR get the same information as the
@@ -73,11 +91,18 @@ export function ActivityButton() {
         <TooltipContent>{label}</TooltipContent>
       </Tooltip>
       <PopoverContent
+        ref={popoverRef}
         align="end"
         // 16px: the topbar's own side padding on a phone. Radix reports the
         // width left inside it, so the popover narrows below 416px of viewport.
         collisionPadding={16}
         className="w-96 max-w-(--radix-popover-content-available-width)"
+        // Radix would focus the first dismiss button (it skips links), which
+        // opens that button's tooltip every time the popover opens.
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+          popoverRef.current?.focus({ preventScroll: true });
+        }}
         onClickCapture={(event) => {
           // A dismissed row's neighbour moves up under the pointer, so the
           // second click of a double-click would land on that row's dismiss
@@ -113,22 +138,27 @@ export function ActivityButton() {
                   />
                 </div>
                 {row.state !== "running" && (
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    aria-label={`Dismiss ${row.label}`}
-                    // Centres on the status/View line of a row with a scope
-                    // line, which every finished row has: 12 + 36/2 - 24/2.
-                    className="mt-4.5 mr-2 shrink-0"
-                    onClick={() => dismiss(row.id)}
-                  >
-                    {/* The button keeps its icon-xs box; only the glyph moves
-                        to the spec's inline 16 step. Owner's call 2026-09-20:
-                        `icon-xs` carries `[&_svg:not([class*='size-'])]:size-3`,
-                        so an unsized glyph renders 12px, where Phosphor light
-                        (12 of 256 units) is a 0.563px sub-pixel stroke. */}
-                    <Close aria-hidden="true" className="size-4" />
-                  </Button>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="icon-xs"
+                        aria-label={`Dismiss ${row.label}`}
+                        // Centres on the status/View line of a row with a scope
+                        // line, which every finished row has: 12 + 36/2 - 24/2.
+                        className="mt-4.5 mr-2 shrink-0"
+                        onClick={(event) => dismissRow(row.id, event.detail)}
+                      >
+                        {/* The button keeps its icon-xs box; only the glyph moves
+                            to the spec's inline 16 step. Owner's call 2026-09-20:
+                            `icon-xs` carries `[&_svg:not([class*='size-'])]:size-3`,
+                            so an unsized glyph renders 12px, where Phosphor light
+                            (12 of 256 units) is a 0.563px sub-pixel stroke. */}
+                        <Close aria-hidden="true" className="size-4" />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>{`Dismiss ${row.label}`}</TooltipContent>
+                  </Tooltip>
                 )}
               </li>
             ))}
