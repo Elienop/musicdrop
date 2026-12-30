@@ -376,11 +376,10 @@ def test_a_database_failure_answers_the_structured_500(
     }
 
 
-def test_open_tabs_are_told(client: TestClient, handle: LibraryHandle) -> None:
+def test_open_tabs_are_told(
+    client: TestClient, handle: LibraryHandle, monkeypatch: pytest.MonkeyPatch
+) -> None:
     broker = _RecordingBroker()
-    app.state.event_broker = broker
-    try:
-        assert _mark(client, _aid(handle.lib), True, None).status_code == 200
-    finally:
-        del app.state.event_broker
+    monkeypatch.setattr(app.state, "event_broker", broker, raising=False)
+    assert _mark(client, _aid(handle.lib), True, None).status_code == 200
     assert broker.events == ["library:changed"]
