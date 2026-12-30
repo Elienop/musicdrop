@@ -916,6 +916,17 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     failure handling, so a library read failing right there would report the Replace as
     failed after the old copies moved (read; it needs the database to fail between two
     successful uses).
+  - **A beets config with a `verbose:` that is not a number now stops the app at start-up
+    even with no plugin on** (`verbose: must be a number`; before, only with a plugin).
+    MusicDrop's own listener object makes beets read the setting when plugins load
+    (`beets/plugins.py:193`, `:273`). Validate flags it since the same change; the start-up
+    refusal itself has no test (the suite's teardown clears beets' listeners).
+  - **A lost answer on the way to Trash is logged as a failed move only.** When a Replace
+    moves the old lyrics to Trash, the share carries it out and answers with an error, the
+    new lyrics land and the old file IS in Trash, but the log has just "move failed" (measured
+    on a stand-in mount). Saying where the file ended needs a second look at the disk. Older,
+    same fault: a delete, reorganize or edit whose one lyrics file hits it leaves the emptied
+    folder unpruned (read).
   - **Not run:** a real NFS or SMB share (the lost-answer cases used a stand-in mount), a
     real reflink (`auto` may have copied), albums already imported (Fetch lyrics covers
     those). The Keep downloads switch, which reloads beets, was run in a browser before an
