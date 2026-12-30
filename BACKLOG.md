@@ -899,11 +899,13 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     about 10 px left of the column's centre** (the button is centred, not the dash), so it no
     longer lines up with the lyrics glyph of other rows. The track button has no tooltip;
     its menu says what it does.
-  - **Low, read, not reproduced: a mark whose answer equals the album already on screen
-    leaves its focus target set** (for example the second click of a double-click on a menu
-    item), so a later refetch could move focus to that Lyrics cell. A refused mark clears the
-    target; clearing it on success too would run before the render and break the wanted
-    focus repair.
+  - **Low, NARROWED 2026-12-30, read, not run: a mark whose answer equals the album already
+    on screen leaves its focus target set** (for example the second click of a double-click
+    on a menu item). The repair now moves focus only when that cell's menu button is gone,
+    so what stays is one case: a later refetch gives that same track lyrics while nothing
+    has focus, and focus moves to its Lyrics cell. A refused mark clears the target;
+    clearing it on success too would run before the render and break the wanted focus
+    repair.
   - **Info, read, not run, older than the branch: the playlist page and the bank review page
     have no `key` on their record view**, the shape the album page just lost
     (`PlaylistDetailPage.tsx`, `BankReviewPage.tsx`; `usePlaylists.ts` and `useBank.ts` write
