@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
+import pytest
 import requests
 from beets.library import Library
 from beets.util.lyrics import INSTRUMENTAL_LYRICS, Lyrics
@@ -168,6 +169,16 @@ def test_fetch_item_network_error_is_fetch_failed(edit_lib: Library) -> None:
     plugin = _FakePlugin([_FakeBackend(exc=requests.exceptions.ConnectionError("boom"))])
     out = fetch_item_lyrics(plugin, _first_item(edit_lib), force=False, write=True)
     assert out.status == "fetch_failed"
+
+
+def test_fetch_item_other_backend_errors_still_raise(edit_lib: Library) -> None:
+    # Only a refused or malformed reply reads as a failed fetch; a bug stays loud.
+    from app.beets.lyrics import fetch_item_lyrics
+
+    plugin = _FakePlugin([_FakeBackend(exc=AttributeError("a bug"))])
+    item = _first_item(edit_lib)
+    with pytest.raises(AttributeError, match="a bug"):
+        fetch_item_lyrics(plugin, item, force=False, write=True)
 
 
 def test_fetch_item_skips_when_lyrics_and_sidecar_exist_unless_forced(edit_lib: Library) -> None:

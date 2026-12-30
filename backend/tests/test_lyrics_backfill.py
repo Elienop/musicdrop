@@ -4,7 +4,9 @@ import logging
 from pathlib import Path
 from typing import Any
 
+import beets
 import pytest
+import requests
 from beets.library import Library
 
 from app.beets.library import _require_id
@@ -559,3 +561,58 @@ def test_sweep_album_scope_keeps_genius(edit_lib: Library, tmp_path: Path) -> No
         make_plugin=spy_make_plugin,
     )
     assert seen["lrclib_only"] is False
+
+
+@pytest.mark.parametrize(
+    ("body", "error"),
+    [
+        (b'{"error": "invalid_token"}', "KeyError"),
+        (b"[]", "TypeError"),
+        (b'"refused"', "TypeError"),
+        (b"null", "TypeError"),
+    ],
+)
+def test_album_sweep_survives_a_refused_genius_key(
+    edit_lib: Library,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    body: bytes,
+    error: str,
+) -> None:
+    """beets' own Genius backend, answered with a 401 whose body lacks ``meta``."""
+    from app.lyrics_jobs.registry import LyricsBackfillRegistry
+    from app.lyrics_jobs.runner import sweep
+
+    def refuse(_session: requests.Session, _method: str, url: str, **_: Any) -> requests.Response:
+        response = requests.Response()
+        response.status_code = 401
+        response.url = url
+        response._content = body
+        return response
+
+    monkeypatch.setattr(requests.Session, "request", refuse)
+    beets.config["lyrics"]["sources"].set(["genius"])
+    aid = _require_id(next(iter(edit_lib.albums())).id)
+    reg = LyricsBackfillRegistry()
+    reg.start(writes_enabled=False, album_id=aid, scope_label="x")
+
+    with caplog.at_level(logging.WARNING, logger="app"):
+        sweep(
+            reg,
+            make_test_handle(edit_lib, beets_dir_for(tmp_path)),
+            delay=0.0,
+            write=False,
+            album_id=aid,
+        )
+
+    s = reg.state()
+    assert (s.phase, s.processed, s.failed) == ("done", 3, 3)
+    assert not any(item.get("lyrics_checked") for item in edit_lib.items())
+    lines = [r.getMessage() for r in caplog.records]
+    assert len(lines) >= 3
+    for line in lines:
+        assert line.startswith("lyrics fetch failed: 'Radiohead - In Rainbows - ")
+        assert f"[genius]: {error}(" in line
+        assert "\n" not in line
+    assert not any(r.exc_info for r in caplog.records)

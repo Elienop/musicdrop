@@ -1,3 +1,6 @@
+import uuid
+
+import pytest
 from beets.library import Library
 
 from app.beets.library import get_artist_mbid
@@ -32,3 +35,23 @@ def test_name_with_quote_does_not_break_query(edit_lib: Library) -> None:
     album.store()
     # Would break a string-interpolated `albumartist:"..."` query.
     assert get_artist_mbid(edit_lib, 'A "Quoted" Name') == VALID
+
+
+@pytest.mark.parametrize(
+    ("raw", "canonical"),
+    [
+        (VALID.upper(), VALID),
+        (VALID.replace("-", ""), VALID),
+        # 31 digits and a line break: ``uuid.UUID`` accepts it, a URL does not.
+        ("c2c9c3cb7bc4b8b84d84fbd8779e493\n", "0c2c9c3c-b7bc-4b8b-84d8-4fbd8779e493"),
+    ],
+)
+def test_returns_the_parsed_id_not_the_tag_text(
+    edit_lib: Library, raw: str, canonical: str
+) -> None:
+    assert uuid.UUID(raw)  # the premise: this text passes the check
+    album = next(iter(edit_lib.albums()))
+    album.albumartist = "Odd Tag"
+    album.mb_albumartistid = raw
+    album.store()
+    assert get_artist_mbid(edit_lib, "Odd Tag") == canonical

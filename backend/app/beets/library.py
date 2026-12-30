@@ -968,15 +968,16 @@ def get_artist_mbid(lib: Library, name: str) -> str | None:
     (parameterized ``albumartist = ?``) rather than a string-interpolated query,
     so quotes/colons/metacharacters in the name cannot break it. Returns the
     first value that parses as a UUID (rejecting an empty field or junk like
-    ``"520"``); ``None`` if the artist is absent or has no valid MBID.
+    ``"520"``), in canonical form; ``None`` if the artist is absent or has no valid
+    MBID. Never the tag text itself: ``uuid.UUID`` accepts some with a line break
+    in it, which makes an invalid URL.
     """
     for album in lib.albums(MatchQuery("albumartist", name)):
         raw = _coerce_str(album.mb_albumartistid)
         try:
-            uuid.UUID(raw)
+            return str(uuid.UUID(raw))
         except ValueError:
             continue
-        return raw
     return None
 
 

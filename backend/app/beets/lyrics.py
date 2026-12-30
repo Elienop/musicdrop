@@ -630,20 +630,24 @@ def _try_backend(
     """One backend's attempt for one (artist, title) pair.
 
     Returns ``(outcome, failed)``: the outcome when this backend stored a
-    result (None keeps the search going) and whether a transient network
-    error was hit (``fetch_failed`` must NOT be marked ``lyrics_checked``).
+    result (None keeps the search going) and whether the fetch itself failed:
+    a network error, or a reply the backend could not read (``fetch_failed``
+    must NOT be marked ``lyrics_checked``).
     """
     try:
         result = backend.fetch(artist, title, album, length)
     except HTTPNotFoundError:
         return None, False  # this pair/backend simply has nothing
-    except requests.exceptions.RequestException as exc:
-        # Concise one-liner (str(exc) reads "429 ... Too Many Requests
-        # for url: ...") instead of a per-item traceback flood. The label is raw
-        # TAG text, so it goes ``%r``: the same forged-log-line shape a path has
+    except (requests.exceptions.RequestException, KeyError, TypeError) as exc:
+        # KeyError/TypeError: beets' Genius reads ``response["meta"]``, which the
+        # reply to a refused key lacks, and beets lets that through.
+        #
+        # Concise one-liner instead of a per-item traceback flood. The error goes
+        # ``%r`` because a KeyError's str() is only the missing key. The label is raw
+        # TAG text, so it goes ``%r`` too: the same forged-log-line shape a path has
         # (a newline plus an ANSI escape in a title), measured on the folder name.
         _log.warning(
-            "lyrics fetch failed: %r [%s]: %s",
+            "lyrics fetch failed: %r [%s]: %r",
             _item_label(item),
             _backend_name(backend),
             exc,
@@ -659,10 +663,9 @@ def _search_for_lyrics(
 ) -> tuple[ItemLyricsOutcome | None, bool]:
     """Try every search pair across the plugin's backends.
 
-    Returns ``(outcome, network_failed)``: the outcome of the first stored
-    result (or None when nothing usable was found) and whether any backend
-    hit a network error (``fetch_failed`` is transient and must NOT be
-    marked ``lyrics_checked``).
+    Returns ``(outcome, failed)``: the outcome of the first stored result (or
+    None when nothing usable was found) and whether any backend's fetch failed
+    (``fetch_failed`` is transient and must NOT be marked ``lyrics_checked``).
     """
     from beetsplug.lyrics import search_pairs
 

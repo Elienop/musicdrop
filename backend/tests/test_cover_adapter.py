@@ -308,6 +308,96 @@ def test_fetch_keeps_the_cover_of_an_album_under_tmp_beets(
     assert cover.read_bytes() == PNG.read_bytes()
 
 
+def _image(encoding: str, color: str = "red") -> bytes:
+    """A decodable image. The ``cover.png`` fixture is not one: a converter fails on it."""
+    from PIL import Image
+
+    out = BytesIO()
+    Image.new("RGB", (64, 64), color).save(out, encoding)
+    return out.getvalue()
+
+
+def _contents(folder: Path) -> dict[str, bytes]:
+    return {p.name: p.read_bytes() for p in folder.iterdir()}
+
+
+@pytest.mark.parametrize("outside_library", [False, True])
+@pytest.mark.parametrize(
+    ("cover_format", "own_images"),
+    [
+        # beets would write cover.jpg and remove cover.png.
+        ("JPEG", {"cover.png": _image("PNG")}),
+        # beets compares with "JPEG", so any other spelling re-encodes on every fetch.
+        ("jpeg", {"cover.jpg": _image("JPEG")}),
+        # beets would convert cover.jpg onto the different cover.png beside it.
+        ("PNG", {"cover.jpg": _image("JPEG"), "cover.png": _image("PNG", "blue")}),
+    ],
+)
+def test_fetch_with_a_cover_format_leaves_the_album_folder_alone(
+    edit_lib: Library,
+    tmp_path: Path,
+    cover_format: str,
+    own_images: dict[str, bytes],
+    outside_library: bool,
+) -> None:
+    from app.beets.cover import fetch_cover_candidate
+
+    if outside_library:
+        folder = tmp_path / "downloads" / "In Rainbows"
+        aid = _move_album(edit_lib, folder)
+    else:
+        folder = tmp_path / "music" / "Radiohead" / "In Rainbows"
+        aid = _album_id(edit_lib)
+    for name, data in own_images.items():
+        (folder / name).write_bytes(data)
+    before = _contents(folder)
+    beets.config["fetchart"]["cover_format"].set(cover_format)
+
+    fetched = fetch_cover_candidate(edit_lib, album_id=aid)
+
+    assert fetched is not None
+    assert fetched.source == "filesystem"
+    assert fetched.image_bytes == next(iter(own_images.values()))
+    assert _contents(folder) == before
+    # Import-time auto-fetch still reads the user's own setting.
+    assert beets.config["fetchart"]["cover_format"].get() == cover_format
+
+
+def test_fetch_with_a_cover_format_keeps_the_fallback_image(
+    edit_lib: Library, tmp_path: Path
+) -> None:
+    from app.beets.cover import fetch_cover_candidate
+
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    fallback = shared / "no-cover.png"
+    fallback.write_bytes(_image("PNG"))
+    beets.config["fetchart"]["fallback"].set(str(fallback))
+    beets.config["fetchart"]["cover_format"].set("JPEG")
+
+    fetched = fetch_cover_candidate(edit_lib, album_id=_album_id(edit_lib))
+
+    assert fetched is not None
+    assert fetched.image_bytes == _image("PNG")
+    assert _contents(shared) == {"no-cover.png": _image("PNG")}
+
+
+def test_fetch_with_a_cover_format_keeps_a_downloads_own_format(
+    edit_lib: Library, beets_tmp: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The accepted cost of leaving the user's files alone."""
+    from app.beets.cover import fetch_cover_candidate
+
+    _serve_download(monkeypatch, edit_lib, _image("PNG"))
+    beets.config["fetchart"]["cover_format"].set("JPEG")
+
+    fetched = fetch_cover_candidate(edit_lib, album_id=_album_id(edit_lib))
+
+    assert fetched is not None
+    assert (fetched.source, fetched.content_type) == ("cover_art_url", "image/png")
+    assert _files_under(beets_tmp) == []
+
+
 def test_fetch_removes_its_download(
     edit_lib: Library, beets_tmp: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

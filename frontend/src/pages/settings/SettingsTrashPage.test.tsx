@@ -90,7 +90,7 @@ const importedAlbum: TrashedAlbum = {
  * produces, and what that costs is one line — a meta line with tags on a
  * REFUSED row; `album` and `importedAlbum` render that line with tags here. */
 const REFUSED_NOTE =
-  "A link; its files were never moved. Empty all removes only the link.";
+  "A link; its files were never moved. Empty all removes the link, not its files.";
 
 /** The fifth arm: loose files MusicDrop moved aside to replace them — a
  * portrait `Reset to auto` removed, or art a `Save art to library` run
@@ -779,7 +779,7 @@ describe("SettingsTrashPage", () => {
     expect(screen.getByText(REFUSED_NOTE)).toBeInTheDocument();
     // ...and reaches BOTH controls, not only the one it renders beside.
     expect(restore).toHaveAccessibleDescription(/never moved/i);
-    expect(empty).toHaveAccessibleDescription(/Empty all removes only the link/i);
+    expect(empty).toHaveAccessibleDescription(/Empty all removes the link, not its files/i);
     // The heading must not keep promising a restore that cannot happen.
     expect(screen.getByText("Can’t be restored.")).toBeInTheDocument();
     expect(screen.queryByText("Approximate restore.")).not.toBeInTheDocument();
