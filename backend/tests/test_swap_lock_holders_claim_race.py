@@ -30,7 +30,7 @@ from fastapi import HTTPException, Request
 from app import library_busy
 from app.api import artists, trash
 from app.artist_art_jobs.registry import artist_art_backfill_active, get_artist_art_backfill
-from app.beets import cover, delete, duplicates, edit, rename
+from app.beets import cover, delete, duplicates, edit, lyrics, rename
 from app.lyrics_jobs.registry import get_lyrics_backfill, lyrics_backfill_active
 
 _ANY = cast(Any, SimpleNamespace())
@@ -137,6 +137,16 @@ HOLDERS = [
         (cover, "install_cover"),
         False,
         "A library operation is in progress; cover changes available when it finishes",
+        _claim_lyrics,
+        lyrics_backfill_active,
+        True,
+    ),
+    _Holder(
+        "lyrics.mark_instrumental",
+        lambda r: lyrics.mark_instrumental_op(r, 1, _ANY),
+        (lyrics, "mark_instrumental"),
+        False,
+        "A library operation is in progress; marking available when it finishes",
         _claim_lyrics,
         lyrics_backfill_active,
         True,

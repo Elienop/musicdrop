@@ -41,10 +41,19 @@ from beets.library import Library
 from beets.util.lyrics import INSTRUMENTAL_LYRICS, Lyrics
 from beetsplug._utils.requests import HTTPNotFoundError
 
-from app.beets.library import LibraryHandle, _is_instrumental, _music_dir
+from app.beets.edit import ForeignTrackError, _validate_track_ids
+from app.beets.library import (
+    LibraryHandle,
+    _is_instrumental,
+    _music_dir,
+    _require_id,
+    get_album_detail,
+)
 from app.beets.sidecars import PLAIN_EXT, SIDECAR_EXTS, SYNCED_EXT, sidecar_base
 from app.fsutil import open_below, open_root
 from app.models.lyrics import (
+    InstrumentalMarkRequest,
+    InstrumentalMarkResult,
     ItemLyricsOutcome,
     ItemLyricsStatus,
     LyricsBackfillStatus,
@@ -839,6 +848,90 @@ def start_album_lyrics_op(
         on_complete=on_complete,
     )
     return reg.state()
+
+
+def mark_instrumental(
+    lib: Library, *, album_id: int, request: InstrumentalMarkRequest
+) -> InstrumentalMarkResult:
+    """Set or clear beets' ``lyrics_instrumental`` flag on tracks of one album.
+
+    The operator's word, not a backend's verdict, so it has to be undoable: it
+    writes that one field to the database and nothing else, where
+    :func:`_store_instrumental` also records the search and drops marker
+    sidecars. ``lyrics_checked`` staying put is what makes a recorded miss a miss
+    again once the mark is taken back.
+
+    A named track that has lyrics is skipped and counted, not refused: the page
+    that named it was out of date, and the returned album shows the lyrics.
+    """
+    with lib.music_dir_context():
+        album = lib.get_album(album_id)
+        if album is None:
+            raise AlbumNotFoundError(f"album {album_id} not found")
+        by_id = {_require_id(item.id): item for item in album.items()}
+        named = request.track_ids
+        if named is not None:
+            _validate_track_ids(named, by_id)
+            by_id = {track_id: by_id[track_id] for track_id in named}
+
+        changed = skipped_with_lyrics = 0
+        with lib.transaction():
+            for item in by_id.values():
+                if request.instrumental and item.lyrics:
+                    skipped_with_lyrics += 1
+                elif _is_instrumental(item) != request.instrumental:
+                    # A stored 0, never a deleted field: it is what beets itself
+                    # writes for "not instrumental", and without a value of its
+                    # own a track reads the album's (``beet modify -a`` sets both).
+                    item["lyrics_instrumental"] = int(request.instrumental)
+                    item.store()
+                    changed += 1
+
+        detail = get_album_detail(lib, album_id)
+        assert detail is not None  # the album still exists; its tracks were just written
+        return InstrumentalMarkResult(
+            album=detail,
+            changed=changed,
+            skipped_with_lyrics=skipped_with_lyrics if named is not None else 0,
+        )
+
+
+async def mark_instrumental_op(
+    request_obj: Any, album_id: int, payload: InstrumentalMarkRequest
+) -> InstrumentalMarkResult:
+    """Mark: import-gate (409) + shared swap-lock + threadpool, like album edit."""
+    from fastapi import HTTPException
+    from fastapi.concurrency import run_in_threadpool
+
+    from app.beets.config_editor import _swap_lock
+    from app.library_busy import library_job_active, raise_if_swap_blocked_by_job
+
+    app = request_obj.app
+    busy = "A library operation is in progress; marking available when it finishes"
+    if library_job_active():
+        raise HTTPException(status_code=409, detail=busy)
+    async with _swap_lock(app):
+        # Asked again, now the lock is ours: see ``library_busy``'s swap-lock note.
+        raise_if_swap_blocked_by_job(message=busy)
+        handle = app.state.beets_library
+        try:
+            return await run_in_threadpool(
+                mark_instrumental, handle.lib, album_id=album_id, request=payload
+            )
+        except AlbumNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ForeignTrackError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except Exception as exc:  # structured 500 like config Apply / edit
+            raise HTTPException(
+                status_code=500,
+                detail={
+                    "message": f"Marking failed: {exc}",
+                    # beets commits a transaction even when its body raised
+                    # (``Transaction.__exit__``), so earlier tracks can stand.
+                    "recovery": "Some tracks may have changed; reload and retry.",
+                },
+            ) from exc
 
 
 # `lyrics_instrumental` is a flex attr, so presence is a correlated EXISTS. The
