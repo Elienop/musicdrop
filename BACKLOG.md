@@ -895,6 +895,11 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     about 10 px left of the column's centre** (the button is centred, not the dash), so it no
     longer lines up with the lyrics glyph of other rows. The track button has no tooltip;
     its menu says what it does.
+  - **Low, read, not reproduced: a mark whose answer equals the album already on screen
+    leaves its focus target set** (for example the second click of a double-click on a menu
+    item), so a later refetch could move focus to that Lyrics cell. A refused mark clears the
+    target; clearing it on success too would run before the render and break the wanted
+    focus repair.
   - **Low, read, not reproduced: album edit refetches the album after EVERY failure**, so a
     failed edit followed by a failed refetch replaces the page with the load error. The mark
     refetches only after its 500.
