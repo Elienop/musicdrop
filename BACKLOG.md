@@ -54,7 +54,7 @@ entry carries a dated correction block where the pass changed it._
    The full record moved to *Recently shipped* below; what remains from this item is not the
    item but the findings it produced, each filed separately under *Open bugs / hardening*.
 5. ~~**First-run password setup**~~ — **SHIPPED — PR #212, squash `2d6fbc4` = v0.50.0**
-   (2026-09-03; vault decisions 29). Original entry kept for its record. Why: on 2026-09-02 the owner's TrueNAS compose read `$Yy` and `$rSl`
+   (2026-09-03; vault decisions 29). Original entry kept for its record. Why: on 2026-09-02 the owner's TrueNAS compose read two `$name` runs
    inside the `MUSICDROP_PASSWORD_HASH` value as variables and blanked them (compose
    interpolates `$name` in `environment:`), startup said *set but UNREADABLE*, and the fix was
    the `$$` doubling README and `docker-compose.yml` already documented — a known footgun of
@@ -852,9 +852,12 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     `library.db` open for a read past beets' timeout, or a database file that cannot grow (a
     full disk), gives one 500, then every album page and every retry hangs.
     `GET /api/health` keeps answering 200, so the container healthcheck stays green. No way
-    to trigger it from the web was found. The fix belongs upstream (a `finally`); here, a
-    health probe that touches the library would at least make the hang visible. Search
-    words: database is locked, disk I/O error, hangs after 500, health green.
+    to trigger it from the web was found. The fix belongs upstream (a `finally`). Do NOT
+    add a library read to `/api/health` to show the hang: that route needs no session and
+    beets waits for this lock with no timeout (`beets/dbcore/db.py:934`), so the stuck lock
+    would then stop sign-in too (measured by the security seat: one health check silences
+    the app). Search words: database is locked, disk I/O error, hangs after 500, health
+    green.
   - **Low: a 500 after a half-finished write sends no `library:changed`, so the browse list
     stays stale** until the next change. beets commits a transaction even when its body
     raised (`beets/dbcore/db.py:937-964`), so earlier tracks keep their mark. Album edit has
@@ -901,6 +904,12 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     item), so a later refetch could move focus to that Lyrics cell. A refused mark clears the
     target; clearing it on success too would run before the render and break the wanted
     focus repair.
+  - **Info, read, not run, older than the branch: the playlist page and the bank review page
+    have no `key` on their record view**, the shape the album page just lost
+    (`PlaylistDetailPage.tsx`, `BankReviewPage.tsx`; `usePlaylists.ts` and `useBank.ts` write
+    an answer under the id of the latest render). The result would be a wrong page, not a
+    wrong write, and it takes a jump in browser history during a request. Fix shape:
+    `key={data.id}` on both, with a test that fails without it.
   - **Low, read, not reproduced: album edit refetches the album after EVERY failure**, so a
     failed edit followed by a failed refetch replaces the page with the load error. The mark
     refetches only after its 500.
