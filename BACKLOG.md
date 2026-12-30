@@ -110,7 +110,8 @@ entry carries a dated correction block where the pass changed it._
    `item_copied`, `item_hardlinked` and `item_reflinked` events
    (`beets/library/models.py:1059-1096`, 2.15.0) that call `sidecars.move_sidecars` or a copy
    twin. The sidecar leaves during the event, before beets prunes, so beets removes the
-   download folder itself and no extra tidying is needed (measured). **One trap, measured:**
+   download folder itself and no extra tidying is needed (measured), except an album folder
+   picked directly, which stays, empty (beets' own rule). **One trap, measured:**
    Replace moves the OLD album to Trash inside the import run, and those moves send
    `item_moved` too, so the listener must be off for that disposal or the old album's lyrics
    go to Trash with it. Owner decisions it needs: which `.lrc` wins after a Replace, and
@@ -1866,7 +1867,7 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   (`@radix-ui/react-focus-scope/dist/index.mjs:66-68`). Fix shape: move focus to the popover
   itself, NOT to the next row's button (a held Enter would then clear every row).
   `<Popover modal>` would make the page inert while open: **the owner declined it,
-  2026-12-30 ("leave it"), so the popover stays non-modal** and this stays a Low. Search words:
+  2026-12-30 ("leave it"), so the popover stays non-modal**. Search words:
   dismiss, focus lost, ActivityPopover.
 - **Low, NARROWED 2026-12-30 on `feat/instrumental-mark-and-popover-fixes`: a double-click on the
   popover's BOTTOM dismiss button no longer reaches the page; a second press more than one
@@ -1890,7 +1891,9 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   smaller change.
 - ~~**Low: failed rows are not listed first in the popover.**~~ — **CLOSED 2026-12-30 on
   `feat/instrumental-mark-and-popover-fixes`**: `useActivity` lists failed rows first, for the popover and
-  the dashboard glance alike. The original entry: The double-click guard covers the
+  the dashboard glance alike. **What stays, a Low:** a slow second press on the same spot
+  can still dismiss the row that moved up, and with failures grouped first that row is more
+  often another failure. The original entry: The double-click guard covers the
   measured case; a slow second press in the same spot can still dismiss the row that moved up,
   and that row can be a failure. `LibraryDashboard.tsx` already sorts failed first. Also from
   the guard: fast repeated clicks on one spot do nothing after the first, on a dismiss

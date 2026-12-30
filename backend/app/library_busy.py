@@ -62,20 +62,21 @@ _DISK_SYNC = DISK_SYNC
 _CLAIM_LOCK = threading.Lock()
 
 # The beets swap lock, registered once at lifespan startup. It is the SIXTH
-# mutual-exclusion participant: a config Apply, duplicate resolve, delete, tag
-# edit, rename, cover change, instrumental mark, trash restore/empty, or
-# artist-image reset holds it while mutating beets' process globals, the SQLite
-# connection or library files, yet registers no job slot. ``import_gate_clear`` already
-# consults it, so a claim that ignored it would be strictly weaker than the gate
-# it replaced — a producer could pass its gate, spend seconds fingerprinting a
-# folder, and then claim the import slot while an Apply had begun tearing down
-# the very Library handle its worker is about to use.
+# mutual-exclusion participant: a config Apply, Keep downloads write, duplicate
+# resolve, delete, tag edit, rename, cover change, instrumental mark, trash
+# restore/empty, or artist-image reset holds it while mutating beets' process
+# globals, the SQLite connection or library files, yet registers no job slot.
+# ``import_gate_clear`` already consults it, so a claim that ignored it would be
+# strictly weaker than the gate it replaced — a producer could pass its gate,
+# spend seconds fingerprinting a folder, and then claim the import slot while an
+# Apply had begun tearing down the very Library handle its worker is about to use.
 #
 # Module-global rather than plumbed through five registries' start() signatures,
 # because the registries hold no reference to the FastAPI app.
 #
-# Every holder closes its side AFTER acquiring this lock: Config Apply and the
-# holders in duplicates, delete, rename, edit, cover, lyrics and ``app/api/trash.py``
+# Every holder closes its side AFTER acquiring this lock: Config Apply, the Keep
+# downloads write and the holders in duplicates, delete, rename, edit, cover,
+# lyrics and ``app/api/trash.py``
 # call :func:`raise_if_swap_blocked_by_job` / :func:`swap_blocked_by_job`, and
 # the artist-image reset asks its narrower artist-art gate inside
 # :func:`no_claim_in_flight`. Each reads the slots under _CLAIM_LOCK, so every
@@ -98,9 +99,10 @@ def register_swap_lock(lock: object | None) -> None:
 
 
 def _swap_in_progress() -> bool:
-    """Whether a swap-lock holder (config Apply, duplicate resolve, delete, edit,
-    rename, cover, instrumental mark, Trash, artist-image reset) holds the
-    library. Best-effort ``locked()``, never raises if nothing is registered."""
+    """Whether a swap-lock holder (config Apply, Keep downloads write, duplicate
+    resolve, delete, edit, rename, cover, instrumental mark, Trash, artist-image
+    reset) holds the library. Best-effort ``locked()``, never raises if nothing
+    is registered."""
     lock = _SWAP_LOCK
     locked = getattr(lock, "locked", None) if lock is not None else None
     return bool(locked()) if callable(locked) else False
