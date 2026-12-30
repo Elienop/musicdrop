@@ -82,7 +82,7 @@ entry carries a dated correction block where the pass changed it._
    boot and that losing the data volume loses the credential — both amended into *Accepted
    residuals* below — and two fix rounds, each verified adversarially and in the browser,
    landed on the same branch before merge.
-6. ~~**Import carries no `.lrc`/`.txt` sidecars**~~ — **BUILT 2026-12-30.** Listeners on
+6. ~~**Import carries no `.lrc`/`.txt` sidecars**~~ — **BUILT 2026-12-30 in PR #307.** Listeners on
    beets' per-track file events (`backend/app/beets/import_sidecars.py`;
    `beets/library/models.py:1059-1096`, 2.15.0) carry each track's `.lrc`/`.txt` during an
    import and at no other time: reorganize, tag edit, Delete and Trash keep their own carry.
@@ -813,6 +813,15 @@ entry carries a dated correction block where the pass changed it._
       library's prefix (`music-inbox` beside `music`); measured by the security seat.
     - **Artwork.** High-resolution iTunes covers download again (changelog).
 
+16. **An import reads a carried lyrics file into beets' `lyrics` field** (owner, 2026-12-30:
+    yes, as its own branch after PR #307). Today the album page says "No lyrics" for a track
+    whose `.lrc` was just imported, and a fetch then stores a second text beside the file (see
+    *Open bugs*, "The album page does not count a carried file as lyrics"). To settle in its
+    design pass, before any code: a size limit; text that is not UTF-8; whether albums already
+    in the library get the same read; `.lrc` against `.txt` when a track has both; and whether
+    beets then writes the text into the audio file's tags (`import.write`), which could not be
+    confirmed here.
+
 The 40 banked #143 Plex review Minors stay fully adjudicated (2026-08-25, every item
 re-verified against v0.44.0): 12 shipped as the triage fix slice (see Recently shipped), 12
 recorded below, 3 accepted as deliberate, 3 were already fixed. Of the 12 recorded, the
@@ -821,7 +830,7 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
 
 ## Open bugs / hardening
 
-- **What the lyric-sidecar carry leaves open (2026-12-30, from the writers and the two
+- **What the lyric-sidecar carry leaves open (2026-12-30, PR #307, from the writers and the two
   standing seats).** Recorded, not built. One operator behind one password; the input that is
   not theirs is the contents of a download folder.
   - **Two questions, answered by the owner 2026-12-30.** (1) `.lrc` and `.txt` are separate
@@ -844,7 +853,7 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     browser on a scratch library). Plex reads the file. A fetch then fills the field and
     leaves the file alone (fill-gaps-only). Older than this change for any hand-placed
     sidecar; the import now makes it common. Reading the file into the field at import is a
-    new mechanism, with the owner.
+    new mechanism: the owner said yes on 2026-12-30, as its own branch (Next up 16).
   - **Seen on the same scratch pass, not checked on `main`, not in this change's path:** a
     banked no-match row that duplicates a library album cannot be replaced from Review. *Use
     as-is* fails with "decide again with a duplicate action", and *Replace old* then reports
@@ -6590,7 +6599,7 @@ Added by the 2026-08-28 sweeps:
 
 ## Recently shipped
 
-- **An import brings each track's `.lrc`/`.txt` along (2026-12-30).** Next up 6 is built:
+- **An import brings each track's `.lrc`/`.txt` along (PR #307, 2026-12-30).** Next up 6 is built:
   moved with a move, copied under Keep downloads, and after Replace the new download's file
   wins while the old one goes to Trash with its album. Restoring a deleted album returns its
   lyrics, and the two delete dialogs say so. A sidecar move between filesystems now leaves no
