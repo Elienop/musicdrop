@@ -765,7 +765,7 @@ entry carries a dated correction block where the pass changed it._
       reasons made a restore approximate, the pointer to the server log for a failed or
       unusable record, and that Restore "may still work" on a row with no readable tags.
       The link row's old ending, "Empty all removes only the link", read as if Empty all
-      spared every other row: reworded 2026-12-30 on `fix/cover-format-genius-trash-and-keys` (owner). The other three
+      spared every other row: reworded 2026-12-30 in PR #302 = v0.60.1 (owner). The other three
       stay out, to keep the sentences short.
 
 15. **Release notes owed for the beets 2.15 port** (Dependabot's beets PR, 2026-12-29; the pin is
@@ -815,7 +815,7 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   seats).** The port followed beets and added no mechanism; these are recorded, not built.
   One operator behind one password is the threat model for all of them.
   - ~~**Medium: with `fetchart.cover_format` set, the same fetch rewrites your own image.**~~
-    **CLOSED 2026-12-30 on `fix/cover-format-genius-trash-and-keys`** (owner: fix it). The throwaway plugin's
+    **CLOSED 2026-12-30 in PR #302 = v0.60.1** (owner: fix it). The throwaway plugin's
     `cover_format` is cleared on the instance (`_make_fetchart_plugin`), so the user's setting
     is never written; a fetched cover keeps its own format, and README says so. Measured by
     the security seat: 20,480 preview fetches on each image backend, over every combination
@@ -862,7 +862,7 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     (`beetsplug/fetchart.py`, `_logged_get`). A real limit is a new mechanism. Reach: the
     operator's own Fetch press against an art source that answers with such a body.
   - **Low, beets 2.15.0's bug: a refused Genius token raises `KeyError: 'meta'`. The album
-    job half is CLOSED 2026-12-30 on `fix/cover-format-genius-trash-and-keys`; the import half is open.**
+    job half is CLOSED 2026-12-30 in PR #302 = v0.60.1; the import half is open.**
     `_try_backend` now also catches `KeyError` and `TypeError` and the track reads
     `fetch_failed` (tested through the real job with beets' own Genius class and a faked
     401, five bodies). What stays:
@@ -1800,7 +1800,7 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   and the import worker's crash arm (`backend/app/import_jobs/runner.py`). The first is a
   dismissable failed row whose sentence repeats on the next run; the second has no failed row.
 - ~~**Low: a mistyped artist-image key is printed whole in the log.**~~ **CLOSED 2026-12-30
-  on `fix/cover-format-genius-trash-and-keys` for whitespace at either END of the key.** The four `artist_image_*`
+  in PR #302 = v0.60.1 for whitespace at either END of the key.** The four `artist_image_*`
   settings are trimmed with `AfterValidator(str.strip)`. NOT with
   `StringConstraints(strip_whitespace=True)`, the fix shape first recorded here: that also
   refuses non-UTF-8 text, so a key with such a byte stopped the app at import and printed the
@@ -1819,7 +1819,7 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   Related and not fixed by trimming: a key pasted with curly quotes or a zero-width space
   crashes the whole artist-art job, naming only the odd character.
 - ~~**Low: one crafted artist-ID tag ends the whole artist-art job.**~~ **CLOSED 2026-12-30
-  on `fix/cover-format-genius-trash-and-keys`**: `get_artist_mbid` returns `str(uuid.UUID(raw))`. Measured by the
+  in PR #302 = v0.60.1**: `get_artist_mbid` returns `str(uuid.UUID(raw))`. Measured by the
   security seat: nine crafted tags, each run reaching both artists with standard ids in every
   URL; 7 million random strings, every accepted one in standard form. No caller stores or
   compares the id. A crafted 31-digit tag now becomes a valid but wrong id: no image, or
@@ -6343,7 +6343,7 @@ Added by the 2026-08-28 sweeps:
 ## Recently shipped
 
 - **A cover fetch keeps your own image under `cover_format`, a refused Genius key reads as a
-  failed fetch, and three small fixes (`fix/cover-format-genius-trash-and-keys`, 2026-12-30).** Owner's picks from the
+  failed fetch, and three small fixes (PR #302 = v0.60.1, 2026-12-30).** Owner's picks from the
   parked list. Closed under Open bugs with their measurements: the `cover_format` rewrite
   (Medium), the album-job half of the Genius `KeyError`, the mistyped artist-image key (ends
   of the key) and the crafted artist-ID tag. The Trash link row now ends "Empty all removes
