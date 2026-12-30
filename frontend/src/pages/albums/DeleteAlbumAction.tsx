@@ -23,9 +23,9 @@ import {
  * to the artist page (this album is gone). Anything else in the folder is left
  * alone, and the folder survives while something is still in it, so the body
  * must not promise the whole folder. Restore is not a put-back either: it
- * re-imports the tracks and leaves the cover and lyrics in Trash — hence "only
- * the tracks" (BACKLOG.md, open item). The Action button preventDefaults so the
- * dialog stays open showing "Moving…" until the move resolves.
+ * re-imports the tracks with their lyrics and leaves the cover in Trash — hence
+ * "not the cover art" (BACKLOG.md, open item). The Action button preventDefaults
+ * so the dialog stays open showing "Moving…" until the move resolves.
  */
 export function DeleteAlbumAction({ album }: Readonly<{ album: AlbumDetail }>) {
   const navigate = useNavigate();
@@ -52,8 +52,8 @@ export function DeleteAlbumAction({ album }: Readonly<{ album: AlbumDetail }>) {
           <AlertDialogTitle>Move this album to Trash?</AlertDialogTitle>
           <AlertDialogDescription>
             Tracks, cover art, and lyrics move to Trash; other files stay in the
-            folder. Restore re-imports only the tracks. Plex shows the album as
-            unavailable until a rescan.
+            folder. Restore re-imports the tracks and lyrics, not the cover art.
+            Plex shows the album as unavailable until a rescan.
           </AlertDialogDescription>
         </AlertDialogHeader>
         {del.isError && (
