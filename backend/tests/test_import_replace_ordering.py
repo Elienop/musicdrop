@@ -2388,7 +2388,7 @@ def test_a_raise_after_the_files_moved_still_repairs_the_export(
     doomed_line = os.path.relpath(os.fsdecode(doomed.path), str(export_dir_for(lib)))
     assert doomed_line in export.read_text(encoding="utf-8")
 
-    def move_then_die(lib_arg: Any, album: Any, *, trash_dir: Path, origins_dir: Path) -> str:
+    def move_then_die(lib_arg: Any, album: Any, *, trash_dir: Path, **_kwargs: Any) -> str:
         album.move(basedir=os.fsencode(str(trash_dir / "container")))
         raise OSError(errno.EIO, "died after the files moved")
 

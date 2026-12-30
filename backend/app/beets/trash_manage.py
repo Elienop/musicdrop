@@ -131,10 +131,10 @@ _NO_RECORD_NOTE = "Origin unknown. Re-imported under your naming rules."
 #: them — Restore re-imports the tracks under the current naming.
 #:
 #: It names no sidecar: of ``trash.trash_album``'s four callers only ``delete``
-#: carries the lyric files (``delete._carry_the_sidecars``); import Replace and
-#: duplicates-resolve must not, since the new copy lands on the same stem and
-#: would lose lyrics the user still has (``trash.trash_album``, measured). The
-#: entry's listing says what it holds.
+#: carries every lyric file (``delete._carry_the_sidecars``); duplicates-resolve
+#: carries none and import Replace only those the new download replaced, since
+#: the new copy lands on the same stem and would lose lyrics the user still has
+#: (``trash.trash_album``, measured). The entry's listing says what it holds.
 _MOVED_ITEMS_NOTE = "Re-imported under your naming rules."
 #: ``moved="files"``: loose files MusicDrop moved aside to replace them
 #: (``trash.trash_replaced_files`` — a curated poster, an uploaded portrait).

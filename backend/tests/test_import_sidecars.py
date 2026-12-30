@@ -1,0 +1,567 @@
+"""An import carries each track's ``.lrc``/``.txt`` beside it into the library.
+
+Real beets, real FLACs, a real ``Library`` and a real Trash, driven through the
+app's own ``WebImportSession`` + ``run_import_worker``. Only the MusicBrainz
+lookup is canned. Every run is INLINE, on the test's own thread: a switch that
+stayed on after a run would be invisible from a worker thread that has ended.
+"""
+
+from __future__ import annotations
+
+import errno
+import logging
+import os
+import threading
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import pytest
+from beets import config
+from beets.autotag.match import Recommendation as BeetsRec
+from beets.plugins import BeetsPlugin
+from beets.util import FilesystemError
+
+from app.beets import sidecars
+from app.beets.import_session import ImportBridge, WebImportSession, run_import_worker
+from app.beets.import_sidecars import ImportSidecars
+from app.beets.library import close_library
+from app.beets.setup import reset_beets_globals, setup_beets
+from app.beets.trash import trash_album
+from app.models.import_models import (
+    DuplicateAction,
+    DuplicateDecision,
+    DuplicatePrompt,
+    ImportAction,
+    ImportChoice,
+    ParkedAlbum,
+)
+from tests.conftest import origins_for
+from tests.test_import_incremental_e2e import (
+    _install_lookup,
+    _library,
+    _source_folder,
+    _stop_during_placement,
+)
+
+if TYPE_CHECKING:
+    from beets.library import Library
+
+#: Where ``_source_folder``'s two tracks land under the test path format.
+_FILED = Path("Radiohead") / "OK Computer"
+
+
+class _Answers(ImportBridge):
+    """A bridge that answers at once, so a run needs no second thread."""
+
+    def __init__(self, *duplicates: DuplicateAction, choice: ImportAction) -> None:
+        super().__init__()
+        self._duplicates = list(duplicates)
+        self._choice = choice
+
+    def park(self, parked: ParkedAlbum, art_source: str | None = None) -> ImportChoice:
+        return ImportChoice(action=self._choice)
+
+    def park_duplicate(
+        self, prompt: DuplicatePrompt, art_source: str | None = None
+    ) -> DuplicateDecision:
+        return DuplicateDecision(action=self._duplicates.pop(0))
+
+
+def _run(
+    lib: Library,
+    *sources: Path,
+    duplicates: tuple[DuplicateAction, ...] = (),
+    trash_dir: Path | None = None,
+    choice: ImportAction = ImportAction.asis,
+) -> None:
+    session = WebImportSession(
+        lib,
+        None,
+        [os.fsencode(source) for source in sources],
+        None,
+        _Answers(*duplicates, choice=choice),
+        trash_dir,
+        trash_origins_dir=None if trash_dir is None else origins_for(trash_dir),
+    )
+    run_import_worker(session, incremental=False)
+
+
+def _lyrics(source: Path, tag: str, *names: str) -> None:
+    for name in names:
+        (source / name).write_text(f"[00:01.00] {tag} {name}\n", encoding="utf-8")
+
+
+def _files(root: Path) -> list[str]:
+    return sorted(str(p.relative_to(root)) for p in root.rglob("*") if not p.is_dir())
+
+
+@pytest.fixture(autouse=True)
+def _strong_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
+    _install_lookup(monkeypatch, BeetsRec.strong)
+
+
+# --- the file operations -------------------------------------------------------
+
+
+def test_a_move_import_carries_the_lyrics_and_beets_removes_the_folder(tmp_path: Path) -> None:
+    lib = _library(tmp_path, "move")
+    source = _source_folder(tmp_path)
+    _lyrics(source, "new", "01 Track 1.lrc", "01 Track 1.txt", "02 Track 2.lrc")
+
+    _run(lib, source.parent)
+
+    filed = tmp_path / "music" / _FILED
+    assert _files(filed) == [
+        "01 Airbag 1.flac",
+        "01 Airbag 1.lrc",
+        "01 Airbag 1.txt",
+        "02 Airbag 2.flac",
+        "02 Airbag 2.lrc",
+    ]
+    assert (filed / "01 Airbag 1.txt").read_text() == "[00:01.00] new 01 Track 1.txt\n"
+    assert (filed / "02 Airbag 2.lrc").read_text() == "[00:01.00] new 02 Track 2.lrc\n"
+    assert not source.exists(), "beets removes the emptied album folder by its own rule"
+
+
+def test_an_album_folder_picked_directly_is_left_empty(tmp_path: Path) -> None:
+    """beets never removes the folder it was pointed at, only folders below it."""
+    lib = _library(tmp_path, "move")
+    source = _source_folder(tmp_path)
+    _lyrics(source, "new", "01 Track 1.lrc")
+
+    _run(lib, source)
+
+    assert (tmp_path / "music" / _FILED / "01 Airbag 1.lrc").is_file()
+    assert list(source.iterdir()) == []
+
+
+@pytest.mark.parametrize("operation", ["copy", "hardlink", "link", "reflink"])
+def test_an_import_that_keeps_the_download_copies_the_lyrics(
+    tmp_path: Path, operation: str
+) -> None:
+    lib = _library(tmp_path, operation)
+    if operation == "reflink":
+        config["import"]["reflink"] = "auto"  # the test filesystem may not reflink
+    source = _source_folder(tmp_path)
+    _lyrics(source, "seed", "01 Track 1.lrc")
+    seed = source / "01 Track 1.lrc"
+    before = seed.stat()
+
+    _run(lib, source.parent)
+
+    landed = tmp_path / "music" / _FILED / "01 Airbag 1.lrc"
+    assert landed.read_bytes() == seed.read_bytes() == b"[00:01.00] seed 01 Track 1.lrc\n"
+    assert landed.is_file()
+    assert not landed.is_symlink()
+    after = seed.stat()
+    assert (after.st_ino, after.st_nlink, after.st_mtime_ns) == (
+        before.st_ino,
+        1,
+        before.st_mtime_ns,
+    )
+    assert landed.stat().st_ino != after.st_ino
+    assert landed.stat().st_nlink == 1
+
+
+# --- only during an import -----------------------------------------------------
+
+
+def test_nothing_is_carried_for_a_move_made_after_the_import(tmp_path: Path) -> None:
+    """Reorganize, tag edit and Trash own their sidecars; the import must not act on them."""
+    lib = _library(tmp_path, "move")
+    source = _source_folder(tmp_path)
+    _lyrics(source, "new", "01 Track 1.lrc")
+    _run(lib, source.parent)
+    (album,) = lib.albums()
+    trash = tmp_path / "trash"
+
+    trash_album(lib, album, trash_dir=trash, origins_dir=origins_for(trash))
+
+    assert (tmp_path / "music" / _FILED / "01 Airbag 1.lrc").is_file()
+    assert [name for name in _files(trash) if name.endswith(".lrc")] == []
+
+
+def test_a_run_that_raises_half_way_stops_carrying(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lib = _library(tmp_path, "hardlink")
+    source = _source_folder(tmp_path)
+    _lyrics(source, "new", "01 Track 1.lrc", "02 Track 2.lrc")
+    armed = _stop_during_placement(monkeypatch, "hardlink", 2)
+    with pytest.raises(FilesystemError):
+        _run(lib, source.parent)
+    armed["on"] = False
+    filed = tmp_path / "music" / _FILED
+    assert _files(filed) == ["01 Airbag 1.flac", "01 Airbag 1.lrc"], "track 1 kept its lyrics"
+
+    with lib.music_dir_context():
+        item = next(i for i in lib.items() if i.track == 1)
+        item.title = "Renamed"
+        item.move()
+
+    assert _files(filed) == ["01 Airbag 1.lrc", "01 Renamed.flac"]
+
+
+# --- Replace -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("operation", ["move", "hardlink"])
+def test_after_a_replace_the_new_downloads_lyrics_win_track_by_track(
+    tmp_path: Path, operation: str
+) -> None:
+    lib = _library(tmp_path, operation)
+    old = _source_folder(tmp_path, "old")
+    _lyrics(old, "old", "01 Track 1.lrc", "01 Track 1.txt", "02 Track 2.lrc")
+    _run(lib, old)
+    filed = tmp_path / "music" / _FILED
+    kept = (filed / "02 Airbag 2.lrc").stat()
+    new = _source_folder(tmp_path, "new")
+    _lyrics(new, "new", "01 Track 1.lrc")
+    trash = tmp_path / "trash"
+
+    _run(lib, new, duplicates=(DuplicateAction.replace,), trash_dir=trash)
+
+    assert (filed / "01 Airbag 1.lrc").read_text() == "[00:01.00] new 01 Track 1.lrc\n"
+    assert (filed / "01 Airbag 1.txt").read_text() == "[00:01.00] old 01 Track 1.txt\n"
+    assert (filed / "02 Airbag 2.lrc").read_text() == "[00:01.00] old 02 Track 2.lrc\n"
+    # A rename would keep the inode and change the ctime: it never left, not even
+    # to Trash and back.
+    assert (filed / "02 Airbag 2.lrc").stat().st_ctime_ns == kept.st_ctime_ns
+    # The one that lost its place is beside its own track, in the old album's entry.
+    (entry,) = trash.iterdir()
+    assert _files(entry) == [
+        str(_FILED / "01 Airbag 1.flac"),
+        str(_FILED / "01 Airbag 1.lrc"),
+        str(_FILED / "02 Airbag 2.flac"),
+    ]
+    assert (entry / _FILED / "01 Airbag 1.lrc").read_text() == "[00:01.00] old 01 Track 1.lrc\n"
+
+
+def test_a_replace_gives_up_no_name_to_the_next_album_of_the_run(tmp_path: Path) -> None:
+    """Two folders, one run: the first is a Replace, the second is a keep-both."""
+    lib = _library(tmp_path, "move")
+    old = _source_folder(tmp_path, "old")
+    _lyrics(old, "old", "02 Track 2.lrc")
+    _run(lib, old)
+    replacement = _source_folder(tmp_path, "new-a")
+    (replacement / "02 Track 2.flac").rename(tmp_path / "set-aside.flac")
+    beside = _source_folder(tmp_path, "new-b")
+    _lyrics(beside, "beside", "02 Track 2.lrc")
+
+    _run(
+        lib,
+        replacement,
+        beside,
+        duplicates=(DuplicateAction.replace, DuplicateAction.keep_both),
+        trash_dir=tmp_path / "trash",
+    )
+
+    filed = tmp_path / "music" / _FILED
+    assert (filed / "02 Airbag 2.flac").is_file(), "the second album landed on the freed name"
+    assert (filed / "02 Airbag 2.lrc").read_text() == "[00:01.00] old 02 Track 2.lrc\n"
+    assert (beside / "02 Track 2.lrc").is_file()
+
+
+@pytest.mark.parametrize("had_lyrics", [True, False])
+def test_a_replaced_name_is_given_up_once(tmp_path: Path, had_lyrics: bool) -> None:
+    """Two new tracks on one stem (``.flac`` and ``.mp3``): the second is no Replace.
+
+    The old album having no lyrics is the sharp half: its place in Trash is free,
+    so nothing but the pop keeps the first track's new lyrics out of it.
+    """
+    for folder in ("lib", "trash", "dl"):
+        (tmp_path / folder).mkdir()
+    if had_lyrics:
+        (tmp_path / "lib" / "01 A.lrc").write_text("old")
+    (tmp_path / "dl" / "x.lrc").write_text("first")
+    (tmp_path / "dl" / "y.lrc").write_text("second")
+    carrier = ImportSidecars()
+    carrier.album_replaced([(str(tmp_path / "lib/01 A.flac"), str(tmp_path / "trash/01 A.flac"))])
+
+    for source, landed in (("dl/x.flac", "lib/01 A.flac"), ("dl/y.mp3", "lib/01 A.mp3")):
+        carrier.carry(
+            os.fsencode(tmp_path / source), os.fsencode(tmp_path / landed), sidecars.copy_sidecar
+        )
+
+    assert (tmp_path / "lib/01 A.lrc").read_text() == "first"
+    assert _files(tmp_path / "trash") == (["01 A.lrc"] if had_lyrics else [])
+
+
+def test_a_replace_whose_new_lyrics_cannot_be_written_puts_the_old_ones_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    lib = _library(tmp_path, "hardlink")
+    old = _source_folder(tmp_path, "old")
+    _lyrics(old, "old", "01 Track 1.lrc")
+    _run(lib, old)
+    new = _source_folder(tmp_path, "new")
+    _lyrics(new, "new", "01 Track 1.lrc")
+
+    def full(reader: Any, writer: Any, *args: Any) -> None:
+        writer.write(reader.read(4))
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr("app.beets.sidecars.shutil.copyfileobj", full)
+    with caplog.at_level(logging.WARNING, logger="app.beets.sidecars"):
+        _run(lib, new, duplicates=(DuplicateAction.replace,), trash_dir=tmp_path / "trash")
+
+    assert len(list(lib.items())) == 2, "the import itself landed"
+    filed = tmp_path / "music" / _FILED
+    assert (filed / "01 Airbag 1.lrc").read_text() == "[00:01.00] old 01 Track 1.lrc\n"
+    assert "lyric sidecar copy failed" in caplog.text
+
+
+def test_replacing_an_album_whose_audio_is_gone_keeps_its_lyrics(tmp_path: Path) -> None:
+    """Nothing of that album goes to Trash, so its lyrics have no entry to go to."""
+    lib = _library(tmp_path, "move")
+    old = _source_folder(tmp_path, "old")
+    _lyrics(old, "old", "01 Track 1.lrc")
+    _run(lib, old)
+    filed = tmp_path / "music" / _FILED
+    for audio in filed.glob("*.flac"):
+        audio.rename(tmp_path / f"gone-{audio.name}")
+    new = _source_folder(tmp_path, "new")
+    _lyrics(new, "new", "01 Track 1.lrc")
+
+    _run(lib, new, duplicates=(DuplicateAction.replace,), trash_dir=tmp_path / "trash")
+
+    assert (filed / "01 Airbag 1.flac").is_file()
+    assert (filed / "01 Airbag 1.lrc").read_text() == "[00:01.00] old 01 Track 1.lrc\n"
+    assert (new / "01 Track 1.lrc").is_file()
+
+
+# --- what is never overwritten, and what is never carried ----------------------
+
+
+@pytest.mark.parametrize("operation", ["move", "hardlink"])
+def test_a_file_already_at_the_name_wins(tmp_path: Path, operation: str) -> None:
+    lib = _library(tmp_path, operation)
+    source = _source_folder(tmp_path)
+    _lyrics(source, "new", "01 Track 1.lrc")
+    filed = tmp_path / "music" / _FILED
+    filed.mkdir(parents=True)
+    (filed / "01 Airbag 1.lrc").write_text("mine")
+
+    _run(lib, source)
+
+    assert (filed / "01 Airbag 1.flac").is_file()
+    assert (filed / "01 Airbag 1.lrc").read_text() == "mine"
+    assert (source / "01 Track 1.lrc").read_text() == "[00:01.00] new 01 Track 1.lrc\n"
+
+
+@pytest.mark.parametrize("operation", ["move", "hardlink"])
+def test_a_link_or_folder_at_the_lyrics_name_is_left_alone(tmp_path: Path, operation: str) -> None:
+    """Under a Replace too: what is not carried displaces nothing."""
+    lib = _library(tmp_path, operation)
+    old = _source_folder(tmp_path, "old")
+    _lyrics(old, "old", "01 Track 1.lrc", "02 Track 2.lrc")
+    _run(lib, old)
+    secret = tmp_path / "secret"
+    secret.write_text("private")
+    new = _source_folder(tmp_path, "new")
+    (new / "01 Track 1.lrc").symlink_to(secret)
+    (new / "02 Track 2.lrc").mkdir()
+
+    _run(lib, new, duplicates=(DuplicateAction.replace,), trash_dir=tmp_path / "trash")
+
+    filed = tmp_path / "music" / _FILED
+    assert (filed / "01 Airbag 1.lrc").read_text() == "[00:01.00] old 01 Track 1.lrc\n"
+    assert (filed / "02 Airbag 2.lrc").read_text() == "[00:01.00] old 02 Track 2.lrc\n"
+    assert (new / "01 Track 1.lrc").is_symlink()
+    assert (new / "02 Track 2.lrc").is_dir()
+
+
+@pytest.mark.parametrize(
+    ("place", "swapped_in"),
+    [
+        (sidecars.move_sidecar, False),
+        (sidecars.copy_sidecar, False),
+        (sidecars.copy_sidecar, True),
+    ],
+)
+def test_a_pipe_at_the_lyrics_name_neither_blocks_nor_travels(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, place: Any, swapped_in: bool
+) -> None:
+    """Asked of the helpers: beets itself blocks on a pipe in the folder, before any event.
+
+    ``swapped_in`` answers the check as if the pipe arrived after it. Copy only: a
+    move renames the entry and never opens it.
+    """
+    if swapped_in:
+        monkeypatch.setattr(sidecars, "is_sidecar", lambda _path: True)
+    pipe, dst = tmp_path / "01 A.lrc", tmp_path / "02 B.lrc"
+    os.mkfifo(pipe)
+    answers: list[bool] = []
+    worker = threading.Thread(target=lambda: answers.append(place(pipe, dst)), daemon=True)
+    worker.start()
+    worker.join(timeout=5.0)
+
+    assert answers == [False], "blocked on the pipe, or carried it"
+    assert pipe.is_fifo()
+    assert not os.path.lexists(dst)
+
+
+def test_a_link_swapped_in_after_the_check_is_not_read_through(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sidecars, "is_sidecar", lambda _path: True)
+    secret = tmp_path / "secret"
+    secret.write_text("private")
+    (tmp_path / "01 A.lrc").symlink_to(secret)
+
+    assert sidecars.copy_sidecar(str(tmp_path / "01 A.lrc"), str(tmp_path / "02 B.lrc")) is False
+
+    assert not (tmp_path / "02 B.lrc").exists()
+
+
+def test_a_copy_that_fails_leaves_no_part_of_a_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src, dst = tmp_path / "01 A.lrc", tmp_path / "02 B.lrc"
+    src.write_text("whole")
+
+    def full(reader: Any, writer: Any, *args: Any) -> None:
+        writer.write(b"wh")
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr("app.beets.sidecars.shutil.copyfileobj", full)
+
+    assert sidecars.copy_sidecar(str(src), str(dst)) is False
+    assert not dst.exists()
+
+
+# --- a sidecar problem is never the import's ----------------------------------
+
+
+@pytest.mark.parametrize("operation", ["move", "hardlink"])
+def test_a_carry_that_raises_does_not_stop_the_import(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    operation: str,
+) -> None:
+    lib = _library(tmp_path, operation)
+    source = _source_folder(tmp_path)
+    _lyrics(source, "new", "01 Track 1.lrc")
+
+    def boom(*_args: object) -> None:
+        raise RuntimeError("not an OSError")
+
+    monkeypatch.setattr(ImportSidecars, "carry", boom)
+    with caplog.at_level(logging.WARNING, logger="app.beets.import_sidecars"):
+        _run(lib, source)
+
+    assert _files(tmp_path / "music" / _FILED) == ["01 Airbag 1.flac", "02 Airbag 2.flac"]
+    assert "carrying lyric sidecars failed" in caplog.text
+
+
+# --- Settings Apply ------------------------------------------------------------
+
+
+def test_an_import_after_apply_carries_each_sidecar_once(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    beets_dir = tmp_path / "beets"
+    beets_dir.mkdir()
+    (tmp_path / "music").mkdir()
+    (beets_dir / "config.yaml").write_text(
+        f"directory: {tmp_path / 'music'}\nlibrary: {beets_dir / 'library.db'}\n"
+        f"statefile: {beets_dir / 'state.pickle'}\nplugins: []\n"
+        "import:\n  move: yes\npaths:\n  default: $albumartist/$album/$track $title\n",
+        encoding="utf-8",
+    )
+    handle = setup_beets(str(beets_dir))
+    before = _source_folder(tmp_path, "before", album="First")
+    _lyrics(before, "before", "01 Track 1.lrc")
+    with caplog.at_level(logging.WARNING, logger="app.beets"):
+        _run(handle.lib, before)
+        reset_beets_globals(handle, keep_config=True)
+        assert BeetsPlugin.listeners["item_moved"] == []
+        handle = setup_beets(str(beets_dir))
+        try:
+            for album in list(handle.lib.albums()):
+                album.remove(delete=False)
+            for name in ("after", "again"):
+                source = _source_folder(tmp_path, name)
+                _lyrics(source, name, "01 Track 1.lrc")
+                _run(
+                    handle.lib,
+                    source,
+                    duplicates=(DuplicateAction.keep_both,),
+                )
+        finally:
+            close_library(handle.lib)
+
+    assert len(BeetsPlugin.listeners["item_moved"]) == 1
+    filed = tmp_path / "music" / _FILED
+    lyrics = sorted(p.read_text() for p in filed.glob("*.lrc"))
+    assert lyrics == [
+        "[00:01.00] after 01 Track 1.lrc\n",
+        "[00:01.00] again 01 Track 1.lrc\n",
+        "[00:01.00] before 01 Track 1.lrc\n",
+    ]
+    assert [r.getMessage() for r in caplog.records if "sidecar" in r.getMessage()] == []
+
+
+# --- the other shapes an import takes -------------------------------------------
+
+
+def test_an_album_imported_as_tracks_carries_its_lyrics(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _install_lookup(monkeypatch, BeetsRec.none)
+    lib = _library(tmp_path, "move")
+    config["paths"]["singleton"] = "Singles/$title"
+    source = _source_folder(tmp_path)
+    _lyrics(source, "new", "01 Track 1.lrc", "02 Track 2.lrc")
+
+    _run(lib, source.parent, choice=ImportAction.astracks)
+
+    assert _files(tmp_path / "music" / "Singles") == [
+        "Airbag 1.flac",
+        "Airbag 1.lrc",
+        "Airbag 2.flac",
+        "Airbag 2.lrc",
+    ]
+    assert not source.exists()
+
+
+def test_a_two_disc_album_carries_its_lyrics(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both discs hold ``01.flac`` + ``01.lrc``; each lands beside its own track."""
+    from mediafile import MediaFile
+
+    _install_lookup(monkeypatch, BeetsRec.none)
+    lib = _library(tmp_path, "move")
+    config["paths"]["default"] = "$albumartist/$album/$disc-$track $title"
+    release = tmp_path / "downloads" / "release"
+    for disc in (1, 2):
+        folder = _source_folder(tmp_path, f"release/CD{disc}")
+        (folder / "02 Track 2.flac").rename(tmp_path / f"unused-{disc}.flac")
+        tags = MediaFile(str(folder / "01 Track 1.flac"))
+        tags.disc = disc
+        tags.save()
+        _lyrics(folder, f"disc{disc}", "01 Track 1.lrc")
+
+    _run(lib, release.parent)
+
+    filed = tmp_path / "music" / _FILED
+    assert len(list(lib.albums())) == 1, "one album, not one per disc"
+    assert (filed / "01-01 Airbag 1.lrc").read_text() == "[00:01.00] disc1 01 Track 1.lrc\n"
+    assert (filed / "02-01 Airbag 1.lrc").read_text() == "[00:01.00] disc2 01 Track 1.lrc\n"
+    assert not release.exists()
+
+
+@pytest.mark.parametrize("operation", ["move", "hardlink"])
+def test_a_name_that_is_not_utf8_is_carried(tmp_path: Path, operation: str) -> None:
+    lib = _library(tmp_path, operation)
+    source = _source_folder(tmp_path)
+    stem = os.fsdecode(b"01 caf\xe9")
+    (source / "01 Track 1.flac").rename(source / f"{stem}.flac")
+    (source / f"{stem}.lrc").write_bytes(b"[00:01.00] caf\xe9\n")
+
+    _run(lib, source)
+
+    landed = tmp_path / "music" / _FILED / "01 Airbag 1.lrc"
+    assert landed.read_bytes() == b"[00:01.00] caf\xe9\n"

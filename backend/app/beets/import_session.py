@@ -56,6 +56,7 @@ from app.beets.import_operation import (
     file_flags,
     forced_file_operation,
 )
+from app.beets.import_sidecars import ImportSidecars, carrying
 from app.beets.library import (
     LibraryRootUnavailableError,
     _abs_path,
@@ -834,6 +835,9 @@ class WebImportSession(ImportSession):
         # the pipeline serial, so this album's singletons all pass through
         # choose_item before the next choose_match runs.
         self._astracks_in_flight: bool = False
+        # The .lrc/.txt files beside this run's tracks, and the names a Replace
+        # freed for the album being placed.
+        self._sidecars = ImportSidecars()
 
     # ----- the four decision hooks -----
 
@@ -1231,7 +1235,18 @@ class WebImportSession(ImportSession):
                     # container it made, so counting it would make
                     # _replace_partial_note name a container that is not there.
                     lands_in_trash = _album_file_state(lib, album) is _FileState.present
-                    trash_album(lib, album, trash_dir=trash_dir, origins_dir=origins_dir)
+                    moved_audio: list[tuple[str, str]] = []
+                    # This move is the old album's, not the import's: its lyrics
+                    # stay for the tracks the new download has none for.
+                    with carrying(None):
+                        trash_album(
+                            lib,
+                            album,
+                            trash_dir=trash_dir,
+                            origins_dir=origins_dir,
+                            moved_audio=moved_audio,
+                        )
+                    self._sidecars.album_replaced(moved_audio)
                     if lands_in_trash:
                         moved += 1
                 elif state is _FileState.absent:
@@ -1497,6 +1512,8 @@ class WebImportSession(ImportSession):
         # pipeline): clear the flag so this album's own singletons default to
         # SKIP unless it too is decided astracks below.
         self._astracks_in_flight = False
+        # Same window: a Replace frees names for its own album alone.
+        self._sidecars.next_album()
         # This hook only fires for album tasks, so every candidate is an
         # AlbumMatch; typed as Any since beets' task.candidates is the wider
         # list[AlbumMatch | TrackMatch] union (singletons go through choose_item).
@@ -1849,8 +1866,12 @@ class WebImportSession(ImportSession):
 
         The banked-replace seed runs AFTER the flush and never before it: it is
         gated on what that flush recorded as landed.
+
+        Lyric sidecars are carried for beets' pipeline alone: every other move
+        in the app has its own answer for them.
         """
-        super().run()
+        with carrying(self._sidecars):
+            super().run()
         self._flush_album_ids()
         self._seed_replace_from_directive()
 

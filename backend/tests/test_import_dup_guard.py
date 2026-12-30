@@ -38,6 +38,7 @@ from beets.library import Album, Item, Library
 
 from app.bank import store as bank_store
 from app.beets.import_session import ImportBridge, WebImportSession, _SourceFiles
+from app.beets.import_sidecars import ImportSidecars
 from app.beets.library import _require_id
 from app.models.bank import BankApplyDirective
 from app.models.import_models import (
@@ -187,6 +188,8 @@ def _gate_session(
     # __init__ is skipped, so seed the record of what the run is READING; both
     # Replace routes ask it which library rows are the import's own.
     session._source_files = _SourceFiles()
+    # __init__ is skipped, so seed the sidecar carry choose_match and Replace reach.
+    session._sidecars = ImportSidecars()
     return session
 
 
