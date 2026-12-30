@@ -730,7 +730,7 @@ entry carries a dated correction block where the pass changed it._
     - **Zip is not covered by the tar default:** its member names can still move an outside
       file's mtime (open, Low; see *Open bugs / hardening*).
 
-12. ~~**Mark a track instrumental by hand**~~ — **BUILT 2026-12-30 on `feat/instrumental-mark-and-popover-fixes`.**
+12. ~~**Mark a track instrumental by hand**~~ — **BUILT 2026-12-30 in PR #304.**
     `POST /api/albums/{id}/lyrics/instrumental` sets beets' `lyrics_instrumental` on named
     tracks, or on every track of the album without lyrics, and takes it back. Both open
     questions were answered by the owner the same day: a mark writes ONLY that flag, so
@@ -841,7 +841,7 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
 
 ## Open bugs / hardening
 
-- **What the instrumental mark leaves open (2026-12-30, `feat/instrumental-mark-and-popover-fixes`, from the
+- **What the instrumental mark leaves open (2026-12-30, PR #304, from the
   writers and the four standing seats).** Recorded, not built. One operator behind one
   password is the threat model for all of them.
   - **Medium, older than the branch, in beets: one failed COMMIT locks the library until a
@@ -1868,7 +1868,7 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   with "View"; reload, second tab and a new run. The stored list is unbounded on purpose (about
   45 bytes a press). Not measured: a real phone's double tap, private mode, a full quota.
 - ~~**Low: after a dismiss, keyboard focus drops to the page body**~~ — **CLOSED 2026-12-30 on
-  `feat/instrumental-mark-and-popover-fixes`.** The popover itself takes focus before the row leaves, and
+  PR #304.** The popover itself takes focus before the row leaves, and
   again inside the double-click guard (the second press of a double-click had already focused
   the button that moved up). It also opens with focus on itself and is named "Activity".
   Measured in the built-in browser pane: after a double-click on a middle row, Enter
@@ -1880,7 +1880,7 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   `<Popover modal>` would make the page inert while open: **the owner declined it,
   2026-12-30 ("leave it"), so the popover stays non-modal**. Search words:
   dismiss, focus lost, ActivityPopover.
-- **Low, NARROWED 2026-12-30 on `feat/instrumental-mark-and-popover-fixes`: a double-click on the
+- **Low, NARROWED 2026-12-30 in PR #304: a double-click on the
   popover's BOTTOM dismiss button no longer reaches the page; a second press more than one
   second later still does.** A pointer dismiss now holds the popover's height for one second
   (`Element.animate`, no timer or state of ours), so the second click lands on the popover's
@@ -1901,7 +1901,7 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   Measured 2026-12-30. One threshold is decisions #125; narrower fixed columns would be the
   smaller change.
 - ~~**Low: failed rows are not listed first in the popover.**~~ — **CLOSED 2026-12-30 on
-  `feat/instrumental-mark-and-popover-fixes`**: `useActivity` lists failed rows first, for the popover and
+  PR #304**: `useActivity` lists failed rows first, for the popover and
   the dashboard glance alike. **What stays, a Low:** a slow second press on the same spot
   can still dismiss the row that moved up, and with failures grouped first that row is more
   often another failure. The original entry: The double-click guard covers the
@@ -1969,7 +1969,7 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   `SweepRecap`). In a browser that blocks site storage the read throws while rendering; the
   other `localStorage` users guard it. Found by reading, not reproduced.
 - **Low, cosmetic:** ~~the dismiss button has no tooltip~~ (it has one since 2026-12-30,
-  `feat/instrumental-mark-and-popover-fixes`, equal to its label); **touch sizes are 24 px (dismiss) and 32 px (Add to playlist)**, both at decision
+  PR #304, equal to its label); **touch sizes are 24 px (dismiss) and 32 px (Add to playlist)**, both at decision
   #40's bar and under 44 px, **and four test-only class strings ship in the built CSS**
   (`AlbumDetailPage.test.tsx` builds `col-[2/-1]`, `col-start-5`,
   `grid-cols-[auto_auto_auto_auto_1fr]` and `grid-cols-subgrid` as bare utilities, which
@@ -6465,12 +6465,13 @@ Added by the 2026-08-28 sweeps:
 
 ## Recently shipped
 
-- **Mark a track instrumental by hand, and four activity-popover fixes (`feat/instrumental-mark-and-popover-fixes`,
+- **Mark a track instrumental by hand, and four activity-popover fixes (PR #304,
   2026-12-30).** Next up 12 is built: a button in each track's Lyrics cell and a menu beside
   *Fetch missing lyrics* set and clear beets' own `lyrics_instrumental` flag, in the library
   database only. The popover keeps focus after a dismiss, holds its height for a second so a
   double-click on the bottom row stays inside it, lists failed rows first and names its
-  dismiss button. What both leave open is under Open bugs. The `.lrc` plugins were evaluated
+  dismiss button. On a phone the track button is the caret alone, without the dash (owner's
+  choice, 2026-12-30). What both leave open is under Open bugs. The `.lrc` plugins were evaluated
   on the way (Next up 6): build, not adopt.
 
 - **A cover fetch keeps your own image under `cover_format`, a refused Genius key reads as a
