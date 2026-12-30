@@ -190,6 +190,24 @@ describe("ActivityButton", () => {
     expect(dismiss).toHaveBeenCalledTimes(3);
   });
 
+  it("takes focus back from the row a double-click's second press landed on", async () => {
+    // In a browser the second mousedown focuses the button that moved up under
+    // the pointer; the guard stops its click, and Enter must not dismiss it.
+    rows = [failedReorganize, doneArtistArt];
+    const user = userEvent.setup();
+    renderWithProviders(<ActivityButton />);
+    await user.click(screen.getByRole("button", { name: /^Activity/ }));
+    const popover = await screen.findByRole("dialog");
+    expect(popover).toHaveAccessibleName("Activity");
+
+    const movedUp = screen.getByRole("button", { name: "Dismiss Writing artist art" });
+    movedUp.focus();
+    fireEvent.click(movedUp, { detail: 2 });
+    expect(popover).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(dismiss).not.toHaveBeenCalled();
+  });
+
   it("keeps focus on the popover itself when a dismissed row takes its button away", async () => {
     dismissRemovesTheRow();
     rows = [failedReorganize, doneArtistArt];

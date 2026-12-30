@@ -1,7 +1,8 @@
 """Models for the lyrics completeness view (presence + fetch-into-files).
 
-MusicDrop never renders lyrics text — these carry the per-track fetch OUTCOME
-and album/library coverage, not the lyrics themselves.
+MusicDrop never renders lyrics text — these carry the per-track fetch OUTCOME,
+album/library coverage and the hand-set instrumental mark, not the lyrics
+themselves.
 """
 
 from typing import Literal

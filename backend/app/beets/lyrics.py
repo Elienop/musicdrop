@@ -565,8 +565,8 @@ def _early_skip_outcome(
 ) -> ItemLyricsOutcome | None:
     """The "already answered, don't search" outcome for this item, or None when
     the item must actually be fetched."""
-    # Answered already, definitively: beets (or a previous run of ours) flagged
-    # this track as having no lyrics by nature. Deliberately NOT gated on
+    # Answered already, definitively: beets, a previous run of ours or the
+    # operator flagged this track as having no lyrics by nature. Deliberately NOT gated on
     # recheck_misses, and deliberately independent of lyrics_checked — beets'
     # 2.13 migration flags pre-existing instrumentals without setting it.
     if not force and _is_instrumental(item):

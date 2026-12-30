@@ -29,7 +29,7 @@ export function ActivityButton() {
   const { dismiss } = useActivityDismissals();
   // Controlled so a row's "View" deep link closes the popover as it
   // navigates (same posture as the mobile drawer) — otherwise it lingers
-  // over the new page with keyboard focus trapped inside it.
+  // over the new page.
   const [open, setOpen] = useState(false);
   const popoverRef = useRef<HTMLDivElement>(null);
 
@@ -92,6 +92,9 @@ export function ActivityButton() {
       </Tooltip>
       <PopoverContent
         ref={popoverRef}
+        // The popover takes focus on open and after a dismiss, and Radix names
+        // the dialog only from a PopoverTitle, which this one has not got.
+        aria-label="Activity"
         align="end"
         // 16px: the topbar's own side padding on a phone. Radix reports the
         // width left inside it, so the popover narrows below 416px of viewport.
@@ -108,9 +111,12 @@ export function ActivityButton() {
           // second click of a double-click would land on that row's dismiss
           // button or "View" link. `detail` is the click count; a key press
           // is 0. Both calls: the button needs the stop, the link the prevent.
+          // The second press has already focused that button, so the popover
+          // takes focus back: Enter must not dismiss the row that moved up.
           if (event.detail > 1) {
             event.preventDefault();
             event.stopPropagation();
+            popoverRef.current?.focus({ preventScroll: true });
             return;
           }
           // A row's "View" link navigates — close alongside it.

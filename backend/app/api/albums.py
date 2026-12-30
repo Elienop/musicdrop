@@ -81,9 +81,8 @@ _LYRICS_ALBUM_NOT_FOUND_RESPONSE: Final = {
 #: complete list:
 #:   - ``raise_if_library_busy`` - the whole FIVE-job union (import, lyrics,
 #:     artist-art, reorganize, disk-sync) with no exclusions, OR the beets swap
-#:     lock, which TWELVE call sites take (config Apply, album edit, cover
-#:     install, instrumental mark, artist rename, duplicate resolve x2, delete
-#:     x2, trash restore/empty x3) - hence "a beets swap", not a list that would go stale;
+#:     lock, whose holders ``app/library_busy.py`` names - hence "a beets
+#:     swap", not a list or a count that would go stale;
 #:   - then ``reg.start`` -> ``claim_slot``, which re-checks that union and
 #:     additionally refuses when the lyrics slot itself is already taken.
 _LYRICS_FETCH_BUSY_RESPONSE: Final = {
