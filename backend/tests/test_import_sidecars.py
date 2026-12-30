@@ -231,6 +231,24 @@ def test_an_empty_lyrics_file_stays_in_the_download(
     ]
 
 
+def test_a_pipe_named_like_lyrics_is_refused_for_what_it_is(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A FIFO has no bytes either. "Empty" is said of a file only."""
+    pipe = tmp_path / "01 Track 1.lrc"
+    os.mkfifo(pipe)
+
+    with caplog.at_level(logging.WARNING, logger="app.beets"):
+        ImportSidecars().carry(
+            os.fsencode(tmp_path / "01 Track 1.flac"),
+            os.fsencode(tmp_path / "01 Airbag 1.flac"),
+            sidecars.move_sidecar,
+        )
+
+    assert _sidecar_log(caplog) == [f"lyric sidecar kept, not a regular file: {str(pipe)!r}"]
+    assert not (tmp_path / "01 Airbag 1.lrc").exists()
+
+
 @pytest.mark.parametrize("operation", ["move", "hardlink"])
 def test_a_track_named_like_lyrics_is_filed_as_a_track(tmp_path: Path, operation: str) -> None:
     """beets reads audio by content: a FLAC named ``01 Track 1.lrc`` is track 2."""
