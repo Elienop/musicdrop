@@ -209,9 +209,9 @@ describe("marking the whole album", () => {
   });
 
   test.each([
-    ["this album's fetch", 7],
-    ["another lyrics job", null],
-  ])("is disabled while %s runs", async (_case, albumId) => {
+    ["this album's fetch", 7, 0],
+    ["another lyrics job", null, 1],
+  ])("is disabled while %s runs", async (_case, albumId, fetchButtons) => {
     server.use(
       http.get(JOB_URL, () =>
         HttpResponse.json({ ...idleJob, phase: "running", total: 9, album_id: albumId }),
@@ -219,6 +219,9 @@ describe("marking the whole album", () => {
     );
     const user = await renderAlbum();
     await screen.findByText(albumId === 7 ? /Fetching lyrics/ : "another lyrics job is running");
+    // This album's fetch has Stop in its place. Asked before the menu opens,
+    // which hides every button from the query.
+    expect(screen.queryAllByRole("button", { name: /fetch missing/i })).toHaveLength(fetchButtons);
     await user.click(moreButton());
     const items = await screen.findAllByRole("menuitem");
     expect(items).toHaveLength(2);
@@ -259,11 +262,13 @@ describe("a mark that fails", () => {
   });
 
   test("shows the server's cause and its recovery line", async () => {
-    refuse({ detail: { message: "Marking failed: disk full", recovery: "Reload and retry." } }, 500);
+    const message = "Couldn’t change the instrumental mark: disk full";
+    const recovery = "Some tracks may have changed. Check the list, then try again.";
+    refuse({ detail: { message, recovery } }, 500);
     const user = await renderAlbum();
     await pick(user, lyricsButton("In Limbo"), "Mark as instrumental");
-    expect(await within(row("In Limbo")).findByText("Marking failed: disk full")).toBeInTheDocument();
-    expect(within(row("In Limbo")).getByText("Reload and retry.")).toBeInTheDocument();
+    expect(await within(row("In Limbo")).findByText(message)).toBeInTheDocument();
+    expect(within(row("In Limbo")).getByText(recovery)).toBeInTheDocument();
   });
 
   test("album-wide, says so on the status line and on no track", async () => {
@@ -319,6 +324,33 @@ describe("while a mark is in flight", () => {
     await user.click(lyricsButton("Optimistic"));
     expect(await screen.findByRole("menuitem")).not.toHaveAttribute("aria-disabled");
     expect(sent).toHaveLength(1);
+  });
+
+  test.each([
+    ["a track's button", () => lyricsButton("In Limbo"), "Mark as instrumental", "2 instrumental"],
+    ["the album-wide one", moreButton, "Mark all 2 as instrumental", "3 instrumental"],
+  ])("the answer leaves focus alone while %s is still there", async (_case, trigger, item, count) => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    server.use(
+      http.post(MARK_URL, async ({ request }) => {
+        const body = (await request.json()) as MarkRequest;
+        await held;
+        applyMark(body);
+        return answer();
+      }),
+    );
+    const user = await renderAlbum();
+    await pick(user, trigger(), item);
+    await waitFor(() => expect(trigger()).toHaveFocus());
+    // The reader clicks on plain text: nothing holds focus.
+    await user.click(screen.getByText("Tracks"));
+    expect(document.body).toHaveFocus();
+
+    release();
+    await waitFor(() => expect(status()).toHaveTextContent(count));
+    expect(trigger()).toBeInTheDocument();
+    expect(document.body).toHaveFocus();
   });
 });
 
@@ -395,8 +427,17 @@ async function renderWithLinks() {
   return { user, client };
 }
 
-describe("after a refused mark", () => {
-  test("a later refetch does not move focus to the cell it was sent from", async () => {
+describe("after a mark is answered", () => {
+  /** Lyrics turn up for In Limbo by another way, and its button goes. */
+  async function lyricsArrive(client: QueryClient) {
+    album = albumOf(
+      album.tracks.map((t) => (t.id === 3 ? { ...t, has_lyrics: true, instrumental: false } : t)),
+    );
+    await client.invalidateQueries({ queryKey: ["album", 7] });
+    await within(row("In Limbo")).findByText("Has lyrics");
+  }
+
+  test("a refused one: a later refetch does not move focus to the cell it was sent from", async () => {
     server.use(http.post(MARK_URL, () => HttpResponse.json({ detail: "busy" }, { status: 409 })));
     const { user, client } = await renderWithLinks();
     await pick(user, lyricsButton("In Limbo"), "Mark as instrumental");
@@ -406,10 +447,19 @@ describe("after a refused mark", () => {
     await user.click(screen.getByText("Tracks"));
     expect(document.body).toHaveFocus();
 
-    // Something else changes another track.
-    album = albumOf(album.tracks.map((t) => (t.id === 2 ? { ...t, has_lyrics: true } : t)));
-    await client.invalidateQueries({ queryKey: ["album", 7] });
-    await screen.findByText(/^2 of 4 tracks have lyrics/);
+    await lyricsArrive(client);
+    expect(document.body).toHaveFocus();
+  });
+
+  test("one that went through: a later refetch does not either", async () => {
+    const { user, client } = await renderWithLinks();
+    await pick(user, lyricsButton("In Limbo"), "Mark as instrumental");
+    await within(row("In Limbo")).findByText("instrumental");
+    await waitFor(() => expect(lyricsButton("In Limbo")).toHaveFocus());
+    await user.click(screen.getByText("Tracks"));
+    expect(document.body).toHaveFocus();
+
+    await lyricsArrive(client);
     expect(document.body).toHaveFocus();
   });
 });

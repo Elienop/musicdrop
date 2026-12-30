@@ -155,9 +155,9 @@ function AlbumDetailView({ album }: Readonly<{ album: AlbumDetail }>) {
   const mark = useMarkInstrumental(album.id);
   // Focus goes back to the menu's button by itself. When the answer shows the
   // track has lyrics after all, that button is gone and focus is on <body>: put
-  // it on the cell (or the status line) the mark was sent from. Keyed on the
-  // album, not on the mutation: the mutation's own render can come first, with
-  // the button still there.
+  // it on the cell (or the status line) the mark was sent from. While the button
+  // is still there, focus is left alone. Keyed on the album, not on the mutation:
+  // the mutation's own render can come first, with the button still there.
   const markedFrom = useRef<HTMLElement | null>(null);
   const sendMark: SendMark = (request, from) => {
     markedFrom.current = from;
@@ -172,7 +172,11 @@ function AlbumDetailView({ album }: Readonly<{ album: AlbumDetail }>) {
   useEffect(() => {
     const from = markedFrom.current;
     markedFrom.current = null;
-    if (from && document.activeElement === document.body) {
+    if (
+      from &&
+      document.activeElement === document.body &&
+      !from.querySelector("[aria-haspopup=menu]")
+    ) {
       from.focus({ preventScroll: true });
     }
   }, [album]);

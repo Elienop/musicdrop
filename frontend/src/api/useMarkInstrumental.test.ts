@@ -94,12 +94,19 @@ describe("useMarkInstrumental", () => {
   it("keeps the 500's recovery line and refetches, as some tracks may have changed", async () => {
     const { error, listIsStale } = await failWith(() =>
       HttpResponse.json(
-        { detail: { message: "Marking failed: disk full", recovery: "Reload and retry." } },
+        {
+          detail: {
+            message: "Couldn’t change the instrumental mark: disk full",
+            recovery: "Some tracks may have changed. Check the list, then try again.",
+          },
+        },
         { status: 500 },
       ),
     );
-    expect(error?.message).toBe("Marking failed: disk full");
-    expect((error as MarkFailedError).recovery).toBe("Reload and retry.");
+    expect(error?.message).toBe("Couldn’t change the instrumental mark: disk full");
+    expect((error as MarkFailedError).recovery).toBe(
+      "Some tracks may have changed. Check the list, then try again.",
+    );
     expect(listIsStale()).toBe(true);
   });
 

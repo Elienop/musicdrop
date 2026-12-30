@@ -70,8 +70,9 @@ export function useMarkInstrumental(albumId: number) {
       invalidateLibraryContent(queryClient);
     },
     onError: (error) => {
-      // Only this failure may have changed some tracks. After any other the page
-      // is still right, and a refetch that also failed would replace it.
+      // Only this failure is known to have stopped part-way. A lost answer may
+      // have been written too, but a refetch that also failed would replace the
+      // page; the event stream or a retry puts it right.
       if (error instanceof MarkFailedError && error.recovery !== null) {
         invalidateLibraryContent(queryClient);
       }
