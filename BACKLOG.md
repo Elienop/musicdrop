@@ -82,42 +82,20 @@ entry carries a dated correction block where the pass changed it._
    boot and that losing the data volume loses the credential — both amended into *Accepted
    residuals* below — and two fix rounds, each verified adversarially and in the browser,
    landed on the same branch before merge.
-6. **Import carries no `.lrc`/`.txt` sidecars** (owner question 2026-09-14; not started, needs
-   the owner's word). A yubal album imported through Add from folder left its `.lrc` files in the
-   download folder: beets imports audio files only and, after a move, removes a source folder only
-   when what is left is clutter (`clutter: ["Thumbs.DB", ".DS_Store"]`, beets 2.14.0), and the
-   import path has no sidecar call (reorganize and tag-edit moves carry them through
-   `sidecars.move_sidecars`). Recommended, not decided: on beets' per-track
-   `item_moved`/`item_copied` events (both carry source and destination), carry sidecars with
-   `move_sidecars` plus copy and hardlink variants (beets also sends `item_hardlinked`), tidying
-   empty folders up to the import root, not the library root. Sidecars follow their track's
-   operation (vault `decisions` #51), so this lands with item 7.
-   **Owner, 2026-09-24: low priority**, *"not really that important since i can fetch"*. Seen again
-   live on v0.52.1, on the same kind of yubal album. Under `move` the audio left, and one `.lrc`
-   kept the download folder: beets prunes a folder it moved from only when nothing but `clutter`
-   is left (`importer/tasks.py:536-539`, `util/__init__.py:307-318`, 2.14.0). No plugin that ships
-   with beets carries sidecars such as `.lrc`; fetchart moves only the one cover image it picks
-   (`beetsplug/fetchart.py:1536-1538`). beets' plugin index lists two third-party ones,
-   `beets-copyartifacts` and `beets-filetote`; filetote also follows `beet move` (reference
-   checkout `docs/plugins/index.rst:475-491`). ~~Neither is evaluated.~~
-   **Both evaluated 2026-12-30 on beets 2.15.0, real imports in a scratch library; the answer
-   is build, not adopt.** `beets-copyartifacts3` 0.1.7 stops a move or copy import after the
-   first track (`TypeError: cannot use a string pattern on a bytes-like object`) and carries
-   nothing under hardlink. `beets-filetote` 1.4.0 works from the `beet` command under move,
-   copy and hardlink, but acts only on `cli_exit`, which an in-process import never sends, so
-   here it carries nothing; called by hand after each run it skips a source folder it has seen
-   before and replays a growing queue. The build: listeners on beets' own `item_moved`,
-   `item_copied`, `item_hardlinked` and `item_reflinked` events
-   (`beets/library/models.py:1059-1096`, 2.15.0) that call `sidecars.move_sidecars` or a copy
-   twin. The sidecar leaves during the event, before beets prunes, so beets removes the
-   download folder itself and no extra tidying is needed (measured), except an album folder
-   picked directly, which stays, empty (beets' own rule). **One trap, measured:**
-   Replace moves the OLD album to Trash inside the import run, and those moves send
-   `item_moved` too, so the listener must be off for that disposal or the old album's lyrics
-   go to Trash with it. Owner decisions it needs: which `.lrc` wins after a Replace, and
-   whether a sidecar is copied or hard-linked when Keep downloads is on (copy leaves the
-   seeding file alone). Not run: the full web import session, cross-filesystem, multi-disc,
-   singletons, reflink.
+6. ~~**Import carries no `.lrc`/`.txt` sidecars**~~ — **BUILT 2026-12-30.** Listeners on
+   beets' per-track file events (`backend/app/beets/import_sidecars.py`;
+   `beets/library/models.py:1059-1096`, 2.15.0) carry each track's `.lrc`/`.txt` during an
+   import and at no other time: reorganize, tag edit, Delete and Trash keep their own carry.
+   A move moves the file, and beets then removes the emptied download folder itself; every
+   Keep-downloads operation (copy, hardlink, link, reflink) COPIES it, so the download's file
+   is never touched (owner, 2026-12-30). After Replace the new download's file wins and the
+   old one joins its track in the old album's Trash entry; where the new download has none,
+   the old one stays (owner, same day). Trash Restore is a re-import, so it now brings the
+   lyrics back too. Both third-party plugins were run on 2.15.0 first and rejected:
+   `beets-copyartifacts3` 0.1.7 stops a move or copy import after the first track, and
+   `beets-filetote` 1.4.0 acts only when the `beet` command exits, which an in-process import
+   never does. What it leaves open is under Open bugs, "What the lyric-sidecar carry leaves
+   open".
 7. **Download providers** (owner ruling 2026-09-14, vault `decisions` #51; ~~not started~~ —
    **BUILT on `feat/sources-add-from-folder`**, branch 2, 2026-09-26, except what the bullets
    below still owe). Replaces the saved "Download folders" idea; ~~Add from folder's path is a
@@ -534,12 +512,12 @@ entry carries a dated correction block where the pass changed it._
      `TrashRowsNotRemovedError`, `TrashDeleteIncompleteError`) is REMOVED; entries further
      down that name it describe released versions. Restore still reads the `moved="folder"`
      records those versions wrote. Open:
-     - **Restore brings back the audio only — owner's call.** Delete then Restore re-imports
-       the tracks; the cover and the `.lrc` files stay in Trash, the origin record is consumed
-       and a 0-track row remains (measured; the lyric half is pinned, the cover half is not).
-       Every deleted album now, where it used to be shared-folder albums only. Item 6 above
-       (import carries sidecars) would return the lyrics for every import; the cover needs
-       Restore to set it from the entry.
+     - **Restore does not bring back the cover — owner's call.** Delete then Restore
+       re-imports the tracks, and since item 6 above their `.lrc`/`.txt` files with them
+       (pinned, `test_restoring_a_deleted_album_brings_its_sidecars_back`); the cover stays in
+       Trash, the origin record is consumed and a 0-track row remains (the cover half is
+       measured, not pinned). Every deleted album, where it used to be shared-folder albums
+       only. The cover needs Restore to set it from the entry.
      - **A failed row removal leaves the album listed with its files in Trash.** The error
        says to retry before emptying, a retry finishes the delete, and Empty refuses an entry
        the library still lists ("Delete the album again, then empty Trash."; a lone track gets
@@ -840,6 +818,54 @@ three that sat under Open bugs shipped in #184; the nine under Deferred minors r
 Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
 
 ## Open bugs / hardening
+
+- **What the lyric-sidecar carry leaves open (2026-12-30, from the writers and the two
+  standing seats).** Recorded, not built. One operator behind one password; the input that is
+  not theirs is the contents of a download folder.
+  - **Two questions with the owner.** (1) `.lrc` and `.txt` are handled as separate names, so
+    after Replace an old `.lrc` stays beside a new `.txt`, and Plex prefers the `.lrc`. (2) On
+    Replace ANY regular file at the name displaces the library's lyrics, an empty or
+    unreadable one too (measured by the security seat); the old file is in Trash and the log
+    says so. Whether an empty file counts as lyrics is not decided.
+  - **`import.group_albums: yes` (off by default): Replace of two albums in one folder gives
+    only the last its new lyrics.** beets then chooses every album of a folder before placing
+    any, and the freed names are cleared at each choice (measured by the code seat: album A
+    keeps the old lyrics and its new `.lrc` stays in the download; B is right). Nothing is
+    lost. Two older comments in `choose_match` (`_flush_album_ids`, `_astracks_in_flight`)
+    assume the same order and are not measured. A fix would keep the record per task. beets'
+    `import_task_files` event (`beets/importer/tasks.py:685`) is import-only and fires after
+    the rows are stored and before the prune (measured by the security seat); if the on/off
+    switch ever needs a second mechanism, move the carry to that event instead.
+  - **A replaced track whose audio is already gone keeps its old lyrics.** It gets no Trash
+    entry to put them in, so the new file stays in the download (pinned for a whole album,
+    measured for one track). Closing it needs `trash_replaced_files` and its protected-tree
+    checks.
+  - **`convert.auto` imports leave the lyrics in the download**, as before: the plugin points
+    the item at a temporary file first (`beetsplug/convert.py:740-757`), so nothing sits
+    beside the event's source. Read, not run.
+  - **A program that can write the download folder can race a link or a pipe into the
+    library** on a same-filesystem move: `lstat`, then the rename (measured, about four in
+    ten tries with a tight loop). It can already do that with no race by making the audio
+    file a link. The copy path let none through in four million tries. MusicDrop's own reader
+    refuses links and pipes; Plex would follow the link.
+  - **What stays in the download:** `Song.LRC`, `Song.en.lrc` and any file matching no track.
+    Under move that keeps the folder. Two tracks sharing a stem share one sidecar: both get a
+    copy under Keep downloads, the first takes it under move.
+  - **A case-insensitive library:** an old sidecar whose name differs only in case is not
+    seen as replaced; it is kept, the new one stays in the download, and the log says so
+    (measured).
+  - **The carry runs between beets' file operation and its database write.** A process killed
+    there leaves the audio in the library and its row naming the download; the window
+    existed before and is now as long as the lyrics take to move.
+  - **Small:** in a Replace a link or folder at the new lyrics name logs "not a regular
+    file" twice. `import_session.py` still prints some download paths unquoted in its own
+    log lines (older than this change). The freed-names step sits inside Replace's own
+    failure handling, so a library read failing right there would report the Replace as
+    failed after the old copies moved (read; it needs the database to fail between two
+    successful uses).
+  - **Not run:** a real network share, a real reflink (`auto` may have copied), the Settings
+    Apply route itself (the test runs its teardown and setup functions), albums already
+    imported (Fetch lyrics covers those).
 
 - **What the instrumental mark leaves open (2026-12-30, PR #304, from the
   writers and the four standing seats).** Recorded, not built. One operator behind one
@@ -6370,7 +6396,8 @@ these are what was left, with the measurement that produced each.
   deleted header echo used to serve, so nobody should re-add it.
 - PlaylistDetail stale-snapshot move-PUT (self-heals on refetch).
 - Remove-to-empty stale focus; playlist-import focus-after-resolve.
-- Trash restore leaves `.lrc`/`.txt` sidecars behind in Trash (v1 limitation, noted in #67).
+- ~~Trash restore leaves `.lrc`/`.txt` sidecars behind in Trash (v1 limitation, noted in #67).~~
+  Closed 2026-12-30: an import carries them, and Restore is a re-import (Next up 6).
 - Trash restore leaves the emptied source folder behind as a 0-track husk row in the listing
   (name-independent; beets moves the files but never prunes the dir — Empty clears it).
   Since #189 a zero-track row keeps Restore ENABLED with an honest uncertainty note
@@ -6464,6 +6491,13 @@ Added by the 2026-08-28 sweeps:
   post-Apply hop change; this page was left as found. Same fix, one page.
 
 ## Recently shipped
+
+- **An import brings each track's `.lrc`/`.txt` along (2026-12-30).** Next up 6 is built:
+  moved with a move, copied under Keep downloads, and after Replace the new download's file
+  wins while the old one goes to Trash with its album. Restoring a deleted album returns its
+  lyrics, and the two delete dialogs say so. A sidecar move between filesystems now leaves no
+  part of a file when it fails, for reorganize, tag edit and Delete as well. What it leaves
+  open is under Open bugs.
 
 - **Mark a track instrumental by hand, and four activity-popover fixes (PR #304,
   2026-12-30).** Next up 12 is built: a button in each track's Lyrics cell and a menu beside
