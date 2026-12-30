@@ -77,6 +77,7 @@ _TYPED = [
         _read("", "deezer must be a collection, not bool", 4, 8),
     ),
     ("verbose: x\n", _read("verbose", "must be a number", 3, 9)),
+    ("plugins: []\nverbose: x\n", _read("verbose", "must be a number", 4, 9)),
     ("timeout: x\n", _read("timeout", "must be numeric, not str", 3, 9)),
     # PyYAML keeps the last of a repeated key, so the row goes on that one.
     ("timeout: 5\ntimeout: x\n", _read("timeout", "must be numeric, not str", 4, 9)),
@@ -123,6 +124,7 @@ _TYPED = [
         "disabled-plugins-int",
         "deezer-no",
         "verbose-str",
+        "verbose-with-no-plugin",
         "timeout-str",
         "timeout-repeated",
         "replace-int",
@@ -260,7 +262,6 @@ def test_a_float_tag_prints_nothing(
         "x: 2001-12-14 21:59:43.1234567\n",
         'lastgenre:\n  separator: "a\x85b"\n',
         'lastgenre:\n  separator: "a\u2028b"\n',
-        "plugins: []\nverbose: x\n",
         "plugins: [advancedrewrite]\nadvancedrewrite:\n  - artist ODD EYE CIRCLE: Odd Eye Circle\n",
         "plugins: [loadext]\nloadext: []\n",
     ],
@@ -277,7 +278,6 @@ def test_a_float_tag_prints_nothing(
         "timestamp-seven-digits",
         "next-line-quoted",
         "line-separator-quoted",
-        "verbose-with-no-plugin",
         "list-section-advancedrewrite",
         "list-section-loadext",
     ],
@@ -289,8 +289,7 @@ def test_what_beets_loads_is_clean_and_saves_as_typed(
     ``the`` and ``inline``, and the dump rewrote ``-0644`` into a value beets
     refuses. What lands on disk is the text beets was asked about.
 
-    beets reads ``verbose`` only for a plugin's listener, so with no plugin a bad
-    one boots. ``advancedrewrite`` and ``loadext`` read their section as a list
+    ``advancedrewrite`` and ``loadext`` read their section as a list
     (``beetsplug/advancedrewrite.py:168``, ``beetsplug/loadext.py:29``)."""
     text = _head(beets_library) + section
 

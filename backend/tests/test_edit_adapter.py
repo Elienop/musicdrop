@@ -832,7 +832,6 @@ def test_apply_sidecar_failure_does_not_fail_the_move(
     """An OSError moving a sidecar is logged, never raised: the audio has already
     moved, so the per-track outcome must stay truthful about the audio."""
     import logging
-    import shutil
 
     from app.beets.edit import apply_album_edit
 
@@ -843,9 +842,9 @@ def test_apply_sidecar_failure_does_not_fail_the_move(
     def boom(*a: object, **k: object) -> None:
         raise OSError("read-only file system")
 
-    # beets' own util.move uses os.replace (+ copyfileobj), never shutil.move, so
+    # beets' own util.move uses os.replace (+ copyfileobj), never os.rename, so
     # this breaks ONLY the sidecar move.
-    monkeypatch.setattr(shutil, "move", boom)
+    monkeypatch.setattr(os, "rename", boom)
 
     req = AlbumEditRequest(album=AlbumFieldEdits(album_artist="Radiohead (Live)"))
     with caplog.at_level(logging.WARNING, logger="app.beets.sidecars"):

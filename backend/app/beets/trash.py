@@ -264,7 +264,9 @@ def trash_album(
     because the callers disagree: ``app.beets.delete`` carries the lyric
     sidecars, import Replace must not — measured, the surviving ``01 T1.lrc``
     sits at exactly the stem ``item.destination()`` gives the new copy of the
-    same album, which would lose the lyrics the user still has.
+    same album, which would lose the lyrics the user still has. Replace reads the
+    pairs for one thing: a sidecar the new download brings its own copy of joins
+    its track here (``app.beets.import_sidecars``).
 
     Guarded on BOTH sides of the move, because neither half is enough alone.
     beets' ``Item.move`` (2.12 onward) silently skips a source file that is not there

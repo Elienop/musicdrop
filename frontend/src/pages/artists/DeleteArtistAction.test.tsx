@@ -47,8 +47,8 @@ function renderAction(albumCount = 3) {
 function body(count: number, plural: string, folder: string, noun: string): string {
   return (
     `Tracks, cover art, and lyrics from ${count} album${plural} by Daft Punk ` +
-    `move to Trash; other files stay in ${folder}. Restore re-imports only the ` +
-    `tracks. Plex shows ${noun} as unavailable until a rescan.`
+    `move to Trash; other files stay in ${folder}. Restore re-imports the ` +
+    `tracks and lyrics, not the cover art. Plex shows ${noun} as unavailable until a rescan.`
   );
 }
 
@@ -61,7 +61,7 @@ describe("DeleteArtistAction", () => {
   beforeEach(() => vi.restoreAllMocks());
 
   it.each([THREE, ONE])(
-    "says what Delete actually moves for %i album(s), promising only the tracks back",
+    "says what Delete actually moves for %i album(s), promising the tracks and lyrics back but not the cover",
     async (count, plural, folder, noun) => {
       renderAction(count);
       await userEvent.click(screen.getByRole("button", { name: /delete artist/i }));

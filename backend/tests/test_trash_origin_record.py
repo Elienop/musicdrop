@@ -946,7 +946,8 @@ def test_a_replace_written_entry_gets_a_note_claiming_no_sidecar_it_does_not_hol
     Four callers write ``moved="items"`` and share this note. Only
     ``app.beets.delete`` follows the move with ``_carry_the_sidecars``; Replace,
     duplicates-resolve and ``duplicates`` deliberately do not, so the ``.lrc``
-    stays at the old stem. The note used to promise "the cover and lyric files
+    stays at the old stem (Replace sends one after it only to make room for the
+    new download's own). The note used to promise "the cover and lyric files
     stay in this Trash entry" for all four.
     """
     lib = _seeded_library(tmp_path, folder="Portishead/Dummy")

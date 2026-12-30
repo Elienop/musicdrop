@@ -171,9 +171,8 @@ def test_a_delete_across_a_real_filesystem_boundary_carries_audio_and_sidecars(
     """The front-door delete on the SHIPPED layout: /music and /data are two mounts.
 
     Every other delete test puts Trash beside the library, where ``os.rename``
-    succeeds and ``shutil.move``'s copy-then-unlink fallback never runs — for the
-    audio (beets' own ``util.move``) or for the lyric sidecars (``move_sidecars``
-    uses ``shutil.move`` rather than ``os.replace`` for exactly this reason).
+    succeeds and the copy-then-unlink fallback never runs — for the audio (beets'
+    own ``util.move``) or for the lyric sidecars (``sidecars._move_across``).
     Here the kernel picks the fallback itself, and what this asserts is that the
     delete still lands whole: both tracks, the tracked cover and the sidecar in
     the container, the source folder pruned, the album dropped.

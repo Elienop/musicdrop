@@ -48,7 +48,8 @@ function deleteError(error: unknown): DeleteFailedError {
 }
 
 /** Move an album's tracks, cover and lyrics to Trash and drop its DB rows.
- * Other files in the folder stay, and Restore re-imports only the tracks.
+ * Other files in the folder stay. Restore re-imports the tracks and lyrics, not
+ * the cover.
  * On success the album is gone library-wide, so blow the cache to refetch every
  * roster/grid/stat. */
 export function useDeleteAlbum() {

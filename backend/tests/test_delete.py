@@ -118,19 +118,16 @@ def test_a_sidecar_that_will_not_move_does_not_fail_the_delete(
     half-moved.
 
     The fault is injected by suffix so only the sidecar move fails: patching
-    ``shutil.move`` outright would also hit the movers in ``trash.py``.
+    ``os.rename`` outright would also hit the movers in ``trash.py``.
     """
-    import shutil as shutil_mod
+    real_rename = os.rename
 
-    real_move = shutil_mod.move
-
-    def _refuses_sidecars(src: str, dst: str, *args: object, **kwargs: object) -> str:
+    def _refuses_sidecars(src: str, dst: str, **kwargs: int | None) -> None:
         if src.endswith((".lrc", ".txt")):
             raise PermissionError(13, "Permission denied")
-        moved: str = real_move(src, dst, *args, **kwargs)  # type: ignore[arg-type]  # passthrough
-        return moved
+        real_rename(src, dst, **kwargs)
 
-    monkeypatch.setattr("app.beets.sidecars.shutil.move", _refuses_sidecars)
+    monkeypatch.setattr("app.beets.sidecars.os.rename", _refuses_sidecars)
     trash = tmp_path / "trash"
     album = next(a for a in duplicates_lib.albums() if a.albumartist == "Daft Punk")
     album_id = _require_id(album.id)
@@ -2533,17 +2530,14 @@ def test_delete_album_on_a_casefold_fs_leaves_no_dangling_rows(tmp_path: Path) -
 # --- what Restore does with the sidecars Delete put in the container ----------
 
 
-def test_restoring_a_deleted_album_strands_its_sidecars_in_trash(tmp_path: Path) -> None:
-    """A MEASUREMENT of today's Restore, not a design decision. Reported.
+def test_restoring_a_deleted_album_brings_its_sidecars_back(tmp_path: Path) -> None:
+    """Delete puts the ``.lrc`` beside its track in Trash; Restore brings both back.
 
-    Delete now puts the ``.lrc`` beside its track inside the Trash container.
-    Restore for a ``moved="items"`` entry is a re-IMPORT of that container, and
-    beets imports audio: it moves the tracks into the library and leaves
-    everything else where it was. So the lyrics do not come back with the album,
-    and because ``restore_album`` deletes the record once it answers
-    ``restored``, what is left in the listing is a row with no origin to point
-    at. Both halves are asserted so a future change to either is visible here
-    rather than in the field.
+    Restore for a ``moved="items"`` entry is a re-IMPORT of that container, and an
+    import carries each track's sidecars (``app.beets.import_sidecars``). beets
+    never removes the folder it was pointed at, so the emptied container is still
+    a row, with no origin: ``restore_album`` deletes the record once it answers
+    ``restored``.
 
     ``config["threaded"] = False`` and a plugin-free library: this runs a real
     beets import, and the ``client`` fixture's ``musicbrainz`` plugin would
@@ -2599,10 +2593,11 @@ def test_restoring_a_deleted_album_strands_its_sidecars_in_trash(tmp_path: Path)
     assert answer.reason == "restored"
     # The tracks come back, under the path template.
     assert list(music.rglob("01 Song.flac")), "the audio was re-imported"
-    # The sidecar did NOT: it is still in the Trash container, and the row that
-    # container leaves behind has lost the record that said where it came from.
-    assert list(entry.rglob("*.lrc")) == [next(entry.rglob("01 Song.lrc"))]
-    assert not list(music.rglob("*.lrc"))
+    # So does the sidecar, beside its track. The row the container leaves behind
+    # has lost the record that said where it came from.
+    (audio,) = music.rglob("01 Song.flac")
+    assert audio.with_suffix(".lrc").read_text(encoding="utf-8") == "[00:01.00] la"
+    assert list(entry.iterdir()) == []
     rows = [r for r in list_trashed_albums(trash, origins_dir=origins, music_dir=str(music))]
     (row,) = [r for r in rows if r.folder == entry.name]
     assert row.track_count == 0, "a 0-track row is what is left"

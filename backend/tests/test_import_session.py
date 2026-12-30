@@ -33,6 +33,7 @@ from app.beets.import_session import (
     is_in_library_source,
     run_import_worker,
 )
+from app.beets.import_sidecars import ImportSidecars
 from app.beets.library import _require_id
 from app.models.import_models import (
     AlbumChange,
@@ -266,6 +267,8 @@ def _make_session(bridge: ImportBridge) -> WebImportSession:
     # __init__ is skipped, so seed the record of what the run is READING; both
     # Replace routes ask it which library rows are the import's own.
     session._source_files = _SourceFiles()
+    # __init__ is skipped, so seed the sidecar carry choose_match and Replace reach.
+    session._sidecars = ImportSidecars()
     return session
 
 

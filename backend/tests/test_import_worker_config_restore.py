@@ -458,6 +458,32 @@ def test_a_non_bool_copy_is_refused_before_anything_is_filed() -> None:
     assert config["import"]["copy"].get() == 1  # nothing was forced or restored over it
 
 
+def test_a_non_numeric_verbose_is_refused_before_anything_is_filed() -> None:
+    """beets reads ``verbose`` with ``.get(int)`` in the wrapper round every
+    plugin listener (``beets/plugins.py:273``), and the lyric-sidecar carry
+    listens to each file operation. So ``verbose: x`` used to move the first
+    track and then fail the job, with the track's row still naming the download.
+
+    Start-up refuses the value; Settings Apply takes it in from a hand-edited
+    config.yaml when no plugin is on.
+
+    Mutant this kills: deleting the ``verbose`` read.
+    """
+    import pytest
+    from confuse import ConfigTypeError
+
+    from app.beets.import_session import run_import_worker
+
+    config["verbose"] = "x"  # edited outside MusicDrop; Validate and Save refuse it
+
+    session = _RecordingSession()
+    with pytest.raises(ConfigTypeError, match=r"^verbose: must be a number$"):
+        run_import_worker(session)  # type: ignore[arg-type]  # minimal stand-in; raises before .run()
+
+    assert session.seen == {}  # the pipeline never started
+    assert config["verbose"].get() == "x"  # nothing was forced or restored over it
+
+
 def test_a_string_write_is_refused_before_any_row_is_added() -> None:
     """beets reads ``write`` with ``.get(bool)`` in ``manipulate_files``
     (``importer/stages.py:380``), after ``_apply_choice`` has added the rows

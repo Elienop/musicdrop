@@ -51,13 +51,13 @@ function renderAction() {
  * does, and the copy this replaced was false on two of them — it promised the
  * whole album folder and a recoverable copy in Trash, where the move takes the
  * tracks, the cover and MusicDrop's lyric files only, leaves anything else in
- * the folder alone, and Restore re-IMPORTS the tracks. A fragment match would
- * pass again on the next such promise; this only passes on the sentence that
- * was checked against the behaviour. */
+ * the folder alone, and Restore re-IMPORTS the tracks and lyrics but not the
+ * cover. A fragment match would pass again on the next such promise; this only
+ * passes on the sentence that was checked against the behaviour. */
 const BODY =
   "Tracks, cover art, and lyrics move to Trash; other files stay in the folder. " +
-  "Restore re-imports only the tracks. Plex shows the album as unavailable " +
-  "until a rescan.";
+  "Restore re-imports the tracks and lyrics, not the cover art. Plex shows the " +
+  "album as unavailable until a rescan.";
 
 describe("DeleteAlbumAction", () => {
   beforeEach(() => vi.restoreAllMocks());

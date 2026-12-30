@@ -1024,9 +1024,9 @@ def test_reorganize_album_sidecar_failure_does_not_fail_the_audio_move(
     def boom(*a: object, **k: object) -> None:
         raise OSError("read-only file system")
 
-    # beets' own util.move uses os.replace (+ copyfileobj), never shutil.move, so
+    # beets' own util.move uses os.replace (+ copyfileobj), never os.rename, so
     # this breaks ONLY the sidecar move.
-    monkeypatch.setattr(shutil, "move", boom)
+    monkeypatch.setattr(os, "rename", boom)
 
     with caplog.at_level(logging.WARNING, logger="app.beets.sidecars"):
         with lib.music_dir_context():
@@ -1103,7 +1103,7 @@ def test_only_a_regular_file_at_the_sidecar_name_is_carried(
 ) -> None:
     """A DIRECTORY at ``01 Song.lrc`` is not a sidecar. MEASURED both ways.
 
-    ``shutil.move`` on a directory source is a rename/copytree, so the whole tree
+    A rename takes a directory as readily as a file, so the whole tree
     travelled: measured, ``01 T1.lrc/inside.bin`` landed inside the Trash
     container. MusicDrop only ever writes real files here
     (:mod:`app.beets.lyrics`), so anything else at the name belongs to someone
@@ -1138,8 +1138,8 @@ def test_only_a_regular_file_at_the_sidecar_name_is_carried(
     assert not (dst / "01 Song.txt").exists()
     assert secret.read_text(encoding="utf-8") == "private", "nothing followed the link"
     assert [r.getMessage() for r in caplog.records] == [
-        f"lyric sidecar kept, not a regular file: {src / '01 Song.lrc'}",
-        f"lyric sidecar kept, not a regular file: {src / '01 Song.txt'}",
+        f"lyric sidecar kept, not a regular file: {str(src / '01 Song.lrc')!r}",
+        f"lyric sidecar kept, not a regular file: {str(src / '01 Song.txt')!r}",
     ]
 
 
@@ -1169,7 +1169,7 @@ def test_reorganize_album_crash_midway_still_carries_moved_items_sidecars(
             )
         real_move(sour, dest, replace)
 
-    # Breaks the SECOND audio move only; sidecars go through shutil.move.
+    # Breaks the SECOND audio move only; sidecars go through os.rename.
     monkeypatch.setattr(beets_util, "move", move_then_die)
 
     with lib.music_dir_context():
