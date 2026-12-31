@@ -30,6 +30,7 @@ from beets.library import Library
 from mediafile import MediaFile
 
 from app.artwork.normalize import normalize_artist_name
+from app.beets.lyrics_presence import has_lyrics
 from app.beets.release_identity import release_identity
 from app.etag import stat_etag
 from app.fsutil import is_in_library_source
@@ -816,7 +817,7 @@ def _to_album_cached(album: BeetsAlbum, *, track_count: int, genre: str | None) 
 
 
 def _to_track(item: Any) -> Track:
-    has_lyrics = bool(item.lyrics)
+    lyrics = has_lyrics(item)
     return Track(
         id=int(item.id),
         title=_coerce_str(item.title),
@@ -825,12 +826,12 @@ def _to_track(item: Any) -> Track:
         duration_seconds=_coerce_duration(item.length),
         artist=_coerce_str(item.artist),
         mb_trackid=_coerce_optional_str(item.mb_trackid),
-        has_lyrics=has_lyrics,
-        # Non-empty lyrics WIN over the flag — the same precedence the coverage
+        has_lyrics=lyrics,
+        # Lyrics WIN over the flag — the same precedence the coverage
         # SQL's mutually-exclusive buckets use. A sweep that found real lyrics
         # for a previously-instrumental track resets the flag, but a row written
         # before that reset must still read as "has lyrics", not "instrumental".
-        instrumental=not has_lyrics and _is_instrumental(item),
+        instrumental=not lyrics and _is_instrumental(item),
         format=_coerce_optional_str(item.format),
     )
 

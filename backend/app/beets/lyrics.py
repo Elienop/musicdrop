@@ -49,6 +49,15 @@ from app.beets.library import (
     _require_id,
     get_album_detail,
 )
+from app.beets.lyrics_presence import (
+    HAS_LYRICS_SQL,
+    PYTHON_WHITESPACE,
+    has_lyrics,
+    has_lyrics_text,
+    lyrics_file_recorded,
+    lyrics_files_beside,
+    record_lyrics_file,
+)
 from app.beets.sidecars import PLAIN_EXT, SIDECAR_EXTS, SYNCED_EXT, sidecar_base
 from app.fsutil import open_below, open_root
 from app.models.lyrics import (
@@ -160,12 +169,12 @@ def _sidecar_present(item: Any) -> bool:
     folder's own descriptor — the same one the write resolves its names against.
 
     This decides the ``skipped_existing`` early return in
-    :func:`_early_skip_outcome`, so it gates the FETCH: read by NAME it could
-    disagree with the write, and did. A dangling symlink at a sidecar name is
-    absent to ``os.path.exists`` and PRESENT to the descriptor's ``lstat``, so
-    such a track was fetched on every run and never written; a sidecar visible
-    only THROUGH a symlinked album folder was the mirror image, reported as
-    complete on a file the write refuses to touch.
+    :func:`_early_skip_outcome` for a track whose ``lyrics`` field holds text, so
+    it gates the FETCH: read by NAME it could disagree with the write, and did. A
+    dangling symlink at a sidecar name is absent to ``os.path.exists`` and PRESENT
+    to the descriptor's ``lstat``, so such a track was fetched on every run and
+    never written; a sidecar visible only THROUGH a symlinked album folder was the
+    mirror image, reported as complete on a file the write refuses to touch.
 
     A folder this cannot open answers False — the fetch then runs (the DB layer
     still benefits) and :func:`write_lyric_sidecar` logs its own refusal, once.
@@ -560,6 +569,40 @@ def _store_lyrics(item: Any, lyrics: Lyrics, *, write: bool) -> bool:
     return written
 
 
+def _update_lyrics_file_record(item: Any) -> None:
+    """Bring "a lyrics file is beside this track" in line with the disk.
+
+    A file placed by hand is recorded here, and one that is gone is forgotten. An
+    "[Instrumental]" marker is not lyrics. An import cannot tell, because it opens
+    no lyrics file; here it is read, so a marker the import recorded is dropped.
+
+    A track with text in its field and no record is left alone: it has lyrics
+    either way, and recording it would make a first library-wide run store a row
+    for nearly every track. A folder that cannot be looked into (a share that is
+    not mounted, or one reached through a link) says nothing about the file, so
+    the record stays as it was.
+    """
+    recorded = lyrics_file_recorded(item)
+    if has_lyrics_text(item) and not recorded:
+        return
+    folder = Path(os.fsdecode(item.path)).parent
+    try:
+        dir_fd = _open_album_dir(folder, Path(_music_dir(item._db)))
+    except (OSError, ValueError):
+        return
+    try:
+        present = any(
+            not _is_marker_sidecar_at(name, dir_fd=dir_fd, shown=str(folder / name))
+            for name in lyrics_files_beside(item.path, dir_fd=dir_fd)
+        )
+    except OSError:
+        return
+    finally:
+        os.close(dir_fd)
+    if record_lyrics_file(item, present):
+        item.store()
+
+
 def _early_skip_outcome(
     item_id: int, item: Any, *, force: bool, recheck_misses: bool
 ) -> ItemLyricsOutcome | None:
@@ -580,13 +623,16 @@ def _early_skip_outcome(
         return ItemLyricsOutcome(
             item_id=item_id, status="skipped_instrumental", source=None, written=False
         )
-    # Already complete: has a lyrics tag AND a Plex sidecar.
-    if not force and item.lyrics and _sidecar_present(item):
+    # Already complete: lyrics text AND a Plex sidecar, or no text and a lyrics
+    # file beside the track. Before the known-empty arm: a file added since the
+    # last search is an answer, not a miss.
+    text = has_lyrics_text(item)
+    if not force and (_sidecar_present(item) if text else lyrics_file_recorded(item)):
         return ItemLyricsOutcome(
             item_id=item_id, status="skipped_existing", source=None, written=False
         )
     # Known-empty: searched before, found nothing. Skip on bulk runs.
-    if not force and not recheck_misses and not item.lyrics and item.get("lyrics_checked"):
+    if not force and not recheck_misses and not text and item.get("lyrics_checked"):
         return ItemLyricsOutcome(
             item_id=item_id, status="skipped_checked", source=None, written=False
         )
@@ -729,15 +775,14 @@ def fetch_item_lyrics(
     none today), and a replaced sidecar must go to Trash rather than
     ``Path.unlink()``, like every other delete in the app.
 
-    One known caveat, unchanged by the sidecar guards: a track with a curated
-    sidecar and an empty tag falls through the skip-existing gate below, so it is
-    FETCHED once. A found result fills the tag and it settles into
-    ``skipped_existing``; a clean ``not_found`` sets ``lyrics_checked`` and it
-    settles into ``skipped_checked`` — except on ``recheck_misses`` runs (the
-    panel toggle, and every per-album fetch, which pins it True), where such a
-    track is re-fetched each time. Network only: the disk is never touched.
+    A track with a lyrics file beside it and no text in its field is
+    ``skipped_existing``: the file is its lyrics, and it is not read into the
+    field. The record of that file is brought up to date first, on every run and
+    ahead of every gate, the instrumental one included: lyrics win over that flag
+    wherever the track is shown, so a file that is gone must stop winning.
     """
     item_id = int(item.id)
+    _update_lyrics_file_record(item)
     skip = _early_skip_outcome(item_id, item, force=force, recheck_misses=recheck_misses)
     if skip is not None:
         return skip
@@ -877,7 +922,7 @@ def mark_instrumental(
         changed = skipped_with_lyrics = 0
         with lib.transaction():
             for item in by_id.values():
-                if request.instrumental and item.lyrics:
+                if request.instrumental and has_lyrics(item):
                     skipped_with_lyrics += 1
                 elif _is_instrumental(item) != request.instrumental:
                     # A stored 0, never a deleted field: it is what beets itself
@@ -945,19 +990,18 @@ _INSTRUMENTAL_EXISTS = """EXISTS (
           AND a.value NOT IN ('', '0', 'false', 'False')
     )"""
 
-# One aggregate for the four coverage counts. `lyrics` is a column on `items`
-# (empty string when unset); `lyrics_checked`/`lyrics_instrumental` are flex attrs
-# in `item_attributes`, so both empty-lyrics counts are correlated EXISTS
-# subqueries. The buckets are mutually exclusive by construction: non-empty
+# One aggregate for the four coverage counts. `lyrics_checked`/`lyrics_instrumental`
+# are flex attrs in `item_attributes`, so both no-lyrics counts are correlated
+# EXISTS subqueries. The buckets are mutually exclusive by construction: having
 # lyrics wins, then instrumental, then checked-but-empty. No per-Item
 # construction — this runs on every panel mount over 15k-75k tracks.
 _LYRICS_COVERAGE_SQL = f"""
 SELECT
     COUNT(*),
-    COALESCE(SUM(CASE WHEN lyrics IS NOT NULL AND lyrics != '' THEN 1 ELSE 0 END), 0),
-    COALESCE(SUM(CASE WHEN (lyrics IS NULL OR lyrics = '')
+    COALESCE(SUM({HAS_LYRICS_SQL}), 0),
+    COALESCE(SUM(CASE WHEN NOT {HAS_LYRICS_SQL}
         AND {_INSTRUMENTAL_EXISTS} THEN 1 ELSE 0 END), 0),
-    COALESCE(SUM(CASE WHEN (lyrics IS NULL OR lyrics = '')
+    COALESCE(SUM(CASE WHEN NOT {HAS_LYRICS_SQL}
         AND NOT {_INSTRUMENTAL_EXISTS}
         AND EXISTS (
         SELECT 1 FROM item_attributes a
@@ -973,7 +1017,7 @@ def lyrics_coverage(lib: Library) -> LyricsCoverage:
     :data:`_LYRICS_COVERAGE_SQL`). ``percent`` stays with_lyrics/total —
     instrumentals are reported separately, not folded into coverage."""
     with lib.transaction() as tx:
-        row = tx.query(_LYRICS_COVERAGE_SQL)[0]
+        row = tx.query(_LYRICS_COVERAGE_SQL, (PYTHON_WHITESPACE,))[0]
     total, with_lyrics = int(row[0]), int(row[1])
     instrumental, checked_no_lyrics = int(row[2]), int(row[3])
     percent = round(100.0 * with_lyrics / total, 1) if total else 0.0
