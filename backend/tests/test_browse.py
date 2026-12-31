@@ -19,7 +19,8 @@ from beets.library import Item, Library
 from fastapi.testclient import TestClient
 
 from app.api.albums import get_library
-from app.beets.browse import _PYTHON_WHITESPACE, BrowseRow, browse_albums, browse_facets
+from app.beets.browse import BrowseRow, browse_albums, browse_facets
+from app.beets.lyrics_presence import PYTHON_WHITESPACE
 from app.events.broker import EventBroker
 from app.events.emit import emit_library_changed
 from app.main import app
@@ -709,7 +710,7 @@ def test_stored_whitespace_constant_matches_python() -> None:
     character fails loudly here instead of silently moving one album between
     lyrics buckets. ``str.isspace()`` yields the identical set.
     """
-    assert _PYTHON_WHITESPACE == "".join(
+    assert PYTHON_WHITESPACE == "".join(
         chr(code) for code in range(0x110000) if chr(code).strip() == ""
     )
 

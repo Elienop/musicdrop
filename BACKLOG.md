@@ -717,7 +717,8 @@ entry carries a dated correction block where the pass changed it._
     `lyrics_checked` stays and after an undo a recorded miss is a miss again (*Recheck misses*
     retries it); and the same control takes the mark back. Unmark stores 0, it does not delete
     the field: a track without a value of its own reads the album's
-    (`beets/library/models.py:845-856`, 2.15.0). A track that has lyrics is never marked. On
+    (`beets/library/models.py:845-856`, 2.15.0). A track that has lyrics TEXT is never marked;
+    one with only a lyrics file can be, by name (2026-12-31). On
     the album page the control is a small button in each track's Lyrics cell, and a three-dot
     menu beside *Fetch missing lyrics* marks every track without lyrics or clears every mark
     (owner's picks from two mockups). What it leaves open is under Open bugs, "What the
@@ -813,14 +814,38 @@ entry carries a dated correction block where the pass changed it._
       library's prefix (`music-inbox` beside `music`); measured by the security seat.
     - **Artwork.** High-resolution iTunes covers download again (changelog).
 
-16. **An import reads a carried lyrics file into beets' `lyrics` field** (owner, 2026-12-30:
-    yes, as its own branch after PR #307). Today the album page says "No lyrics" for a track
-    whose `.lrc` was just imported, and a fetch then stores a second text beside the file (see
-    *Open bugs*, "The album page does not count a carried file as lyrics"). To settle in its
-    design pass, before any code: a size limit; text that is not UTF-8; whether albums already
-    in the library get the same read; `.lrc` against `.txt` when a track has both; and whether
-    beets then writes the text into the audio file's tags (`import.write`), which could not be
-    confirmed here.
+16. ~~**A track with a lyrics file beside it counts as having lyrics**~~ — **BUILT
+    2026-12-31 as PRESENCE, not text, in PR #311** (what it leaves open: *Open bugs*, "What lyrics
+    presence leaves open"). Original entry and the design pass kept below. (Owner, 2026-12-30: yes
+    to "an import reads a carried lyrics file into beets' `lyrics` field", as its own branch
+    after PR #307). Before it the album page said "No lyrics" for a track whose `.lrc` was
+    just imported, and a fetch then stored a second text beside the file (see *Open bugs*,
+    "The album page does not count a carried file as lyrics", now closed).
+
+    **Design pass, 2026-12-31 (measured on temp libraries with the app's own import session;
+    beets 2.15.0, installed tree). Reading the TEXT into the field is the wrong carrier:**
+    - beets stores a value a file-event listener sets, for every operation, but writes it to
+      the audio tag only for an applied match with `import.write` on
+      (`beets/importer/tasks.py`, `manipulate_files`). *Use as-is* never writes tags, and
+      every Restore is as-is.
+    - Setting a media field zeroes the row's `mtime` (`beets/library/models.py`,
+      `Item.__setitem__`), so where no tag was written the next Disk Sync re-reads the file's empty
+      tag and empties the field again. Fetch with writes off has this hole already.
+    - Text holding a lone surrogate ends the import (raised in beets' own store, after the
+      listener returned). A 17 MiB text made a FLAC's whole tag write fail, MusicBrainz ids
+      included, while the import reported success.
+    - It needs a reader, a size limit, a decoder and an LRC-to-plain converter; none exists.
+      beets' own `Lyrics.text_lines` leaves `[ar:]` headers, a second timestamp, word
+      timestamps and a BOM in the text.
+    - No screen shows the text. The API carries presence only (`Track.has_lyrics`), and Plex
+      reads the file.
+
+    **So the branch records PRESENCE:** a flag on the track that a lyrics file sits beside
+    it, set by the import as it carries the file, read by every surface that says "has
+    lyrics", and kept true by the Fetch gate. Nothing of a download's content enters the
+    database or the tags. **For the owner to confirm:** this differs from the sentence they
+    said yes to; what it gives up is the text embedded in the audio file's tags for players
+    that read tags (MusicDrop's own Fetch still embeds what it fetches).
 
 The 40 banked #143 Plex review Minors stay fully adjudicated (2026-08-25, every item
 re-verified against v0.44.0): 12 shipped as the triage fix slice (see Recently shipped), 12
@@ -829,6 +854,99 @@ three that sat under Open bugs shipped in #184; the nine under Deferred minors r
 Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
 
 ## Open bugs / hardening
+
+- **What lyrics presence leaves open (2026-12-31, PR #311, from the writers and the review seats).**
+  Recorded, not built. One operator behind one password; the input that is not theirs is the
+  contents of a download folder. The record is the flag `musicdrop_lyrics_file` on a track
+  (`backend/app/beets/lyrics_presence.py`); a wrong one costs a wrong word on a page, a
+  skipped web search or a track *Mark all* passes over, never a file, a tag or any text
+  (security seat).
+  - **Three choices built the recommended way, for the owner to confirm.** (1) Presence, not
+    text: the file is never read into beets' `lyrics` field, so the audio file's tags do not
+    get the text (MusicDrop's own Fetch still embeds what it fetches); see Next up 16 for the
+    measurements. (2) Order of precedence: lyrics text, then the instrumental mark, then the
+    file. A mark stands when a lyrics file turns up beside the track; on the first build the
+    file won and the mark could not be set again (security seat, measured). (3) Blank-only
+    text in the field no longer counts as lyrics on the album page and in coverage; Browse
+    already said so.
+  - **A complete album's page has no Fetch for a wrong record.** *Fetch missing lyrics* shows
+    only while a track is missing (`AlbumDetailPage.tsx`, read; the absent button was seen in
+    a browser on a complete album). So on an album where every track has a record, a wrong
+    one (a file deleted by hand) is put right only by the library-wide run, which waits
+    0.2 s after every track, skipped ones included: about 50 minutes at 15,000 tracks and
+    4.2 hours at 75,000 (code seat). *Mark all* passes over tracks with only a lyrics file,
+    as the page counts them.
+    ~~**A track with only a lyrics file cannot be marked from the page**~~ **CLOSED
+    2026-12-31, same branch (owner: add the menu first):** `Track.lyrics_file_only` tells the
+    page, and the row keeps its lyrics icon inside the one-item menu the dash rows have. That
+    ends the two one-way doors the security seat found (a mark taken back, and a Replace
+    that drops the mark, could not be set again on the page). Seen in a browser on a
+    scratch library: mark, count, undo, at the wide table and at 375 px. The stacked Lyrics
+    column went from 44 px to 64 px on every album so no mark moves it. The security seat
+    then ran both doors in a headless browser, on this commit and its parent: mark, take it
+    back, mark again; and a real Replace followed by a mark on the new track.
+  - **Replace still drops a hand-set instrumental mark, as on `main`, and nothing says so.**
+    The new track can be marked again from its row. Carrying the mark over would be a new
+    mechanism: beets copies such fields only to a file imported again at the same path
+    (`beets/importer/tasks.py`), which a new download is not.
+  - **A refused mark on a row with only a lyrics file shows no words.** It needs text to
+    arrive behind an open page (`beet` run by hand; MusicDrop's own jobs refuse a mark while
+    they run and refresh the page when they end). The server refuses and answers
+    `skipped_with_lyrics: 1`, which the page never reads; on a dash row the dash turned into
+    the icon, here only the arrow goes (security seat, screenshot taken). No data is
+    touched. A new mechanism (a message); recorded.
+  - **A carried "[Instrumental]" marker file counts as lyrics until a fetch reads it.** The
+    import opens no lyrics file. A fetch reads the exact marker and drops the record; a file
+    of blank lines, LRC headers only, or a marker with a BOM or in UTF-16 counts as lyrics
+    to every fetch (security seat; beets knows only the exact text too,
+    `beets/util/lyrics.py`). The operator can mark such a track from its row.
+  - **Marker text in the download's own tag blocks the mark, as on `main`.** A tag of
+    `[Instrumental]` or `.` is text, text wins, so the page says lyrics and a named mark is
+    skipped: the one state where the API cannot set the mark. beets turns that marker into
+    the flag only for a web answer or an old library's migration (`beets/util/lyrics.py`,
+    `beets/library/migrations.py`). A new mechanism if ever wanted.
+  - **Imports that send no file event record nothing until a fetch:** an import with every
+    file operation off, and the Restore that moves a whole folder back. A known album added
+    again with every file operation off keeps its OLD record, even when the file is gone.
+    After Reorganize, when a folder or an empty file holds the new lyrics name, the lyrics
+    stay behind and the record still says lyrics (security seat, measured). With two tracks
+    sharing a stem, only the one placed after the file landed is recorded. beets'
+    `import_task_files` event (`beets/importer/tasks.py`, sent once per album, for in-place
+    imports too) was right in 13 of 13 measured situations against 10 for the per-file
+    events; it costs a store of our own per changed track, and an import stopped half-way
+    does not send it. A new mechanism; a fetch heals all of these.
+  - **A lyrics file added or removed by hand is noticed at the next fetch, not by Disk sync**
+    (README says so). beets' own `update` compares only the audio file's time.
+  - **Behind a linked artist folder a record can be set and never cleared:** the import looks
+    through the link, the fetch refuses to (README: a bind mount is the supported way). Such a
+    track is skipped by Fetch for good once its file is gone (security seat, measured).
+  - **An instrumental flag that sits on the album only** (a track with no value of its own):
+    the album page falls back to the album's flag, the SQL readers do not. With a recorded
+    file the page says instrumental while coverage and Browse count lyrics. Rare: beets copies
+    an album's flag to its tracks (`beets/library/models.py`). Older than this change for a
+    track without a file; closing it changes how Browse reads the flag. The same readers
+    differ on a hand-stored flag such as `on`, `2` or `no` while beets' own `lyrics` plugin
+    is loaded: beets' boolean type takes only `yes`, `1`, `true`, `t`, `y` as set
+    (`beets/util/__init__.py`), the SQL takes anything but blank, `0` and `false`. It needs
+    `beet modify` with the plugin off and the plugin on later; `main` has the same gap.
+  - **A padded lyrics tag still costs the coverage count time:** one track with 16 MiB of
+    blank text takes 360 to 390 ms (3 ms on `main`, 1.1 s before the query was made to look
+    once; security seat, one busy machine), about 23 ms per MiB, and other library reads
+    wait for it. 75,000 ordinary tracks: about 67 ms (41 ms on `main`).
+  - **Small:** a record row holding NULL reads as lyrics in SQL and not in Python (nothing
+    writes one). An unreadable lyrics file warns, with a traceback, on every lyrics run that
+    looks at it. A row with no path, or a NUL in its name, now goes through a fetch untagged
+    instead of ending the run (the tag-write half is older than this change); nothing is
+    logged for a NULL path, while an empty one beets reports itself. One odd row can still
+    end a run: the record's key typed in capitals with `beet modify` (`no such field
+    musicdrop_lyrics_file`, 12 of 24 runs; security seat). So can a web answer holding a
+    broken character, on `main` too: beets' store cannot encode it (could not confirm that
+    any lyrics site sends one). With beets' own `lyrics` plugin on, an import still asks the
+    web before the files are placed.
+  - **Not run:** a fetch in a browser (no web lookups with made-up names), a fetch or a Disk
+    sync with the album page open, a real NFS or SMB share, a real reflink, and beets' own
+    `lyrics` plugin running during an import. The coverage query WAS run on the Docker
+    image's SQLite (3.46.1, 400 random libraries against a plain three-sum query; code seat).
 
 - **What the lyric-sidecar carry leaves open (2026-12-30, PR #307, from the writers and the two
   standing seats).** Recorded, not built. One operator behind one password; the input that is
@@ -847,13 +965,10 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     lyrics outside Replace. And on Replace, when two tracks share a stem and the first one's
     file is empty, the second's real lyrics stay in the download and the old ones stay
     (measured; a track with no lyrics file uses the freed name up the same way).
-  - **The album page does not count a carried file as lyrics.** Presence is beets' own
-    `lyrics` field (`backend/app/beets/library.py`, `has_lyrics`), so a track whose `.lrc`
-    was just imported reads "No lyrics" and is counted under *Fetch missing lyrics* (seen in a
-    browser on a scratch library). Plex reads the file. A fetch then fills the field and
-    leaves the file alone (fill-gaps-only). Older than this change for any hand-placed
-    sidecar; the import now makes it common. Reading the file into the field at import is a
-    new mechanism: the owner said yes on 2026-12-30, as its own branch (Next up 16).
+  - ~~**The album page does not count a carried file as lyrics.**~~ **Closed 2026-12-31
+    (Next up 16):** a track with a lyrics file beside it counts as having lyrics on the album
+    page, in Browse and in the coverage counts, and a fetch skips it. Seen in a browser on a
+    scratch library, with *Use as-is* imports and a Disk sync after.
   - **Seen on the same scratch pass, not checked on `main`, not in this change's path:** a
     banked no-match row that duplicates a library album cannot be replaced from Review. *Use
     as-is* fails with "decide again with a duplicate action", and *Replace old* then reports
@@ -1001,7 +1116,8 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   - **Low, owner's call: Clear instrumental marks is not an exact undo and asks nothing.** It
     clears marks a lyrics fetch set too (the menu says so), and after it *Mark all* marks
     every track without lyrics, not the ones that were marked before. An exact undo would
-    send the changed track ids back.
+    send the changed track ids back. Since 2026-12-31 *Mark all* also brings back no mark on
+    a track with a lyrics file (measured); each needs its own row menu.
   - **Low: `track_ids` has no length cap.** Bad list items cost about 470 times their size in
     memory while pydantic refuses them (measured on small inputs). Only the signed-in
     operator can send them, and album edit's list is costlier. Fix shape if wanted:
@@ -1011,9 +1127,10 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     SQL read only the track's own row, so they show no mark and `changed` is 0. A plain album
     store copies the flag to every track, so this needs `inherit=False` or a track added
     later. The three readers disagreed about it before this branch.
-  - **Low, older: whitespace-only lyrics count as lyrics on the album page, in coverage and
-    for the mark, but not in Browse.** Such a track cannot be marked and keeps its album at
-    Partial in Browse. Unpinned by a test: the mark's own check with a lyric of one line break.
+  - ~~**Low, older: whitespace-only lyrics count as lyrics on the album page, in coverage and
+    for the mark, but not in Browse.**~~ **CLOSED 2026-12-31** by the lyrics-presence branch:
+    blank text no longer counts anywhere, every surface agrees, and such a track can be
+    marked (72 blank-text states, security seat).
   - **Low: no test pins that the mark reads the library handle AFTER it holds the swap
     lock.** The code is right today (measured: a mark that waited behind a swapped handle
     wrote to the new library).
@@ -1027,10 +1144,18 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   - **Low: the "More lyrics actions" tooltip opens after every pick from that menu**, because
     the menu hands focus back to its button. Measured at 375 px: it sits above the button and
     does not cover the count. *Add to playlist* has the same pattern, so this is app-wide.
-  - **Low, cosmetic, for the owner's eye: on the wide table the dash in the Lyrics cell sits
-    about 10 px left of the column's centre** (the button is centred, not the dash), so it no
-    longer lines up with the lyrics glyph of other rows. The track button has no tooltip;
-    its menu says what it does.
+  - **Low, cosmetic, for the owner's eye: the arrows in the Lyrics column sit on two lines.**
+    The glyphs share one line since 2026-12-31: the dash, the lyrics icon inside a button,
+    and the bare icon, which carries `mr-5` for the arrow it does not have (UI seat). So on
+    an album where every track has lyrics text the icon sits at the start of the word
+    "Lyrics", not under its middle. The arrows do not: beside an icon the arrow is 6 px
+    right of the one beside a dash on the wide table, and 10 px right of the lone arrow on
+    a phone, so a mark moves it by that much. The seat's correction, not taken: `w-4` on
+    the dash inside the button, and `ml-5` on the arrow-only button while stacked. Also
+    read, not seen: at 320 px a WavPack album with ten or more tracks and a ten-minute
+    track may make the table scroll sideways inside its own box, since the wider Lyrics
+    column left 11 px spare (UI seat, arithmetic). The bare icon sits about 1 px lower
+    than the one in a button. The track button has no tooltip; its menu says what it does.
   - **Low, NARROWED 2026-12-30, read, not run: a mark whose answer equals the album already
     on screen leaves its focus target set** (for example the second click of a double-click
     on a menu item). The repair now moves focus only when that cell's menu button is gone,
@@ -6598,6 +6723,14 @@ Added by the 2026-08-28 sweeps:
   post-Apply hop change; this page was left as found. Same fix, one page.
 
 ## Recently shipped
+
+- **A track with a lyrics file beside it counts as having lyrics (PR #311, 2026-12-31).** Next up 16
+  is built as presence: an import records the file on the track as it carries it, and the
+  album page, the Browse lyrics filter, the coverage counts and *Mark instrumental* read one
+  definition (text, then the instrumental mark, then the file). A fetch skips such a track
+  and first puts the record in line with the disk. Nothing of the file enters the database
+  or the tags, and the record survives Disk sync. A track whose lyrics are only a file can
+  be marked instrumental from its row. What it leaves open is under Open bugs.
 
 - **An import brings each track's `.lrc`/`.txt` along (PR #307, 2026-12-30).** Next up 6 is built:
   moved with a move, copied under Keep downloads, and after Replace the new download's file

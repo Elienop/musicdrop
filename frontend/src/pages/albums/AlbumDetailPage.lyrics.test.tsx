@@ -11,7 +11,7 @@ import { AlbumDetailPage } from "@/pages/albums/AlbumDetailPage";
 function track(id: number, title: string, overrides: Partial<Track> = {}): Track {
   return {
     id, title, track: id, disc: 1, duration_seconds: 100, artist: "Radiohead",
-    mb_trackid: `t${id}`, has_lyrics: false, instrumental: false, ...overrides,
+    mb_trackid: `t${id}`, has_lyrics: false, instrumental: false, lyrics_file_only: false, ...overrides,
   };
 }
 

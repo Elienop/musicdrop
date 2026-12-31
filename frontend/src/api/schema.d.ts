@@ -4082,7 +4082,7 @@ export interface components {
             changed: number;
             /**
              * Skipped With Lyrics
-             * @description Tracks named in the request that were not marked because they have lyrics.
+             * @description Tracks named in the request that were not marked because they have lyrics text.
              */
             skipped_with_lyrics: number;
         };
@@ -5751,6 +5751,8 @@ export interface components {
             has_lyrics: boolean;
             /** Instrumental */
             instrumental: boolean;
+            /** Lyrics File Only */
+            lyrics_file_only: boolean;
             /** Format */
             format?: string | null;
         };

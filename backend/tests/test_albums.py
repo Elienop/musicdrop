@@ -631,22 +631,22 @@ def test_instrumental_predicate_has_exactly_one_implementation() -> None:
     """The lyrics adapter, the album mapper and the browse facet MUST test the flag
     the same way. A second copy is how the "0"-is-truthy bug comes back on one path
     only, so pin that every consumer names the SAME function object (``vars`` rather
-    than attribute access: the name is private, so mypy forbids reading it off a
-    module that only re-exports it).
+    than attribute access: mypy forbids reading a name off a module that only
+    imports it).
 
-    ``_instrumental_value`` is the one implementation of the flag's truth.
-    ``_is_instrumental`` is the item-shaped wrapper the beets-object paths use;
+    ``instrumental_value`` is the one implementation of the flag's truth.
+    ``is_instrumental`` is the item-shaped wrapper the beets-object paths use;
     ``browse`` reads the flag straight out of ``item_attributes`` in its aggregate
     cache build, so it consumes the value predicate directly."""
     from app.beets import browse as browse_mod
     from app.beets import library as library_mod
     from app.beets import lyrics as lyrics_mod
+    from app.beets.lyrics_presence import instrumental_value as predicate
+    from app.beets.lyrics_presence import is_instrumental as on_item
 
-    predicate = vars(library_mod)["_instrumental_value"]
-    assert vars(browse_mod)["_instrumental_value"] is predicate
-
-    on_item = vars(library_mod)["_is_instrumental"]
-    assert vars(lyrics_mod)["_is_instrumental"] is on_item
+    assert vars(browse_mod)["instrumental_value"] is predicate
+    assert vars(library_mod)["is_instrumental"] is on_item
+    assert vars(lyrics_mod)["is_instrumental"] is on_item
     # The item wrapper must not re-derive the truth: the "0"-is-truthy trap and
     # its opposite have to read identically through both entry points.
     for raw, expected in (("0", False), ("", False), ("false", False), ("1", True)):

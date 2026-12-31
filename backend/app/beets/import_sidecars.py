@@ -7,6 +7,10 @@ an event right after each file operation, with both paths
 it. Before beets prunes, so beets then removes the emptied album folder itself
 (never the folder it was pointed at: one picked directly stays, empty).
 
+Then they record on the track whether a lyrics file is beside it. beets stores
+the item right after the event (``beets/library/models.py:1099``, ``:1214-1215``),
+so the record lands with the track's new path and needs no store of ours.
+
 The listeners act only inside :func:`carrying`. Reorganize, tag edit and the
 Trash moves send the same events and have their own answer
 (:mod:`app.beets.sidecars`, :mod:`app.beets.delete`).
@@ -24,6 +28,7 @@ from typing import TYPE_CHECKING
 
 from beets.plugins import BeetsPlugin
 
+from app.beets.lyrics_presence import lyrics_files_beside, record_lyrics_file
 from app.beets.sidecars import copy_sidecar, is_sidecar, move_sidecar, sidecar_moves
 
 if TYPE_CHECKING:
@@ -104,25 +109,30 @@ class ImportSidecars:
 _running: ContextVar[ImportSidecars | None] = ContextVar("import_sidecars", default=None)
 
 
-def _carry(source: bytes, destination: bytes, place: Callable[[str, str], bool]) -> None:
+def _carry(
+    item: Item, source: bytes, destination: bytes, place: Callable[[str, str], bool]
+) -> None:
     run = _running.get()
     if run is None:
         return
     try:
         run.carry(source, destination, place)
+        # Asked of the disk, not of the carry: a file that was already at the name
+        # and was kept counts too.
+        record_lyrics_file(item, bool(lyrics_files_beside(destination)))
     except Exception:
         # beets does not catch a listener's exception (``beets/plugins.py:833-847``):
         # it would end the import between two tracks.
-        _log.warning("carrying lyric sidecars failed: %r", source, exc_info=True)
+        _log.warning("carrying or recording lyric sidecars failed: %r", source, exc_info=True)
 
 
 def _on_moved(item: Item, source: bytes, destination: bytes) -> None:
-    _carry(source, destination, move_sidecar)
+    _carry(item, source, destination, move_sidecar)
 
 
 def _on_kept(item: Item, source: bytes, destination: bytes) -> None:
     """The download stays, so its sidecar is copied, whatever beets did to the audio."""
-    _carry(source, destination, copy_sidecar)
+    _carry(item, source, destination, copy_sidecar)
 
 
 #: What ``register_listener`` hangs on. Never in beets' own plugin list, so it is

@@ -206,34 +206,26 @@ def test_fetch_item_skips_when_lyrics_and_sidecar_exist_unless_forced(edit_lib: 
 # --- A1: the user's own sidecars survive a backfill --------------------------
 
 
-def test_found_with_existing_lrc_preserves_it_byte_for_byte(edit_lib: Library) -> None:
-    """The flagship reproduction of the reported bug's reachable arm.
-
-    A downloaded .lrc collection is the normal self-hosted state: a sidecar on
-    disk and an EMPTY embedded tag. That combination falls straight through the
-    skip-existing gate, so the track IS fetched — and a plain LRCLib answer used
-    to unlink the curated .lrc and leave worse data in a .txt. Now the fetch
-    fills the gap (DB row + embedded tag) and the file layer does nothing at all.
-    """
+def test_a_curated_lrc_and_an_empty_tag_are_left_as_they_are(edit_lib: Library) -> None:
+    """A downloaded .lrc collection is the normal self-hosted state: a sidecar on
+    disk and an EMPTY embedded tag. The file is the track's lyrics, so nothing is
+    fetched, nothing is stored in the field, and the file is not touched."""
     from app.beets.lyrics import fetch_item_lyrics
 
     item = _first_item(edit_lib)
-    assert not item.lyrics  # the state that makes the gate fall through
+    assert not item.lyrics
     base, _ext = os.path.splitext(os.fsdecode(item.path))
     curated = Path(base + ".lrc")
     body = b"[00:01.00] the user's own synced line\n[00:05.00] and another\n"
     curated.write_bytes(body)
+    backend = _FakeBackend(result=Lyrics("fetched plain line", "lrclib", "u"))
 
-    out = fetch_item_lyrics(
-        _FakePlugin([_FakeBackend(result=Lyrics("fetched plain line", "lrclib", "u"))]),
-        item,
-        force=False,
-        write=True,
-    )
+    out = fetch_item_lyrics(_FakePlugin([backend]), item, force=False, write=True)
 
-    assert out.status == "found"
-    assert item.lyrics == "fetched plain line"  # the gap IS filled...
-    assert curated.read_bytes() == body  # ...and the file is untouched, byte for byte
+    assert out.status == "skipped_existing"
+    assert backend.calls == 0
+    assert not item.lyrics
+    assert curated.read_bytes() == body  # byte for byte
     assert not Path(base + ".txt").exists()  # no worse sibling written beside it
 
 
@@ -458,10 +450,10 @@ def test_fetch_item_instrumental_clears_stale_lyrics_and_marker_sidecars(
 
 
 def test_fetch_item_instrumental_keeps_a_real_lyrics_sidecar(edit_lib: Library) -> None:
-    """The other half of A3, and the destructive arm the BACKLOG entry never
-    named: a user .lrc + an empty tag reaches the fetch, and a backend that says
-    "instrumental" used to delete that .lrc by name. Content is the authorship
-    proxy — real lyrics are never the marker, so the file stays."""
+    """The other half of A3: a verdict that reaches a track with a user .lrc must
+    not delete it by name. Content is the authorship proxy — real lyrics are never
+    the marker, so the file stays. Forced, because the skip gate answers for such
+    a track otherwise."""
     from app.beets.lyrics import fetch_item_lyrics
 
     item = _first_item(edit_lib)
@@ -471,7 +463,7 @@ def test_fetch_item_instrumental_keeps_a_real_lyrics_sidecar(edit_lib: Library) 
     curated.write_text(body, encoding="utf-8")
 
     out = fetch_item_lyrics(
-        _FakePlugin([_FakeBackend(result=_instrumental())]), item, force=False, write=True
+        _FakePlugin([_FakeBackend(result=_instrumental())]), item, force=True, write=True
     )
 
     assert out.status == "instrumental"
@@ -530,11 +522,11 @@ def test_fetch_item_skips_known_instrumental_even_on_recheck(edit_lib: Library) 
     # Without the reset, every later sweep mislabels this track
     # skipped_instrumental, and clearing its lyrics again would lock it out of
     # recheck sweeps entirely.
-    from app.beets.library import _is_instrumental
+    from app.beets.lyrics_presence import is_instrumental
 
     refetched = edit_lib.get_item(seed.id)
     assert refetched is not None
-    assert not _is_instrumental(refetched)
+    assert not is_instrumental(refetched)
     after = fetch_item_lyrics(plugin, refetched, force=False, write=True)
     assert after.status == "skipped_existing"
 

@@ -23,7 +23,7 @@ const before: AlbumDetail = {
   tracks: [
     {
       id: 5, title: "Treefingers", track: 5, disc: 1, duration_seconds: 222,
-      artist: "Radiohead", mb_trackid: null, has_lyrics: false, instrumental: false,
+      artist: "Radiohead", mb_trackid: null, has_lyrics: false, instrumental: false, lyrics_file_only: false,
     },
   ],
 };
