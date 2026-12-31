@@ -813,14 +813,36 @@ entry carries a dated correction block where the pass changed it._
       library's prefix (`music-inbox` beside `music`); measured by the security seat.
     - **Artwork.** High-resolution iTunes covers download again (changelog).
 
-16. **An import reads a carried lyrics file into beets' `lyrics` field** (owner, 2026-12-30:
-    yes, as its own branch after PR #307). Today the album page says "No lyrics" for a track
-    whose `.lrc` was just imported, and a fetch then stores a second text beside the file (see
-    *Open bugs*, "The album page does not count a carried file as lyrics"). To settle in its
-    design pass, before any code: a size limit; text that is not UTF-8; whether albums already
-    in the library get the same read; `.lrc` against `.txt` when a track has both; and whether
-    beets then writes the text into the audio file's tags (`import.write`), which could not be
-    confirmed here.
+16. **A track with a lyrics file beside it counts as having lyrics** (owner, 2026-12-30: yes
+    to "an import reads a carried lyrics file into beets' `lyrics` field", as its own branch
+    after PR #307). Today the album page says "No lyrics" for a track whose `.lrc` was just
+    imported, and a fetch then stores a second text beside the file (see *Open bugs*, "The
+    album page does not count a carried file as lyrics").
+
+    **Design pass, 2026-12-31 (measured on temp libraries with the app's own import session;
+    beets 2.15.0, installed tree). Reading the TEXT into the field is the wrong carrier:**
+    - beets stores a value a file-event listener sets, for every operation, but writes it to
+      the audio tag only for an applied match with `import.write` on
+      (`beets/importer/tasks.py`, `manipulate_files`). *Use as-is* never writes tags, and
+      every Restore is as-is.
+    - Setting a media field zeroes the row's `mtime` (`beets/library/models.py`,
+      `_setitem`), so where no tag was written the next Disk Sync re-reads the file's empty
+      tag and empties the field again. Fetch with writes off has this hole already.
+    - Text holding a lone surrogate ends the import (raised in beets' own store, after the
+      listener returned). A 17 MiB text made a FLAC's whole tag write fail, MusicBrainz ids
+      included, while the import reported success.
+    - It needs a reader, a size limit, a decoder and an LRC-to-plain converter; none exists.
+      beets' own `Lyrics.text_lines` leaves `[ar:]` headers, a second timestamp, word
+      timestamps and a BOM in the text.
+    - No screen shows the text. The API carries presence only (`Track.has_lyrics`), and Plex
+      reads the file.
+
+    **So the branch records PRESENCE:** a flag on the track that a lyrics file sits beside
+    it, set by the import as it carries the file, read by every surface that says "has
+    lyrics", and kept true by the Fetch gate. Nothing of a download's content enters the
+    database or the tags. **For the owner to confirm:** this differs from the sentence they
+    said yes to; what it gives up is the text embedded in the audio file's tags for players
+    that read tags (MusicDrop's own Fetch still embeds what it fetches).
 
 The 40 banked #143 Plex review Minors stay fully adjudicated (2026-08-25, every item
 re-verified against v0.44.0): 12 shipped as the triage fix slice (see Recently shipped), 12
