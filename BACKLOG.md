@@ -868,21 +868,21 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     file won and the mark could not be set again (security seat, measured). (3) Blank-only
     text in the field no longer counts as lyrics on the album page and in coverage; Browse
     already said so.
-  - **The album page has no control for a track that has only a lyrics file** (frontend, a
-    design decision). *Fetch missing lyrics* shows only while a track is missing, and the
-    instrumental menu only while one is missing or marked (`AlbumDetailPage.tsx`, read; the
-    absent Fetch button was seen in a browser on a complete album). So on an album where every
-    track has a record, a wrong one (a file deleted by hand, a marker file an import carried)
-    is put right only by the library-wide run, which waits 0.2 s after every track, skipped
-    ones included: about 50 minutes at 15,000 tracks and 4.2 hours at 75,000 (code seat). And
-    a track with just a lyrics file cannot be marked instrumental from the page; the API
-    accepts it for a named track. *Mark all* passes over such tracks, as the page counts them.
-    Two one-way doors follow (security seat). Taking a mark back off such a track cannot be
-    undone on the page: the row then shows lyrics, which has an icon and no menu (read). And
-    a Replace drops the mark, as on `main`, but with a carried lyrics file the new track
-    shows lyrics and cannot be marked again from the page (measured). The page cannot tell
-    text from a file (the API sends `has_lyrics` only); offering the menu on such rows is
-    safe, since the server refuses a track with text and counts it.
+  - **A complete album's page has no Fetch for a wrong record.** *Fetch missing lyrics* shows
+    only while a track is missing (`AlbumDetailPage.tsx`, read; the absent button was seen in
+    a browser on a complete album). So on an album where every track has a record, a wrong
+    one (a file deleted by hand) is put right only by the library-wide run, which waits
+    0.2 s after every track, skipped ones included: about 50 minutes at 15,000 tracks and
+    4.2 hours at 75,000 (code seat). *Mark all* passes over tracks with only a lyrics file,
+    as the page counts them.
+    ~~**A track with only a lyrics file cannot be marked from the page**~~ **CLOSED
+    2026-12-31, same branch (owner: add the menu first):** `Track.lyrics_file_only` tells the
+    page, and the row keeps its lyrics icon inside the one-item menu the dash rows have. That
+    ends the two one-way doors the security seat found (a mark taken back, and a Replace
+    that drops the mark, could not be set again on the page). Seen in a browser on a
+    scratch library: mark, count, undo, at the wide table and at 375 px. The stacked Lyrics
+    column went from 44 px to 64 px on every album so no mark moves it. The Replace case
+    itself was not run in a browser.
   - **A carried "[Instrumental]" marker file counts as lyrics until a fetch reads it.** The
     import opens no lyrics file. A fetch reads the exact marker and drops the record; a file
     of blank lines, LRC headers only, or a marker with a BOM or in UTF-16 counts as lyrics
@@ -930,8 +930,8 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     broken character, on `main` too: beets' store cannot encode it (could not confirm that
     any lyrics site sends one). With beets' own `lyrics` plugin on, an import still asks the
     web before the files are placed.
-  - **Not run:** a fetch in a browser (no web lookups with made-up names), the un-mark and
-    Replace cases above in a browser, a real NFS or SMB share, a real reflink, and beets' own
+  - **Not run:** a fetch in a browser (no web lookups with made-up names), a Replace in a
+    browser, a real NFS or SMB share, a real reflink, and beets' own
     `lyrics` plugin running during an import. The coverage query WAS run on the Docker
     image's SQLite (3.46.1, 400 random libraries against a plain three-sum query; code seat).
 
