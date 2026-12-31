@@ -826,7 +826,7 @@ entry carries a dated correction block where the pass changed it._
       (`beets/importer/tasks.py`, `manipulate_files`). *Use as-is* never writes tags, and
       every Restore is as-is.
     - Setting a media field zeroes the row's `mtime` (`beets/library/models.py`,
-      `_setitem`), so where no tag was written the next Disk Sync re-reads the file's empty
+      `Item.__setitem__`), so where no tag was written the next Disk Sync re-reads the file's empty
       tag and empties the field again. Fetch with writes off has this hole already.
     - Text holding a lone surrogate ends the import (raised in beets' own store, after the
       listener returned). A 17 MiB text made a FLAC's whole tag write fail, MusicBrainz ids
