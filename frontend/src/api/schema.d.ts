@@ -4082,7 +4082,7 @@ export interface components {
             changed: number;
             /**
              * Skipped With Lyrics
-             * @description Tracks named in the request that were not marked because they have lyrics.
+             * @description Tracks named in the request that were not marked because they have lyrics text.
              */
             skipped_with_lyrics: number;
         };

@@ -188,7 +188,12 @@ describe("a track whose lyrics are only a file beside it", () => {
     expect(icon).toHaveAttribute("aria-hidden", "true");
     // Its own colour and size: the button is muted, and would draw it at 12px.
     expect(icon).toHaveClass("text-foreground", "size-4");
-    expect(cell.querySelector("svg")?.outerHTML).toBe(icon.outerHTML);
+    const inButton = cell.querySelector("svg") as SVGElement;
+    expect(inButton.innerHTML).toBe(icon.innerHTML);
+    expect(inButton).toHaveClass("text-foreground", "size-4");
+    // One line down the column: the bare icon alone makes room for the arrow.
+    expect(icon).toHaveClass("mr-5");
+    expect(inButton).not.toHaveClass("mr-5");
     expect(within(cell).queryByText("-")).toBeNull();
     expect(lyricsButton("Motion Picture")).toHaveAccessibleName("Has lyrics for Motion Picture");
 
@@ -445,10 +450,19 @@ describe("keyboard", () => {
   });
 
   // The server skips a track that has lyrics by now, and the row loses its button.
-  test("focus moves to the Lyrics cell when the answer takes the button away", async () => {
+  test.each([
+    ["a dash row", {}],
+    ["a row with only a lyrics file", FILE_ONLY],
+  ])("focus moves to the Lyrics cell when the answer takes the button away: %s", async (_, start) => {
+    album = albumOf(album.tracks.map((t) => (t.id === 3 ? { ...t, ...start } : t)));
     server.use(
       http.post(MARK_URL, () => {
-        album = albumOf(album.tracks.map((t) => (t.id === 3 ? { ...t, has_lyrics: true } : t)));
+        // Text arrived behind the open page: the server refuses and says so.
+        album = albumOf(
+          album.tracks.map((t) =>
+            t.id === 3 ? { ...t, has_lyrics: true, lyrics_file_only: false } : t,
+          ),
+        );
         return HttpResponse.json({ album, changed: 0, skipped_with_lyrics: 1 });
       }),
     );

@@ -90,5 +90,7 @@ class InstrumentalMarkResult(BaseModel):
     album: AlbumDetail
     changed: int = Field(description="Tracks whose mark changed.")
     skipped_with_lyrics: int = Field(
-        description="Tracks named in the request that were not marked because they have lyrics.",
+        description=(
+            "Tracks named in the request that were not marked because they have lyrics text."
+        ),
     )

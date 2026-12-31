@@ -513,7 +513,7 @@ function TrackRow({
   // Real lyrics beat a stale flag (the backend resolves the same way), so a
   // track that has both is simply a track with lyrics.
   const instrumental = track.instrumental && !track.has_lyrics;
-  const lyricsIcon = (
+  const iconInButton = (
     <LyricsIcon className="text-foreground inline size-4" aria-hidden="true" />
   );
   return (
@@ -574,7 +574,9 @@ function TrackRow({
             bare <svg>/<span> isn't reliably announced. */}
         {track.has_lyrics && !track.lyrics_file_only ? (
           <>
-            {lyricsIcon}
+            {/* `mr-5`: the arrow (16px) and the gap (4px) a button would add, so
+                this icon sits on the same line as the one inside a button. */}
+            <LyricsIcon className="text-foreground mr-5 inline size-4" aria-hidden="true" />
             <span className="sr-only">Has lyrics</span>
           </>
         ) : (
@@ -586,7 +588,7 @@ function TrackRow({
             pending={marking}
             onMark={(request) => onMark(request, lyricsCell.current)}
           >
-            {track.has_lyrics ? lyricsIcon : <NoValue aria-hidden />}
+            {track.has_lyrics ? iconInButton : <NoValue aria-hidden />}
           </TrackInstrumentalMenu>
         )}
       </TableCell>

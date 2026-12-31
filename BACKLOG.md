@@ -717,7 +717,8 @@ entry carries a dated correction block where the pass changed it._
     `lyrics_checked` stays and after an undo a recorded miss is a miss again (*Recheck misses*
     retries it); and the same control takes the mark back. Unmark stores 0, it does not delete
     the field: a track without a value of its own reads the album's
-    (`beets/library/models.py:845-856`, 2.15.0). A track that has lyrics is never marked. On
+    (`beets/library/models.py:845-856`, 2.15.0). A track that has lyrics TEXT is never marked;
+    one with only a lyrics file can be, by name (2026-12-31). On
     the album page the control is a small button in each track's Lyrics cell, and a three-dot
     menu beside *Fetch missing lyrics* marks every track without lyrics or clears every mark
     (owner's picks from two mockups). What it leaves open is under Open bugs, "What the
@@ -881,12 +882,24 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     ends the two one-way doors the security seat found (a mark taken back, and a Replace
     that drops the mark, could not be set again on the page). Seen in a browser on a
     scratch library: mark, count, undo, at the wide table and at 375 px. The stacked Lyrics
-    column went from 44 px to 64 px on every album so no mark moves it. The Replace case
-    itself was not run in a browser.
+    column went from 44 px to 64 px on every album so no mark moves it. The security seat
+    then ran both doors in a headless browser, on this commit and its parent: mark, take it
+    back, mark again; and a real Replace followed by a mark on the new track.
+  - **Replace still drops a hand-set instrumental mark, as on `main`, and nothing says so.**
+    The new track can be marked again from its row. Carrying the mark over would be a new
+    mechanism: beets copies such fields only to a file imported again at the same path
+    (`beets/importer/tasks.py`), which a new download is not.
+  - **A refused mark on a row with only a lyrics file shows no words.** It needs text to
+    arrive behind an open page (`beet` run by hand; MusicDrop's own jobs refuse a mark while
+    they run and refresh the page when they end). The server refuses and answers
+    `skipped_with_lyrics: 1`, which the page never reads; on a dash row the dash turned into
+    the icon, here only the arrow goes (security seat, screenshot taken). No data is
+    touched. A new mechanism (a message); recorded.
   - **A carried "[Instrumental]" marker file counts as lyrics until a fetch reads it.** The
     import opens no lyrics file. A fetch reads the exact marker and drops the record; a file
     of blank lines, LRC headers only, or a marker with a BOM or in UTF-16 counts as lyrics
-    for good (security seat; beets knows only the exact text too, `beets/util/lyrics.py`).
+    to every fetch (security seat; beets knows only the exact text too,
+    `beets/util/lyrics.py`). The operator can mark such a track from its row.
   - **Marker text in the download's own tag blocks the mark, as on `main`.** A tag of
     `[Instrumental]` or `.` is text, text wins, so the page says lyrics and a named mark is
     skipped: the one state where the API cannot set the mark. beets turns that marker into
@@ -930,8 +943,8 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     broken character, on `main` too: beets' store cannot encode it (could not confirm that
     any lyrics site sends one). With beets' own `lyrics` plugin on, an import still asks the
     web before the files are placed.
-  - **Not run:** a fetch in a browser (no web lookups with made-up names), a Replace in a
-    browser, a real NFS or SMB share, a real reflink, and beets' own
+  - **Not run:** a fetch in a browser (no web lookups with made-up names), a fetch or a Disk
+    sync with the album page open, a real NFS or SMB share, a real reflink, and beets' own
     `lyrics` plugin running during an import. The coverage query WAS run on the Docker
     image's SQLite (3.46.1, 400 random libraries against a plain three-sum query; code seat).
 
@@ -1103,7 +1116,8 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   - **Low, owner's call: Clear instrumental marks is not an exact undo and asks nothing.** It
     clears marks a lyrics fetch set too (the menu says so), and after it *Mark all* marks
     every track without lyrics, not the ones that were marked before. An exact undo would
-    send the changed track ids back.
+    send the changed track ids back. Since 2026-12-31 *Mark all* also brings back no mark on
+    a track with a lyrics file (measured); each needs its own row menu.
   - **Low: `track_ids` has no length cap.** Bad list items cost about 470 times their size in
     memory while pydantic refuses them (measured on small inputs). Only the signed-in
     operator can send them, and album edit's list is costlier. Fix shape if wanted:
@@ -1130,10 +1144,18 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   - **Low: the "More lyrics actions" tooltip opens after every pick from that menu**, because
     the menu hands focus back to its button. Measured at 375 px: it sits above the button and
     does not cover the count. *Add to playlist* has the same pattern, so this is app-wide.
-  - **Low, cosmetic, for the owner's eye: on the wide table the dash in the Lyrics cell sits
-    about 10 px left of the column's centre** (the button is centred, not the dash), so it no
-    longer lines up with the lyrics glyph of other rows. The track button has no tooltip;
-    its menu says what it does.
+  - **Low, cosmetic, for the owner's eye: the arrows in the Lyrics column sit on two lines.**
+    The glyphs share one line since 2026-12-31: the dash, the lyrics icon inside a button,
+    and the bare icon, which carries `mr-5` for the arrow it does not have (UI seat). So on
+    an album where every track has lyrics text the icon sits at the start of the word
+    "Lyrics", not under its middle. The arrows do not: beside an icon the arrow is 6 px
+    right of the one beside a dash on the wide table, and 10 px right of the lone arrow on
+    a phone, so a mark moves it by that much. The seat's correction, not taken: `w-4` on
+    the dash inside the button, and `ml-5` on the arrow-only button while stacked. Also
+    read, not seen: at 320 px a WavPack album with ten or more tracks and a ten-minute
+    track may make the table scroll sideways inside its own box, since the wider Lyrics
+    column left 11 px spare (UI seat, arithmetic). The bare icon sits about 1 px lower
+    than the one in a button. The track button has no tooltip; its menu says what it does.
   - **Low, NARROWED 2026-12-30, read, not run: a mark whose answer equals the album already
     on screen leaves its focus target set** (for example the second click of a double-click
     on a menu item). The repair now moves focus only when that cell's menu button is gone,
