@@ -815,7 +815,7 @@ entry carries a dated correction block where the pass changed it._
     - **Artwork.** High-resolution iTunes covers download again (changelog).
 
 16. ~~**A track with a lyrics file beside it counts as having lyrics**~~ — **BUILT
-    2026-12-31 as PRESENCE, not text** (what it leaves open: *Open bugs*, "What lyrics
+    2026-12-31 as PRESENCE, not text, in PR #311** (what it leaves open: *Open bugs*, "What lyrics
     presence leaves open"). Original entry and the design pass kept below. (Owner, 2026-12-30: yes
     to "an import reads a carried lyrics file into beets' `lyrics` field", as its own branch
     after PR #307). Before it the album page said "No lyrics" for a track whose `.lrc` was
@@ -855,7 +855,7 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
 
 ## Open bugs / hardening
 
-- **What lyrics presence leaves open (2026-12-31, from the writers and the review seats).**
+- **What lyrics presence leaves open (2026-12-31, PR #311, from the writers and the review seats).**
   Recorded, not built. One operator behind one password; the input that is not theirs is the
   contents of a download folder. The record is the flag `musicdrop_lyrics_file` on a track
   (`backend/app/beets/lyrics_presence.py`); a wrong one costs a wrong word on a page, a
@@ -6724,12 +6724,13 @@ Added by the 2026-08-28 sweeps:
 
 ## Recently shipped
 
-- **A track with a lyrics file beside it counts as having lyrics (2026-12-31).** Next up 16
+- **A track with a lyrics file beside it counts as having lyrics (PR #311, 2026-12-31).** Next up 16
   is built as presence: an import records the file on the track as it carries it, and the
   album page, the Browse lyrics filter, the coverage counts and *Mark instrumental* read one
   definition (text, then the instrumental mark, then the file). A fetch skips such a track
   and first puts the record in line with the disk. Nothing of the file enters the database
-  or the tags, and the record survives Disk sync. What it leaves open is under Open bugs.
+  or the tags, and the record survives Disk sync. A track whose lyrics are only a file can
+  be marked instrumental from its row. What it leaves open is under Open bugs.
 
 - **An import brings each track's `.lrc`/`.txt` along (PR #307, 2026-12-30).** Next up 6 is built:
   moved with a move, copied under Keep downloads, and after Replace the new download's file
