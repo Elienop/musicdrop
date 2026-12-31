@@ -813,11 +813,13 @@ entry carries a dated correction block where the pass changed it._
       library's prefix (`music-inbox` beside `music`); measured by the security seat.
     - **Artwork.** High-resolution iTunes covers download again (changelog).
 
-16. **A track with a lyrics file beside it counts as having lyrics** (owner, 2026-12-30: yes
+16. ~~**A track with a lyrics file beside it counts as having lyrics**~~ — **BUILT
+    2026-12-31 as PRESENCE, not text** (what it leaves open: *Open bugs*, "What lyrics
+    presence leaves open"). Original entry and the design pass kept below. (Owner, 2026-12-30: yes
     to "an import reads a carried lyrics file into beets' `lyrics` field", as its own branch
-    after PR #307). Today the album page says "No lyrics" for a track whose `.lrc` was just
-    imported, and a fetch then stores a second text beside the file (see *Open bugs*, "The
-    album page does not count a carried file as lyrics").
+    after PR #307). Before it the album page said "No lyrics" for a track whose `.lrc` was
+    just imported, and a fetch then stored a second text beside the file (see *Open bugs*,
+    "The album page does not count a carried file as lyrics", now closed).
 
     **Design pass, 2026-12-31 (measured on temp libraries with the app's own import session;
     beets 2.15.0, installed tree). Reading the TEXT into the field is the wrong carrier:**
@@ -852,6 +854,61 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
 
 ## Open bugs / hardening
 
+- **What lyrics presence leaves open (2026-12-31, from the writers and the review seats).**
+  Recorded, not built. One operator behind one password; the input that is not theirs is the
+  contents of a download folder. The record is the flag `musicdrop_lyrics_file` on a track
+  (`backend/app/beets/lyrics_presence.py`); a wrong one costs a wrong word on a page, a
+  skipped web search or a refused mark, never a file, a tag or any text (security seat).
+  - **Three choices built the recommended way, for the owner to confirm.** (1) Presence, not
+    text: the file is never read into beets' `lyrics` field, so the audio file's tags do not
+    get the text (MusicDrop's own Fetch still embeds what it fetches); see Next up 16 for the
+    measurements. (2) Order of precedence: lyrics text, then the instrumental mark, then the
+    file. A mark stands when a lyrics file turns up beside the track; on the first build the
+    file won and the mark could not be set again (security seat, measured). (3) Blank-only
+    text in the field no longer counts as lyrics on the album page and in coverage; Browse
+    already said so.
+  - **The album page has no control for a track that has only a lyrics file** (frontend, a
+    design decision). *Fetch missing lyrics* shows only while a track is missing, and the
+    instrumental menu only while one is missing or marked (`AlbumDetailPage.tsx`, read; the
+    absent Fetch button was seen in a browser on a complete album). So on an album where every
+    track has a record, a wrong one (a file deleted by hand, a marker file an import carried)
+    is put right only by the library-wide run, which waits 0.2 s after every track, skipped
+    ones included: about 50 minutes at 15,000 tracks and 4.2 hours at 75,000 (code seat). And
+    a track with just a lyrics file cannot be marked instrumental from the page; the API
+    accepts it for a named track. *Mark all* passes over such tracks, as the page counts them.
+  - **A carried "[Instrumental]" marker file counts as lyrics until a fetch reads it.** The
+    import opens no lyrics file. A fetch reads the exact marker and drops the record; a file
+    of blank lines, LRC headers only, or a marker with a BOM or in UTF-16 counts as lyrics
+    for good (security seat; beets knows only the exact text too, `beets/util/lyrics.py`).
+  - **Imports that send no file event record nothing until a fetch:** an import with every
+    file operation off, and the Restore that moves a whole folder back. With two tracks
+    sharing a stem, only the one placed after the file landed is recorded. beets'
+    `import_task_files` event (`beets/importer/tasks.py`, sent once per album, for in-place
+    imports too) was right in 13 of 13 measured situations against 10 for the per-file
+    events; it costs a store of our own per changed track, and an import stopped half-way
+    does not send it. A new mechanism; a fetch heals all three.
+  - **A lyrics file added or removed by hand is noticed at the next fetch, not by Disk sync**
+    (README says so). beets' own `update` compares only the audio file's time.
+  - **Behind a linked artist folder a record can be set and never cleared:** the import looks
+    through the link, the fetch refuses to (README: a bind mount is the supported way). Such a
+    track is skipped by Fetch for good once its file is gone (security seat, measured).
+  - **An instrumental flag that sits on the album only** (a track with no value of its own):
+    the album page falls back to the album's flag, the SQL readers do not. With a recorded
+    file the page says instrumental while coverage and Browse count lyrics. Rare: beets copies
+    an album's flag to its tracks (`beets/library/models.py`). Older than this change for a
+    track without a file; closing it changes how Browse reads the flag.
+  - **A padded lyrics tag still costs the coverage count time:** one track with 16 MiB of
+    blank text takes about 360 ms (3 ms on `main`, over a second before the query was made
+    to look once), and other library reads wait for it. 75,000 ordinary tracks: about 67 ms.
+  - **Small:** a record row holding NULL reads as lyrics in SQL and not in Python (nothing
+    writes one). An unreadable lyrics file warns, with a traceback, on every lyrics run that
+    looks at it. A row with no path, or a NUL in its name, now goes through a fetch untagged
+    instead of ending the run (the tag-write half is older than this change). With beets' own
+    `lyrics` plugin on, an import still asks the web before the files are placed.
+  - **Not run:** a fetch in a browser (no web lookups with made-up names), a real NFS or SMB
+    share, a real reflink, and the coverage query on the Docker image's SQLite (3.46.1 by
+    `docker run`; `MATERIALIZED` exists since 3.35).
+
 - **What the lyric-sidecar carry leaves open (2026-12-30, PR #307, from the writers and the two
   standing seats).** Recorded, not built. One operator behind one password; the input that is
   not theirs is the contents of a download folder.
@@ -869,13 +926,10 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     lyrics outside Replace. And on Replace, when two tracks share a stem and the first one's
     file is empty, the second's real lyrics stay in the download and the old ones stay
     (measured; a track with no lyrics file uses the freed name up the same way).
-  - **The album page does not count a carried file as lyrics.** Presence is beets' own
-    `lyrics` field (`backend/app/beets/library.py`, `has_lyrics`), so a track whose `.lrc`
-    was just imported reads "No lyrics" and is counted under *Fetch missing lyrics* (seen in a
-    browser on a scratch library). Plex reads the file. A fetch then fills the field and
-    leaves the file alone (fill-gaps-only). Older than this change for any hand-placed
-    sidecar; the import now makes it common. Reading the file into the field at import is a
-    new mechanism: the owner said yes on 2026-12-30, as its own branch (Next up 16).
+  - ~~**The album page does not count a carried file as lyrics.**~~ **Closed 2026-12-31
+    (Next up 16):** a track with a lyrics file beside it counts as having lyrics on the album
+    page, in Browse and in the coverage counts, and a fetch skips it. Seen in a browser on a
+    scratch library, with *Use as-is* imports and a Disk sync after.
   - **Seen on the same scratch pass, not checked on `main`, not in this change's path:** a
     banked no-match row that duplicates a library album cannot be replaced from Review. *Use
     as-is* fails with "decide again with a duplicate action", and *Replace old* then reports
@@ -6620,6 +6674,13 @@ Added by the 2026-08-28 sweeps:
   post-Apply hop change; this page was left as found. Same fix, one page.
 
 ## Recently shipped
+
+- **A track with a lyrics file beside it counts as having lyrics (2026-12-31).** Next up 16
+  is built as presence: an import records the file on the track as it carries it, and the
+  album page, the Browse lyrics filter, the coverage counts and *Mark instrumental* read one
+  definition (text, then the instrumental mark, then the file). A fetch skips such a track
+  and first puts the record in line with the disk. Nothing of the file enters the database
+  or the tags, and the record survives Disk sync. What it leaves open is under Open bugs.
 
 - **An import brings each track's `.lrc`/`.txt` along (PR #307, 2026-12-30).** Next up 6 is built:
   moved with a move, copied under Keep downloads, and after Replace the new download's file
