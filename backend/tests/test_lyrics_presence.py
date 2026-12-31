@@ -769,11 +769,7 @@ def test_a_fetch_does_not_look_through_a_linked_album_folder(edit_lib: Library) 
 
 
 #: Neither can name a file. beets writes no such row; a damaged library can hold one.
-_ODD_PATHS = {
-    "no path": None,
-    "a NUL in the name": b"Radiohead/In Rainbows/01\x00.flac",
-    "a NUL in the folder": b"Radio\x00head/In Rainbows/01.flac",
-}
+_ODD_PATHS = {"no path": None, "a NUL in the name": b"Radiohead/In Rainbows/01\x00.flac"}
 
 
 def _damage(lib: Library, path: bytes | None, text: str) -> None:
@@ -825,6 +821,20 @@ def test_an_odd_path_does_not_end_a_library_wide_run(
     state = registry.state()
     assert (state.phase, state.error, state.found) == ("done", None, 3)
     assert [item.lyrics for item in _items(edit_lib)] == ["theirs"] * 3
+
+
+def test_a_nul_inside_the_name_in_a_real_folder_leaves_the_record_alone(
+    edit_lib: Library,
+) -> None:
+    """The folder opens, so only the name's own check stands before the lookup."""
+    item = _fresh(edit_lib)
+    _record(item)
+    _damage(edit_lib, os.fsencode(Path(os.fsdecode(item.path)).with_name("0\x001.flac")), "")
+
+    outcome = fetch_item_lyrics(_Web("theirs"), _fresh(edit_lib), force=False, write=True)
+
+    assert outcome.status == "skipped_existing"
+    assert _recorded(edit_lib) == [True, False, False]
 
 
 def test_a_name_too_long_for_its_lyrics_file_leaves_the_record_alone(edit_lib: Library) -> None:
