@@ -27,8 +27,8 @@ class Track(BaseModel):
     artist: str
     mb_trackid: str | None
     has_lyrics: bool
-    # Mutually exclusive with has_lyrics: a track with real lyrics is never
-    # reported instrumental, even if a stale flag says so (see _to_track).
+    # Mutually exclusive with has_lyrics. Lyrics text beats the flag, and the flag
+    # beats a lyrics file beside the track (see app.beets.lyrics_presence).
     instrumental: bool
     format: str | None = None
 

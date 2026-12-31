@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from beets import config
 from beets.autotag.match import Recommendation as BeetsRec
+from beets.library import Item as BeetsItem
 from beets.util import get_max_filename_length
 from beets.util.lyrics import Lyrics
 from mediafile import MediaFile
@@ -28,7 +29,7 @@ from app.beets.lyrics_presence import LYRICS_FILE_FIELD, lyrics_files_beside
 from app.lyrics_jobs.registry import LyricsBackfillRegistry
 from app.lyrics_jobs.runner import sweep
 from app.models.import_models import DuplicateAction, ImportAction
-from app.models.lyrics import InstrumentalMarkRequest
+from app.models.lyrics import InstrumentalMarkRequest, InstrumentalMarkResult
 from tests.conftest import beets_dir_for, make_test_handle
 from tests.test_import_incremental_e2e import _install_lookup, _library, _source_folder
 from tests.test_import_sidecars import _FILED, _lyrics, _no_file_over, _run
@@ -47,15 +48,36 @@ def _says(lib: Library) -> list[bool]:
     (album,) = lib.albums()
     detail = get_album_detail(lib, _require_id(album.id))
     assert detail is not None
-    page = [t.has_lyrics for t in sorted(detail.tracks, key=lambda t: t.track)]
-    facet = {v.value for v in browse_facets(lib).lyrics}
-    flagged = any(t.instrumental for t in detail.tracks)
-    if not flagged:
-        assert facet == {
-            "Complete" if all(page) else "Partial" if any(page) else "Missing",
-        }
-    assert lyrics_coverage(lib).with_lyrics == sum(page)
+    tracks = sorted(detail.tracks, key=lambda t: t.track)
+    page = [t.has_lyrics for t in tracks]
+    marked = [t.instrumental for t in tracks]
+    # An instrumental is an answer too, so it completes an album in Browse.
+    answered = [t.has_lyrics or t.instrumental for t in tracks]
+    assert {v.value for v in browse_facets(lib).lyrics} == {
+        "Complete" if all(answered) else "Partial" if any(answered) else "Missing",
+    }
+    coverage = lyrics_coverage(lib)
+    assert (coverage.with_lyrics, coverage.instrumental) == (sum(page), sum(marked))
     return page
+
+
+def _marked(lib: Library) -> list[bool]:
+    """Which tracks the album page calls instrumental."""
+    (album,) = lib.albums()
+    detail = get_album_detail(lib, _require_id(album.id))
+    assert detail is not None
+    return [t.instrumental for t in sorted(detail.tracks, key=lambda t: t.track)]
+
+
+def _mark(lib: Library, instrumental: bool, *tracks: Item) -> InstrumentalMarkResult:
+    """Mark ``tracks`` by name, or the whole album when none is named."""
+    (album,) = lib.albums()
+    ids = [_require_id(track.id) for track in tracks] or None
+    return mark_instrumental(
+        lib,
+        album_id=_require_id(album.id),
+        request=InstrumentalMarkRequest(instrumental=instrumental, track_ids=ids),
+    )
 
 
 def _recorded(lib: Library) -> list[bool]:
@@ -255,6 +277,39 @@ def test_adding_a_library_folder_again_forgets_a_file_that_is_gone(tmp_path: Pat
     assert _says(lib) == [False, True]
 
 
+def test_a_file_an_import_finds_beside_a_marked_track_leaves_the_mark(tmp_path: Path) -> None:
+    """The mark first, then the file: adding the folder again keeps the one and
+    records the other."""
+    lib = _library(tmp_path, "move")
+    _run(lib, _source_folder(tmp_path))
+    _mark(lib, True, _items(lib)[0])
+    filed = tmp_path / "music" / _FILED
+    (filed / "01 Airbag 1.lrc").write_text("Instrumental\n")
+
+    _run(lib, filed)
+
+    assert _recorded(lib) == [True, False]
+    assert _says(lib) == [False, False]
+    assert _marked(lib) == [True, False]
+    _mark(lib, False, _items(lib)[0])
+    assert _says(lib) == [True, False]
+
+
+def test_a_download_with_lyrics_in_its_tag_and_in_a_file_gets_its_record(tmp_path: Path) -> None:
+    """The tag answers for now; the record is what is left if the tag is emptied."""
+    lib = _library(tmp_path, "move")
+    source = _source_folder(tmp_path)
+    tags = MediaFile(str(source / "01 Track 1.flac"))
+    tags.lyrics = "in the tag"
+    tags.save()
+    _lyrics(source, "new", "01 Track 1.lrc")
+
+    _run(lib, source)
+
+    assert _items(lib)[0].lyrics == "in the tag"
+    assert _recorded(lib) == [True, False]
+
+
 def test_an_album_imported_as_tracks_counts_too(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -301,10 +356,18 @@ def test_a_disk_that_will_not_say_does_not_stop_the_import(
     names = [os.path.basename(os.fsdecode(it.path)) for it in _items(lib)]
     assert [len(names[0]), names[1]] == [255, "Airbag 2.flac"]
     assert _says(lib) == [False, True]
-    assert "carrying lyric sidecars failed" in caplog.text
+    failed = os.fsencode(source / "01 Track 1.fl")
+    assert [record.getMessage() for record in caplog.records] == [
+        f"carrying or recording lyric sidecars failed: {failed!r}"
+    ]
 
 
 # --- one definition ------------------------------------------------------------
+
+
+def test_the_stored_name_of_the_record_does_not_change() -> None:
+    """Libraries hold it: under another name every record in them is forgotten."""
+    assert LYRICS_FILE_FIELD == "musicdrop_lyrics_file"
 
 
 @pytest.mark.parametrize(
@@ -322,19 +385,45 @@ def test_every_surface_reads_the_field_the_same_way(
     assert _says(edit_lib) == [counts, False, False]
 
 
-def test_a_recorded_file_wins_over_the_instrumental_flag(edit_lib: Library) -> None:
+def test_the_instrumental_flag_wins_over_a_recorded_file(edit_lib: Library) -> None:
     first = _items(edit_lib)[0]
     first["lyrics_instrumental"] = 1
-    first[LYRICS_FILE_FIELD] = 1
+    first["lyrics_checked"] = 1
+    _record(first)
+
+    assert _says(edit_lib) == [False, False, False]
+    assert _marked(edit_lib) == [True, False, False]
+    assert lyrics_coverage(edit_lib).checked_no_lyrics == 0
+
+
+@pytest.mark.parametrize("recorded", [True, False])
+def test_text_wins_over_the_instrumental_flag(edit_lib: Library, recorded: bool) -> None:
+    first = _items(edit_lib)[0]
+    first.lyrics = "la"
+    first["lyrics_instrumental"] = 1
     first.store()
+    if recorded:
+        _record(first)
 
     assert _says(edit_lib) == [True, False, False]
-    coverage = lyrics_coverage(edit_lib)
-    assert (coverage.with_lyrics, coverage.instrumental, coverage.checked_no_lyrics) == (1, 0, 0)
-    (album,) = edit_lib.albums()
-    detail = get_album_detail(edit_lib, _require_id(album.id))
-    assert detail is not None
-    assert [t.instrumental for t in detail.tracks] == [False, False, False]
+    assert _marked(edit_lib) == [False, False, False]
+
+
+@pytest.mark.parametrize(
+    ("flag", "instrumental"),
+    [("1", True), ("0", False), ("", False), ("False", False), ("FALSE", False), (" 0\n", False)],
+)
+def test_every_surface_reads_the_flag_the_same_way(
+    edit_lib: Library, monkeypatch: pytest.MonkeyPatch, flag: str, instrumental: bool
+) -> None:
+    """``beet modify`` stores what was typed when beets' lyrics plugin is off."""
+    monkeypatch.delitem(BeetsItem._types, "lyrics_instrumental", raising=False)
+    first = _items(edit_lib)[0]
+    first["lyrics_instrumental"] = flag
+    _record(first)
+
+    assert _says(edit_lib) == [not instrumental, False, False]
+    assert _marked(edit_lib) == [instrumental, False, False]
 
 
 def test_a_recorded_file_is_not_a_checked_miss(edit_lib: Library) -> None:
@@ -347,6 +436,21 @@ def test_a_recorded_file_is_not_a_checked_miss(edit_lib: Library) -> None:
     assert (coverage.with_lyrics, coverage.checked_no_lyrics) == (1, 0)
 
 
+def test_an_emptied_checked_value_is_not_a_recorded_miss(edit_lib: Library) -> None:
+    """The fetch gate reads it the same way, and searches."""
+    first = _items(edit_lib)[0]
+    first["lyrics_checked"] = ""
+    first.store()
+
+    assert lyrics_coverage(edit_lib).checked_no_lyrics == 0
+
+
+def test_coverage_of_an_empty_library_is_all_zeros(tmp_path: Path) -> None:
+    coverage = lyrics_coverage(_library(tmp_path, "move"))
+
+    assert set(coverage.model_dump().values()) == {0}
+
+
 def test_a_value_on_the_album_says_nothing_about_its_tracks(edit_lib: Library) -> None:
     """beets answers an item's missing field with the album's."""
     (album,) = edit_lib.albums()
@@ -357,25 +461,60 @@ def test_a_value_on_the_album_says_nothing_about_its_tracks(edit_lib: Library) -
     assert _says(edit_lib) == [False, False, False]
 
 
-def test_a_track_with_a_lyrics_file_is_not_marked_instrumental(edit_lib: Library) -> None:
-    items = _items(edit_lib)
-    items[0][LYRICS_FILE_FIELD] = 1
-    items[0].store()
-    (album,) = edit_lib.albums()
+def test_a_track_with_only_a_lyrics_file_can_be_marked_and_the_mark_taken_back(
+    edit_lib: Library,
+) -> None:
+    _record(_items(edit_lib)[0])
 
-    named = mark_instrumental(
-        edit_lib,
-        album_id=_require_id(album.id),
-        request=InstrumentalMarkRequest(instrumental=True, track_ids=[_require_id(items[0].id)]),
-    )
-    whole = mark_instrumental(
-        edit_lib,
-        album_id=_require_id(album.id),
-        request=InstrumentalMarkRequest(instrumental=True, track_ids=None),
-    )
+    marked = _mark(edit_lib, True, _items(edit_lib)[0])
+
+    assert (marked.changed, marked.skipped_with_lyrics) == (1, 0)
+    assert _says(edit_lib) == [False, False, False]
+    assert _marked(edit_lib) == [True, False, False]
+
+    assert _mark(edit_lib, False, _items(edit_lib)[0]).changed == 1
+    assert _says(edit_lib) == [True, False, False]
+    assert _marked(edit_lib) == [False, False, False]
+
+
+def test_a_track_with_text_and_a_lyrics_file_is_not_marked(edit_lib: Library) -> None:
+    first = _items(edit_lib)[0]
+    first.lyrics = "la"
+    _record(first)
+
+    named = _mark(edit_lib, True, first)
 
     assert (named.changed, named.skipped_with_lyrics) == (0, 1)
-    assert whole.changed == 2
+
+
+def test_marking_the_whole_album_passes_over_a_track_the_page_shows_with_lyrics(
+    edit_lib: Library,
+) -> None:
+    """The page offers "Mark all 2" here, so two are marked."""
+    _record(_items(edit_lib)[0])
+
+    assert _mark(edit_lib, True).changed == 2
+
+    assert _says(edit_lib) == [True, False, False]
+    assert _marked(edit_lib) == [False, True, True]
+
+
+def test_coverage_looks_at_each_text_once(edit_lib: Library) -> None:
+    """A tag can hold megabytes of blank text, and every look trims all of it."""
+    for item, text in zip(_items(edit_lib), ("la", " ", "\n"), strict=True):
+        item.lyrics = text
+        item.store()
+    trimmed: list[str] = []
+
+    def trim(text: str, characters: str) -> str:
+        trimmed.append(text)
+        return text.strip(characters)
+
+    with edit_lib.transaction():
+        edit_lib._connection().create_function("trim", 2, trim, deterministic=True)
+
+    assert lyrics_coverage(edit_lib).with_lyrics == 1
+    assert sorted(trimmed) == ["\n", " ", "la"]
 
 
 # --- the fetch gate ------------------------------------------------------------
@@ -469,6 +608,19 @@ def test_blank_text_is_a_recorded_miss_like_no_text(edit_lib: Library) -> None:
     assert (outcome.status, web.asked) == ("skipped_checked", 0)
 
 
+def test_blank_text_with_a_file_beside_it_is_not_searched_for(edit_lib: Library) -> None:
+    item = _fresh(edit_lib)
+    item.lyrics = "\n"
+    item.store()
+    _beside(item).write_text("mine")
+    web = _Web("theirs")
+
+    outcome = fetch_item_lyrics(web, _fresh(edit_lib), force=False, write=False)
+
+    assert (outcome.status, web.asked) == ("skipped_existing", 0)
+    assert _says(edit_lib) == [True, False, False]
+
+
 def test_force_searches_all_the_same(edit_lib: Library) -> None:
     item = _fresh(edit_lib)
     _beside(item).write_text("mine")
@@ -537,6 +689,12 @@ def test_a_flagged_instrumental_is_still_skipped_as_one_and_its_record_put_right
     outcome = fetch_item_lyrics(web, _fresh(edit_lib), force=False, write=False)
 
     assert (outcome.status, web.asked) == ("skipped_instrumental", 0)
+    assert _recorded(edit_lib) == [not gone, False, False]
+    assert _says(edit_lib) == [False, False, False]
+    assert _marked(edit_lib) == [True, False, False]
+
+    # Why the record is kept up behind the mark: this has to be right at once.
+    _mark(edit_lib, False, _fresh(edit_lib))
     assert _says(edit_lib) == [not gone, False, False]
 
 
@@ -579,6 +737,77 @@ def test_text_in_a_folder_that_cannot_be_looked_into_is_searched_for(edit_lib: L
         folder.chmod(0o755)
 
     assert outcome.status == "not_found"
+
+
+def test_a_fetch_does_not_look_through_a_linked_album_folder(edit_lib: Library) -> None:
+    """No file is in it, so looking through the link would drop the record."""
+    item = _fresh(edit_lib)
+    _record(item)
+    folder = _beside(item).parent
+    elsewhere = folder.with_name("elsewhere")
+    folder.rename(elsewhere)
+    folder.symlink_to(elsewhere)
+    web = _Web("theirs")
+
+    outcome = fetch_item_lyrics(web, _fresh(edit_lib), force=False, write=False)
+
+    assert (outcome.status, web.asked) == ("skipped_existing", 0)
+    assert _recorded(edit_lib) == [True, False, False]
+
+
+#: Neither can name a file. beets writes no such row; a damaged library can hold one.
+_ODD_PATHS = {"no path": None, "a NUL in the name": b"Radiohead/In Rainbows/01\x00.flac"}
+
+
+def _damage(lib: Library, path: bytes | None, text: str) -> None:
+    """Make track 1's row an odd one, behind beets' back."""
+    with lib.transaction() as tx:
+        tx.mutate(
+            "UPDATE items SET path = ?, lyrics = ? WHERE id = ?",
+            (path, text, _require_id(_items(lib)[0].id)),
+        )
+
+
+@pytest.mark.parametrize("force", [True, False])
+@pytest.mark.parametrize("answer", [None, "theirs", "[Instrumental]"])
+@pytest.mark.parametrize("text", ["", "in the tag"])
+@pytest.mark.parametrize("path", _ODD_PATHS.values(), ids=_ODD_PATHS)
+def test_an_odd_path_is_a_track_without_files(
+    edit_lib: Library, path: bytes | None, text: str, answer: str | None, force: bool
+) -> None:
+    """Its field is still filled, and nothing is written or recorded beside it."""
+    _record(_items(edit_lib)[0])
+    _damage(edit_lib, path, text)
+
+    outcome = fetch_item_lyrics(_Web(answer), _fresh(edit_lib), force=force, write=True)
+
+    expected = {None: "not_found", "theirs": "found", "[Instrumental]": "instrumental"}[answer]
+    if not force and not text:
+        expected = "skipped_existing"  # nothing could be looked up, so the record stands
+    assert (outcome.status, outcome.written) == (expected, False)
+    assert _recorded(edit_lib) == [True, False, False]
+
+
+@pytest.mark.parametrize("text", ["", "in the tag"])
+@pytest.mark.parametrize("path", _ODD_PATHS.values(), ids=_ODD_PATHS)
+def test_an_odd_path_does_not_end_a_library_wide_run(
+    edit_lib: Library, tmp_path: Path, path: bytes | None, text: str
+) -> None:
+    _damage(edit_lib, path, text)
+    registry = LyricsBackfillRegistry()
+    registry.start(writes_enabled=True)
+
+    sweep(
+        registry,
+        make_test_handle(edit_lib, beets_dir_for(tmp_path)),
+        delay=0.0,
+        write=True,
+        make_plugin=_plugin_of(_Web("theirs")),
+    )
+
+    state = registry.state()
+    assert (state.phase, state.error, state.found) == ("done", None, 3)
+    assert [item.lyrics for item in _items(edit_lib)] == ["theirs"] * 3
 
 
 def test_a_record_that_is_right_costs_no_store_and_leaves_no_folder_open(

@@ -123,7 +123,7 @@ def _carry(
     except Exception:
         # beets does not catch a listener's exception (``beets/plugins.py:833-847``):
         # it would end the import between two tracks.
-        _log.warning("carrying lyric sidecars failed: %r", source, exc_info=True)
+        _log.warning("carrying or recording lyric sidecars failed: %r", source, exc_info=True)
 
 
 def _on_moved(item: Item, source: bytes, destination: bytes) -> None:

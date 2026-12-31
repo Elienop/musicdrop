@@ -34,11 +34,10 @@ from app.beets.library import (
     _coerce_year,
     _genre_join,
     _genre_values,
-    _instrumental_value,
     _require_id,
     _to_album_cached,
 )
-from app.beets.lyrics_presence import HAS_LYRICS_SQL, PYTHON_WHITESPACE
+from app.beets.lyrics_presence import HAS_LYRICS_SQL, PYTHON_WHITESPACE, instrumental_value
 from app.models.album import Album
 from app.models.browse import BrowseFacets, FacetValue
 
@@ -269,7 +268,7 @@ def _collect_facts(lib: Library) -> dict[int, _AlbumFacts]:
     instrumental = {
         _coerce_int(entity_id)
         for entity_id, value in instrumental_rows
-        if _instrumental_value(value)
+        if instrumental_value(value)
     }
 
     facts: dict[int, _AlbumFacts] = {}

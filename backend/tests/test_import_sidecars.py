@@ -891,7 +891,10 @@ def test_a_carry_that_raises_does_not_stop_the_import(
         _run(lib, source)
 
     assert _files(tmp_path / "music" / _FILED) == ["01 Airbag 1.flac", "02 Airbag 2.flac"]
-    assert "carrying lyric sidecars failed" in caplog.text
+    assert [record.getMessage() for record in caplog.records] == [
+        f"carrying or recording lyric sidecars failed: {os.fsencode(source / name)!r}"
+        for name in ("01 Track 1.flac", "02 Track 2.flac")
+    ]
 
 
 # --- Settings Apply ------------------------------------------------------------

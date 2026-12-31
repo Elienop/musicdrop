@@ -44,16 +44,17 @@ from beetsplug._utils.requests import HTTPNotFoundError
 from app.beets.edit import ForeignTrackError, _validate_track_ids
 from app.beets.library import (
     LibraryHandle,
-    _is_instrumental,
     _music_dir,
     _require_id,
     get_album_detail,
 )
 from app.beets.lyrics_presence import (
     HAS_LYRICS_SQL,
+    IS_INSTRUMENTAL_SQL,
     PYTHON_WHITESPACE,
     has_lyrics,
     has_lyrics_text,
+    is_instrumental,
     lyrics_file_recorded,
     lyrics_files_beside,
     record_lyrics_file,
@@ -159,9 +160,12 @@ def _sidecar_base(item: Any) -> str | None:
     Item-level wrapper over :func:`app.beets.sidecars.sidecar_base` (the single
     definition of the stem rule, shared with reorganize's sidecar carry).
     ``item.path`` is beets' bytes path; an absent/empty path yields None (e.g. a
-    singleton not yet on disk) so the caller no-ops instead of writing garbage.
+    singleton not yet on disk) so the caller no-ops instead of writing garbage. So
+    does a NUL in it: no file can have such a name, and every lookup would raise
+    ``ValueError`` where the callers expect ``OSError``.
     """
-    return sidecar_base(getattr(item, "path", None))
+    base = sidecar_base(getattr(item, "path", None))
+    return None if base is None or "\0" in base else base
 
 
 def _sidecar_present(item: Any) -> bool:
@@ -265,7 +269,8 @@ def _is_marker_sidecar_at(name: str, *, dir_fd: int, shown: str) -> bool:
     (``_SIDECAR_READ_FLAGS``), and a read would. A refusal is silent — an absent
     name is the ordinary case and a warning would fire twice per item on a
     library with no sidecars, and a symlink at the name is a refusal rather than
-    a fault. A real read failure is logged once. Never raises.
+    a fault. A real read failure is logged every time, so a file that stays
+    unreadable warns again on each lyrics run that looks at it. Never raises.
     """
     try:
         fd = os.open(name, _SIDECAR_READ_FLAGS, dir_fd=dir_fd)
@@ -561,7 +566,8 @@ def _store_lyrics(item: Any, lyrics: Lyrics, *, write: bool) -> bool:
     # the file, and disk-sync's staleness gate then re-probed every lyric-written
     # track forever. store() runs regardless of the write gate (the DB row + sidecar
     # are non-destructive and are the whole point for Plex).
-    written = bool(item.try_write()) if write else False
+    # A row without a path has no file to tag, and beets' write raises on it.
+    written = bool(item.try_write()) if write and item.path else False
     item.store()
     # The root the sidecar must stay below, read from the item's own library
     # handle — the private surface ``item.store()`` above already requires.
@@ -585,7 +591,10 @@ def _update_lyrics_file_record(item: Any) -> None:
     recorded = lyrics_file_recorded(item)
     if has_lyrics_text(item) and not recorded:
         return
-    folder = Path(os.fsdecode(item.path)).parent
+    base = _sidecar_base(item)
+    if base is None:
+        return
+    folder = Path(base).parent
     try:
         dir_fd = _open_album_dir(folder, Path(_music_dir(item._db)))
     except (OSError, ValueError):
@@ -612,7 +621,7 @@ def _early_skip_outcome(
     # operator flagged this track as having no lyrics by nature. Deliberately NOT gated on
     # recheck_misses, and deliberately independent of lyrics_checked — beets'
     # 2.13 migration flags pre-existing instrumentals without setting it.
-    if not force and _is_instrumental(item):
+    if not force and is_instrumental(item):
         # A REPORT, never file work. This branch used to delete both sidecars
         # before returning — a "skip" for an operation that had just removed two
         # files, on tracks whose flag beets' 2.13 migration set (a flag MusicDrop
@@ -778,8 +787,9 @@ def fetch_item_lyrics(
     A track with a lyrics file beside it and no text in its field is
     ``skipped_existing``: the file is its lyrics, and it is not read into the
     field. The record of that file is brought up to date first, on every run and
-    ahead of every gate, the instrumental one included: lyrics win over that flag
-    wherever the track is shown, so a file that is gone must stop winning.
+    ahead of every gate. The instrumental one too: the mark hides the record but
+    does not end it, so a track whose mark is taken back must not answer for a file
+    that came or went while it was marked.
     """
     item_id = int(item.id)
     _update_lyrics_file_record(item)
@@ -906,8 +916,14 @@ def mark_instrumental(
     sidecars. ``lyrics_checked`` staying put is what makes a recorded miss a miss
     again once the mark is taken back.
 
-    A named track that has lyrics is skipped and counted, not refused: the page
-    that named it was out of date, and the returned album shows the lyrics.
+    A named track is skipped only when its field holds text, which wins over the
+    mark everywhere. It is counted, not refused: the page that named it was out of
+    date, and the returned album shows the lyrics. One with just a lyrics file is
+    marked: the operator's word on a track counts for more than a file's name.
+
+    With no track named, the mark goes to the tracks without lyrics, as the API
+    says. One with a lyrics file is not among them: the page shows it as having
+    lyrics and leaves it out of the number it offers to mark.
     """
     with lib.music_dir_context():
         album = lib.get_album(album_id)
@@ -919,12 +935,13 @@ def mark_instrumental(
             _validate_track_ids(named, by_id)
             by_id = {track_id: by_id[track_id] for track_id in named}
 
+        skips = has_lyrics if named is None else has_lyrics_text
         changed = skipped_with_lyrics = 0
         with lib.transaction():
             for item in by_id.values():
-                if request.instrumental and has_lyrics(item):
+                if request.instrumental and skips(item):
                     skipped_with_lyrics += 1
-                elif _is_instrumental(item) != request.instrumental:
+                elif is_instrumental(item) != request.instrumental:
                     # A stored 0, never a deleted field: it is what beets itself
                     # writes for "not instrumental", and without a value of its
                     # own a track reads the album's (``beet modify -a`` sets both).
@@ -979,35 +996,30 @@ async def mark_instrumental_op(
             ) from exc
 
 
-# `lyrics_instrumental` is a flex attr, so presence is a correlated EXISTS. The
-# value test excludes '0'/'false' because beets writes the flag as FALSE on every
-# track it DID find lyrics for — a bare "row exists" test would count those as
-# instrumental. Deliberately NOT joined to `lyrics_checked`: beets' 2.13 migration
-# flags pre-existing instrumentals without it, and they must count immediately.
-_INSTRUMENTAL_EXISTS = """EXISTS (
-        SELECT 1 FROM item_attributes a
-        WHERE a.entity_id = items.id AND a.key = 'lyrics_instrumental'
-          AND a.value NOT IN ('', '0', 'false', 'False')
-    )"""
-
-# One aggregate for the four coverage counts. `lyrics_checked`/`lyrics_instrumental`
-# are flex attrs in `item_attributes`, so both no-lyrics counts are correlated
-# EXISTS subqueries. The buckets are mutually exclusive by construction: having
-# lyrics wins, then instrumental, then checked-but-empty. No per-Item
-# construction — this runs on every panel mount over 15k-75k tracks.
+# One aggregate for the four coverage counts: each track gets the first bucket
+# that fits, so they exclude each other. No per-Item construction — this runs on
+# every panel mount over 15k-75k tracks. MATERIALIZED because SQLite would
+# otherwise fold the subquery into the sums and ask "has lyrics" once per sum,
+# each time trimming the whole text.
 _LYRICS_COVERAGE_SQL = f"""
+WITH tracks AS MATERIALIZED (
+    SELECT CASE
+        WHEN {HAS_LYRICS_SQL} THEN 'lyrics'
+        WHEN {IS_INSTRUMENTAL_SQL} THEN 'instrumental'
+        WHEN EXISTS (
+            SELECT 1 FROM item_attributes c
+            WHERE c.entity_id = items.id AND c.key = 'lyrics_checked' AND c.value != ''
+        ) THEN 'checked'
+        ELSE ''
+    END AS bucket
+    FROM items
+)
 SELECT
     COUNT(*),
-    COALESCE(SUM({HAS_LYRICS_SQL}), 0),
-    COALESCE(SUM(CASE WHEN NOT {HAS_LYRICS_SQL}
-        AND {_INSTRUMENTAL_EXISTS} THEN 1 ELSE 0 END), 0),
-    COALESCE(SUM(CASE WHEN NOT {HAS_LYRICS_SQL}
-        AND NOT {_INSTRUMENTAL_EXISTS}
-        AND EXISTS (
-        SELECT 1 FROM item_attributes a
-        WHERE a.entity_id = items.id AND a.key = 'lyrics_checked' AND a.value != ''
-    ) THEN 1 ELSE 0 END), 0)
-FROM items
+    COALESCE(SUM(bucket = 'lyrics'), 0),
+    COALESCE(SUM(bucket = 'instrumental'), 0),
+    COALESCE(SUM(bucket = 'checked'), 0)
+FROM tracks
 """
 
 
