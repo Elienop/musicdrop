@@ -23,8 +23,9 @@ type OnMark = (request: InstrumentalMarkRequest) => void;
 // the answer would turn "Mark as instrumental" into "Not instrumental" under the
 // pointer, and the second click of a double-click would undo the first.
 
-/** The Lyrics cell of a track with no lyrics: a dash, as before, that opens the
- * one thing to do about it. */
+/** The Lyrics cell of a track without lyrics text: the dash, or the lyrics icon
+ * when a file beside the track holds them, that opens the one thing to do about
+ * it. */
 export function TrackInstrumentalMenu({
   track,
   instrumental,
@@ -36,7 +37,7 @@ export function TrackInstrumentalMenu({
   instrumental: boolean;
   pending: boolean;
   onMark: OnMark;
-  /** The cell's dash. */
+  /** The cell's dash or icon. */
   children: React.ReactNode;
 }>) {
   return (
@@ -57,7 +58,7 @@ export function TrackInstrumentalMenu({
               `${track.title} is instrumental`
             ) : (
               <>
-                <span>No lyrics</span> for {track.title}
+                <span>{track.has_lyrics ? "Has lyrics" : "No lyrics"}</span> for {track.title}
               </>
             )}
           </span>

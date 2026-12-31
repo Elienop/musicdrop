@@ -69,6 +69,14 @@ def _marked(lib: Library) -> list[bool]:
     return [t.instrumental for t in sorted(detail.tracks, key=lambda t: t.track)]
 
 
+def _file_only(lib: Library) -> list[bool]:
+    """Which tracks the album page says have lyrics only because of a file."""
+    (album,) = lib.albums()
+    detail = get_album_detail(lib, _require_id(album.id))
+    assert detail is not None
+    return [t.lyrics_file_only for t in sorted(detail.tracks, key=lambda t: t.track)]
+
+
 def _mark(lib: Library, instrumental: bool, *tracks: Item) -> InstrumentalMarkResult:
     """Mark ``tracks`` by name, or the whole album when none is named."""
     (album,) = lib.albums()
@@ -409,6 +417,27 @@ def test_text_wins_over_the_instrumental_flag(edit_lib: Library, recorded: bool)
     assert _marked(edit_lib) == [False, False, False]
 
 
+@pytest.mark.parametrize("marked", [None, 0, 1])
+@pytest.mark.parametrize("recorded", [True, False])
+@pytest.mark.parametrize("text", ["la", "", "\n\t "])
+def test_the_page_says_which_track_has_lyrics_only_because_of_a_file(
+    edit_lib: Library, text: str, recorded: bool, marked: int | None
+) -> None:
+    first = _items(edit_lib)[0]
+    first.lyrics = text
+    if marked is not None:
+        first["lyrics_instrumental"] = marked
+    first.store()
+    if recorded:
+        _record(first)
+
+    file_only = recorded and text != "la" and marked != 1
+    assert _file_only(edit_lib) == [file_only, False, False]
+    if file_only:
+        assert _says(edit_lib) == [True, False, False]
+        assert _marked(edit_lib) == [False, False, False]
+
+
 @pytest.mark.parametrize(
     ("flag", "instrumental"),
     [("1", True), ("0", False), ("", False), ("False", False), ("FALSE", False), (" 0\n", False)],
@@ -471,10 +500,12 @@ def test_a_track_with_only_a_lyrics_file_can_be_marked_and_the_mark_taken_back(
     assert (marked.changed, marked.skipped_with_lyrics) == (1, 0)
     assert _says(edit_lib) == [False, False, False]
     assert _marked(edit_lib) == [True, False, False]
+    assert _file_only(edit_lib) == [False, False, False]
 
     assert _mark(edit_lib, False, _items(edit_lib)[0]).changed == 1
     assert _says(edit_lib) == [True, False, False]
     assert _marked(edit_lib) == [False, False, False]
+    assert _file_only(edit_lib) == [True, False, False]
 
 
 def test_a_track_with_text_and_a_lyrics_file_is_not_marked(edit_lib: Library) -> None:

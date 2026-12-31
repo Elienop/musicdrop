@@ -19036,6 +19036,10 @@
             "type": "boolean",
             "title": "Instrumental"
           },
+          "lyrics_file_only": {
+            "type": "boolean",
+            "title": "Lyrics File Only"
+          },
           "format": {
             "anyOf": [
               {
@@ -19058,7 +19062,8 @@
           "artist",
           "mb_trackid",
           "has_lyrics",
-          "instrumental"
+          "instrumental",
+          "lyrics_file_only"
         ],
         "title": "Track"
       },

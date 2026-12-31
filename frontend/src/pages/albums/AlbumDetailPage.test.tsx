@@ -25,6 +25,7 @@ function makeTrack(overrides: Partial<Track> = {}): Track {
     mb_trackid: null,
     has_lyrics: false,
     instrumental: false,
+    lyrics_file_only: false,
     ...overrides,
   };
 }

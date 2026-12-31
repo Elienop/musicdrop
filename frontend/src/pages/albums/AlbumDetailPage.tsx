@@ -76,12 +76,12 @@ const STACKED_FORMAT = cn(
   "@max-[28rem]/tracks:col-start-2 @max-[28rem]/tracks:whitespace-normal",
 );
 const STACKED_LENGTH = cn(STACKED_LINE_2, "@max-[28rem]/tracks:col-start-3");
-// 44px is the cell with its menu button in it (a 28px button and the cell's
-// padding), held on every row so the column keeps its width once every track has
-// lyrics and no button is left.
+// 64px, the wide table's `w-16`, is the cell with its widest menu button in it
+// (48px with the lyrics icon, and the cell's padding), held on every row so the
+// column keeps its width whichever buttons a mark or a fetch leaves.
 const STACKED_LYRICS = cn(
   STACKED_LINE_2,
-  "@max-[28rem]/tracks:col-start-4 @max-[28rem]/tracks:min-w-11",
+  "@max-[28rem]/tracks:col-start-4 @max-[28rem]/tracks:min-w-16",
 );
 const STACKED_ADD = cn(
   STACKED_LINE_2,
@@ -154,9 +154,9 @@ function AlbumDetailView({ album }: Readonly<{ album: AlbumDetail }>) {
   // One mutation for the whole page, so a mark in flight holds back every other.
   const mark = useMarkInstrumental(album.id);
   // Focus goes back to the menu's button by itself. When the answer shows the
-  // track has lyrics after all, that button is gone and focus is on <body>: put
-  // it on the cell (or the status line) the mark was sent from. While the button
-  // is still there, focus is left alone. Keyed on the album, not on the mutation:
+  // track has lyrics text after all, that button is gone and focus is on <body>:
+  // put it on the cell (or the status line) the mark was sent from. While the
+  // button is still there, focus is left alone. Keyed on the album, not on the mutation:
   // the mutation's own render can come first, with the button still there.
   const markedFrom = useRef<HTMLElement | null>(null);
   const sendMark: SendMark = (request, from) => {
@@ -513,6 +513,9 @@ function TrackRow({
   // Real lyrics beat a stale flag (the backend resolves the same way), so a
   // track that has both is simply a track with lyrics.
   const instrumental = track.instrumental && !track.has_lyrics;
+  const lyricsIcon = (
+    <LyricsIcon className="text-foreground inline size-4" aria-hidden="true" />
+  );
   return (
     <TableRow className={STACKED_ROW}>
       <TableCell className="text-muted-foreground pr-4 text-right tabular-nums">
@@ -569,19 +572,21 @@ function TrackRow({
       >
         {/* sr-only state text (the MissingTrackRow idiom): aria-label on a
             bare <svg>/<span> isn't reliably announced. */}
-        {track.has_lyrics ? (
+        {track.has_lyrics && !track.lyrics_file_only ? (
           <>
-            <LyricsIcon className="text-foreground inline size-4" aria-hidden="true" />
+            {lyricsIcon}
             <span className="sr-only">Has lyrics</span>
           </>
         ) : (
+          // One menu for all three states, so a mark and its undo keep the same
+          // button, and focus with it.
           <TrackInstrumentalMenu
             track={track}
             instrumental={instrumental}
             pending={marking}
             onMark={(request) => onMark(request, lyricsCell.current)}
           >
-            <NoValue aria-hidden />
+            {track.has_lyrics ? lyricsIcon : <NoValue aria-hidden />}
           </TrackInstrumentalMenu>
         )}
       </TableCell>

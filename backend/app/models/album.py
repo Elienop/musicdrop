@@ -30,6 +30,9 @@ class Track(BaseModel):
     # Mutually exclusive with has_lyrics. Lyrics text beats the flag, and the flag
     # beats a lyrics file beside the track (see app.beets.lyrics_presence).
     instrumental: bool
+    # True only with has_lyrics: no text, just a lyrics file beside the track. Such
+    # a track can still be marked instrumental; one with text cannot.
+    lyrics_file_only: bool
     format: str | None = None
 
 

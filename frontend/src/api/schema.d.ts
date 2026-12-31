@@ -5751,6 +5751,8 @@ export interface components {
             has_lyrics: boolean;
             /** Instrumental */
             instrumental: boolean;
+            /** Lyrics File Only */
+            lyrics_file_only: boolean;
             /** Format */
             format?: string | null;
         };

@@ -23,7 +23,7 @@ const JOB_URL = `${window.location.origin}/api/lyrics/backfill`;
 function track(id: number, title: string, overrides: Partial<Track> = {}): Track {
   return {
     id, title, track: id, disc: 1, duration_seconds: 100, artist: "Radiohead",
-    mb_trackid: null, has_lyrics: false, instrumental: false, ...overrides,
+    mb_trackid: null, has_lyrics: false, instrumental: false, lyrics_file_only: false, ...overrides,
   };
 }
 
@@ -41,18 +41,26 @@ const idleJob: LyricsJob = {
   error: null, album_id: null, scope_label: "library",
 };
 
+/** A track whose lyrics are only a file beside it. */
+const FILE_ONLY = { has_lyrics: true, lyrics_file_only: true };
+
 /** What the fake server holds, and every mark it was sent. */
 let album: AlbumDetail;
 let sent: unknown[];
+/** The tracks with a lyrics file beside them, which a mark does not change. */
+let withFile: number[];
 
-/** The route's own rule, over the fake album. */
+/** The route's own rule, over the fake album: a named track is passed over for
+ * its text only, and a mark hides the file's lyrics until it is taken back. */
 function applyMark({ instrumental, track_ids }: MarkRequest) {
+  const passedOver = (t: Track) =>
+    instrumental && t.has_lyrics && (track_ids === null || !t.lyrics_file_only);
   album = albumOf(
-    album.tracks.map((t) =>
-      (track_ids === null || track_ids.includes(t.id)) && !(instrumental && t.has_lyrics)
-        ? { ...t, instrumental }
-        : t,
-    ),
+    album.tracks.map((t) => {
+      if ((track_ids !== null && !track_ids.includes(t.id)) || passedOver(t)) return t;
+      if (!withFile.includes(t.id)) return { ...t, instrumental };
+      return { ...t, instrumental, has_lyrics: !instrumental, lyrics_file_only: !instrumental };
+    }),
   );
 }
 
@@ -63,6 +71,7 @@ function answer() {
 
 beforeEach(() => {
   sent = [];
+  withFile = [];
   // 1 with lyrics, 2 without, 1 instrumental.
   album = albumOf([
     track(1, "Kid A", { has_lyrics: true }),
@@ -98,7 +107,7 @@ const row = (title: string) =>
 /** The Lyrics cell's button. */
 const lyricsButton = (title: string) =>
   within(row(title)).getByRole("button", {
-    name: new RegExp(`^(No lyrics for ${title}|${title} is instrumental)$`),
+    name: new RegExp(`^((No|Has) lyrics for ${title}|${title} is instrumental)$`),
   });
 const moreButton = () => screen.getByRole("button", { name: "More lyrics actions" });
 const status = () => screen.getByText(/tracks have lyrics/);
@@ -161,6 +170,70 @@ describe("marking one track", () => {
     await renderAlbum();
     await screen.findByText("Idioteque");
     expect(within(row("Idioteque")).queryByRole("button", { hidden: true })).toBeNull();
+  });
+});
+
+describe("a track whose lyrics are only a file beside it", () => {
+  beforeEach(() => {
+    withFile = [5];
+    album = albumOf([...album.tracks, track(5, "Motion Picture", FILE_ONLY)]);
+  });
+
+  test("reads as having lyrics, and offers the one item", async () => {
+    const user = await renderAlbum();
+    const cell = within(row("Motion Picture")).getAllByRole("cell")[4];
+    expect(within(cell).getByText("Has lyrics")).toBeInTheDocument();
+    // The same icon as on a track with text, and no dash.
+    const icon = within(row("Kid A")).getAllByRole("cell")[4].querySelector("svg") as SVGElement;
+    expect(icon).toHaveAttribute("aria-hidden", "true");
+    // Its own colour and size: the button is muted, and would draw it at 12px.
+    expect(icon).toHaveClass("text-foreground", "size-4");
+    expect(cell.querySelector("svg")?.outerHTML).toBe(icon.outerHTML);
+    expect(within(cell).queryByText("-")).toBeNull();
+    expect(lyricsButton("Motion Picture")).toHaveAccessibleName("Has lyrics for Motion Picture");
+
+    await user.click(lyricsButton("Motion Picture"));
+    expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual([
+      "Mark as instrumental",
+    ]);
+  });
+
+  test("counts as one with lyrics, and the album-wide actions pass it over", async () => {
+    const user = await renderAlbum();
+    expect(status()).toHaveTextContent(/^2 of 5 tracks have lyrics · 1 instrumental$/);
+    expect(screen.getByRole("button", { name: "Fetch missing lyrics (2)" })).toBeInTheDocument();
+    await user.click(moreButton());
+    expect(
+      await screen.findByRole("menuitem", { name: "Mark all 2 as instrumental" }),
+    ).toBeInTheDocument();
+  });
+
+  test("can be marked and the mark taken back, on one button that keeps focus", async () => {
+    const user = await renderAlbum();
+    const button = lyricsButton("Motion Picture");
+    button.focus();
+    await user.keyboard("{Enter}");
+    await screen.findByRole("menuitem", { name: "Mark as instrumental" });
+    await user.keyboard("{Enter}");
+
+    expect(await within(row("Motion Picture")).findByText("instrumental")).toBeInTheDocument();
+    expect(button).toHaveAccessibleName("Motion Picture is instrumental");
+    expect(within(button).getByText("-")).toBeInTheDocument();
+    expect(status()).toHaveTextContent(/^1 of 5 tracks have lyrics · 2 instrumental$/);
+    await waitFor(() => expect(button).toHaveFocus());
+
+    await user.keyboard("{Enter}");
+    await screen.findByRole("menuitem", { name: "Not instrumental" });
+    await user.keyboard("{Enter}");
+
+    await waitFor(() => expect(button).toHaveAccessibleName("Has lyrics for Motion Picture"));
+    expect(within(row("Motion Picture")).queryByText("instrumental")).toBeNull();
+    expect(status()).toHaveTextContent(/^2 of 5 tracks have lyrics · 1 instrumental$/);
+    await waitFor(() => expect(button).toHaveFocus());
+    expect(sent).toEqual([
+      { instrumental: true, track_ids: [5] },
+      { instrumental: false, track_ids: [5] },
+    ]);
   });
 });
 
@@ -604,9 +677,10 @@ test("the dash of a track without lyrics takes its colour from its button", asyn
 
 // Class wiring only: jsdom lays nothing out. The browser holds the widths.
 test("the stacked Lyrics column has one minimum width, button or no button", async () => {
+  album = albumOf([...album.tracks, track(5, "Motion Picture", FILE_ONLY)]);
   await renderAlbum();
-  for (const title of ["Kid A", "Optimistic", "Treefingers"]) {
+  for (const title of ["Kid A", "Optimistic", "Treefingers", "Motion Picture"]) {
     const cell = within(row(title)).getAllByRole("cell")[4];
-    expect(cell).toHaveClass("@max-[28rem]/tracks:min-w-11");
+    expect(cell).toHaveClass("@max-[28rem]/tracks:min-w-16");
   }
 });

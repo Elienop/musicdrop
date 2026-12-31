@@ -30,7 +30,7 @@ from beets.library import Library
 from mediafile import MediaFile
 
 from app.artwork.normalize import normalize_artist_name
-from app.beets.lyrics_presence import has_lyrics, is_instrumental
+from app.beets.lyrics_presence import has_lyrics, has_lyrics_text, is_instrumental
 from app.beets.release_identity import release_identity
 from app.etag import stat_etag
 from app.fsutil import is_in_library_source
@@ -805,6 +805,7 @@ def _to_track(item: Any) -> Track:
         # before that reset must still read as "has lyrics", not "instrumental".
         # A file beside the track does not win over it: see ``has_lyrics``.
         instrumental=not lyrics and is_instrumental(item),
+        lyrics_file_only=lyrics and not has_lyrics_text(item),
         format=_coerce_optional_str(item.format),
     )
 
