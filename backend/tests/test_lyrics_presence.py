@@ -487,6 +487,18 @@ def test_a_track_with_text_and_a_lyrics_file_is_not_marked(edit_lib: Library) ->
     assert (named.changed, named.skipped_with_lyrics) == (0, 1)
 
 
+def test_a_stale_mark_comes_off_a_named_track_that_has_text(edit_lib: Library) -> None:
+    first = _items(edit_lib)[0]
+    first.lyrics = "la"
+    first["lyrics_instrumental"] = 1
+    first.store()
+
+    taken = _mark(edit_lib, False, first)
+
+    assert (taken.changed, taken.skipped_with_lyrics) == (1, 0)
+    assert _marked(edit_lib) == [False, False, False]
+
+
 def test_marking_the_whole_album_passes_over_a_track_the_page_shows_with_lyrics(
     edit_lib: Library,
 ) -> None:
@@ -574,7 +586,8 @@ def test_a_file_placed_by_hand_is_recorded_and_not_searched_for(
     assert _says(edit_lib) == [True, False, False]
     after = _fresh(edit_lib)
     assert not after.lyrics
-    assert (audio.read_bytes(), audio.stat().st_mtime_ns, after.mtime) == before
+    now = (audio.read_bytes(), audio.stat().st_mtime_ns, after.mtime)
+    assert now == before
     assert lyrics.read_text() == "[00:01.00] mine\n"
 
 
@@ -756,7 +769,11 @@ def test_a_fetch_does_not_look_through_a_linked_album_folder(edit_lib: Library) 
 
 
 #: Neither can name a file. beets writes no such row; a damaged library can hold one.
-_ODD_PATHS = {"no path": None, "a NUL in the name": b"Radiohead/In Rainbows/01\x00.flac"}
+_ODD_PATHS = {
+    "no path": None,
+    "a NUL in the name": b"Radiohead/In Rainbows/01\x00.flac",
+    "a NUL in the folder": b"Radio\x00head/In Rainbows/01.flac",
+}
 
 
 def _damage(lib: Library, path: bytes | None, text: str) -> None:
@@ -808,6 +825,36 @@ def test_an_odd_path_does_not_end_a_library_wide_run(
     state = registry.state()
     assert (state.phase, state.error, state.found) == ("done", None, 3)
     assert [item.lyrics for item in _items(edit_lib)] == ["theirs"] * 3
+
+
+def test_a_name_too_long_for_its_lyrics_file_leaves_the_record_alone(edit_lib: Library) -> None:
+    """A healthy library can hold it: 255 bytes with a short extension."""
+    item = _fresh(edit_lib)
+    old = Path(os.fsdecode(item.path))
+    longest = old.with_name("a" * 252 + ".wv")
+    old.rename(longest)
+    item.path = os.fsencode(longest)
+    _record(item)
+
+    outcome = fetch_item_lyrics(_Web("theirs"), _fresh(edit_lib), force=False, write=True)
+
+    assert outcome.status == "skipped_existing"
+    assert _recorded(edit_lib) == [True, False, False]
+
+
+def test_an_empty_path_is_still_reported_by_beets(
+    edit_lib: Library, caplog: pytest.LogCaptureFixture
+) -> None:
+    """beets stores ``b""`` for a track without a file, and names the failed tag write."""
+    _damage(edit_lib, b"", "")
+
+    with caplog.at_level(logging.ERROR, logger="beets"):
+        outcome = fetch_item_lyrics(_Web("theirs"), _fresh(edit_lib), force=False, write=True)
+
+    assert (outcome.status, outcome.written) == ("found", False)
+    assert [record.getMessage() for record in caplog.records] == [
+        "error reading : [Errno 2] No such file or directory: ''"
+    ]
 
 
 def test_a_record_that_is_right_costs_no_store_and_leaves_no_folder_open(

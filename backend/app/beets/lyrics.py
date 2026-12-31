@@ -540,7 +540,8 @@ def _store_instrumental(item: Any, lyrics: Lyrics) -> None:
     item.store()
     # The root the markers must stay below, read from the item's own library
     # handle — the private surface ``item.store()`` above already requires. Kept
-    # off the signature: ``tests/test_browse.py:737`` calls this with an item.
+    # off the signature: ``test_backfill_instrumental_write_invalidates_the_browse_cache``
+    # (``tests/test_browse.py``) calls this with an item.
     remove_instrumental_marker_sidecars(item, root=Path(_music_dir(item._db)))
 
 
@@ -566,8 +567,9 @@ def _store_lyrics(item: Any, lyrics: Lyrics, *, write: bool) -> bool:
     # the file, and disk-sync's staleness gate then re-probed every lyric-written
     # track forever. store() runs regardless of the write gate (the DB row + sidecar
     # are non-destructive and are the whole point for Plex).
-    # A row without a path has no file to tag, and beets' write raises on it.
-    written = bool(item.try_write()) if write and item.path else False
+    # A row whose path is NULL has no file to tag, and beets' write raises on it. An
+    # empty path is beets' own "no file": its write fails and beets logs it.
+    written = bool(item.try_write()) if write and item.path is not None else False
     item.store()
     # The root the sidecar must stay below, read from the item's own library
     # handle — the private surface ``item.store()`` above already requires.

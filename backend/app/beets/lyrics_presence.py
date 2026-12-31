@@ -53,6 +53,10 @@ PYTHON_WHITESPACE: Final[str] = (
 #: It reads the track's own row, while :func:`is_instrumental` falls back to the
 #: album's flag for a track with no value of its own. That is rare: beets copies an
 #: album's flag to its tracks unless told not to (``beets/library/models.py:611-643``).
+#: And with beets' own ``lyrics`` plugin loaded, :func:`is_instrumental` gets the flag
+#: through beets' boolean type, which takes only ``yes``, ``1``, ``true``, ``t`` and ``y``
+#: as set (``beets/util/__init__.py:820-822``): a hand-stored ``on`` or ``2`` is set
+#: here and not there. beets itself writes 0 or 1.
 IS_INSTRUMENTAL_SQL: Final = """EXISTS (
                 SELECT 1 FROM item_attributes i
                 WHERE i.entity_id = items.id AND i.key = 'lyrics_instrumental'

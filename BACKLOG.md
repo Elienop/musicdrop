@@ -858,7 +858,8 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   Recorded, not built. One operator behind one password; the input that is not theirs is the
   contents of a download folder. The record is the flag `musicdrop_lyrics_file` on a track
   (`backend/app/beets/lyrics_presence.py`); a wrong one costs a wrong word on a page, a
-  skipped web search or a refused mark, never a file, a tag or any text (security seat).
+  skipped web search or a track *Mark all* passes over, never a file, a tag or any text
+  (security seat).
   - **Three choices built the recommended way, for the owner to confirm.** (1) Presence, not
     text: the file is never read into beets' `lyrics` field, so the audio file's tags do not
     get the text (MusicDrop's own Fetch still embeds what it fetches); see Next up 16 for the
@@ -876,17 +877,31 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     ones included: about 50 minutes at 15,000 tracks and 4.2 hours at 75,000 (code seat). And
     a track with just a lyrics file cannot be marked instrumental from the page; the API
     accepts it for a named track. *Mark all* passes over such tracks, as the page counts them.
+    Two one-way doors follow (security seat). Taking a mark back off such a track cannot be
+    undone on the page: the row then shows lyrics, which has an icon and no menu (read). And
+    a Replace drops the mark, as on `main`, but with a carried lyrics file the new track
+    shows lyrics and cannot be marked again from the page (measured). The page cannot tell
+    text from a file (the API sends `has_lyrics` only); offering the menu on such rows is
+    safe, since the server refuses a track with text and counts it.
   - **A carried "[Instrumental]" marker file counts as lyrics until a fetch reads it.** The
     import opens no lyrics file. A fetch reads the exact marker and drops the record; a file
     of blank lines, LRC headers only, or a marker with a BOM or in UTF-16 counts as lyrics
     for good (security seat; beets knows only the exact text too, `beets/util/lyrics.py`).
+  - **Marker text in the download's own tag blocks the mark, as on `main`.** A tag of
+    `[Instrumental]` or `.` is text, text wins, so the page says lyrics and a named mark is
+    skipped: the one state where the API cannot set the mark. beets turns that marker into
+    the flag only for a web answer or an old library's migration (`beets/util/lyrics.py`,
+    `beets/library/migrations.py`). A new mechanism if ever wanted.
   - **Imports that send no file event record nothing until a fetch:** an import with every
-    file operation off, and the Restore that moves a whole folder back. With two tracks
+    file operation off, and the Restore that moves a whole folder back. A known album added
+    again with every file operation off keeps its OLD record, even when the file is gone.
+    After Reorganize, when a folder or an empty file holds the new lyrics name, the lyrics
+    stay behind and the record still says lyrics (security seat, measured). With two tracks
     sharing a stem, only the one placed after the file landed is recorded. beets'
     `import_task_files` event (`beets/importer/tasks.py`, sent once per album, for in-place
     imports too) was right in 13 of 13 measured situations against 10 for the per-file
     events; it costs a store of our own per changed track, and an import stopped half-way
-    does not send it. A new mechanism; a fetch heals all three.
+    does not send it. A new mechanism; a fetch heals all of these.
   - **A lyrics file added or removed by hand is noticed at the next fetch, not by Disk sync**
     (README says so). beets' own `update` compares only the audio file's time.
   - **Behind a linked artist folder a record can be set and never cleared:** the import looks
@@ -896,18 +911,29 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     the album page falls back to the album's flag, the SQL readers do not. With a recorded
     file the page says instrumental while coverage and Browse count lyrics. Rare: beets copies
     an album's flag to its tracks (`beets/library/models.py`). Older than this change for a
-    track without a file; closing it changes how Browse reads the flag.
+    track without a file; closing it changes how Browse reads the flag. The same readers
+    differ on a hand-stored flag such as `on`, `2` or `no` while beets' own `lyrics` plugin
+    is loaded: beets' boolean type takes only `yes`, `1`, `true`, `t`, `y` as set
+    (`beets/util/__init__.py`), the SQL takes anything but blank, `0` and `false`. It needs
+    `beet modify` with the plugin off and the plugin on later; `main` has the same gap.
   - **A padded lyrics tag still costs the coverage count time:** one track with 16 MiB of
-    blank text takes about 360 ms (3 ms on `main`, over a second before the query was made
-    to look once), and other library reads wait for it. 75,000 ordinary tracks: about 67 ms.
+    blank text takes 360 to 390 ms (3 ms on `main`, 1.1 s before the query was made to look
+    once; security seat, one busy machine), about 23 ms per MiB, and other library reads
+    wait for it. 75,000 ordinary tracks: about 67 ms (41 ms on `main`).
   - **Small:** a record row holding NULL reads as lyrics in SQL and not in Python (nothing
     writes one). An unreadable lyrics file warns, with a traceback, on every lyrics run that
     looks at it. A row with no path, or a NUL in its name, now goes through a fetch untagged
-    instead of ending the run (the tag-write half is older than this change). With beets' own
-    `lyrics` plugin on, an import still asks the web before the files are placed.
-  - **Not run:** a fetch in a browser (no web lookups with made-up names), a real NFS or SMB
-    share, a real reflink, and the coverage query on the Docker image's SQLite (3.46.1 by
-    `docker run`; `MATERIALIZED` exists since 3.35).
+    instead of ending the run (the tag-write half is older than this change); nothing is
+    logged for a NULL path, while an empty one beets reports itself. One odd row can still
+    end a run: the record's key typed in capitals with `beet modify` (`no such field
+    musicdrop_lyrics_file`, 12 of 24 runs; security seat). So can a web answer holding a
+    broken character, on `main` too: beets' store cannot encode it (could not confirm that
+    any lyrics site sends one). With beets' own `lyrics` plugin on, an import still asks the
+    web before the files are placed.
+  - **Not run:** a fetch in a browser (no web lookups with made-up names), the un-mark and
+    Replace cases above in a browser, a real NFS or SMB share, a real reflink, and beets' own
+    `lyrics` plugin running during an import. The coverage query WAS run on the Docker
+    image's SQLite (3.46.1, 400 random libraries against a plain three-sum query; code seat).
 
 - **What the lyric-sidecar carry leaves open (2026-12-30, PR #307, from the writers and the two
   standing seats).** Recorded, not built. One operator behind one password; the input that is
@@ -1087,9 +1113,10 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     SQL read only the track's own row, so they show no mark and `changed` is 0. A plain album
     store copies the flag to every track, so this needs `inherit=False` or a track added
     later. The three readers disagreed about it before this branch.
-  - **Low, older: whitespace-only lyrics count as lyrics on the album page, in coverage and
-    for the mark, but not in Browse.** Such a track cannot be marked and keeps its album at
-    Partial in Browse. Unpinned by a test: the mark's own check with a lyric of one line break.
+  - ~~**Low, older: whitespace-only lyrics count as lyrics on the album page, in coverage and
+    for the mark, but not in Browse.**~~ **CLOSED 2026-12-31** by the lyrics-presence branch:
+    blank text no longer counts anywhere, every surface agrees, and such a track can be
+    marked (72 blank-text states, security seat).
   - **Low: no test pins that the mark reads the library handle AFTER it holds the swap
     lock.** The code is right today (measured: a mark that waited behind a swapped handle
     wrote to the new library).
