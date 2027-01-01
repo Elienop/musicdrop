@@ -644,13 +644,20 @@ entry carries a dated correction block where the pass changed it._
    (TRaSH Guides: one dataset with subfolders). Say that instead of implying the split is the
    recommended shape.
 
-9. **Settings gets a Lidarr-style Tasks / Jobs / Logs section** (owner, 2026-09-19, parked:
-   *"lets leave this for after we finish what is important here"*). Today the activity popover
-   (`frontend/src/components/shell/ActivityPopover.tsx`) is the only surface for the six job
-   sources composed in `frontend/src/api/useActivity.ts`, and the operator log is terminal-only.
-   Shape to design, not decided: one Settings route listing running and finished jobs with their
-   outcomes, plus a readable log. The small half of the same complaint, dismissing a Done row, is
-   shipped in PR #301 = v0.60.0 (2026-12-30).
+9. **Settings gets a Lidarr-style Tasks / Jobs / Logs section** (owner, 2026-09-19; taken up
+   2027-01-01: *"a log or info that would help track what happened and what failed, helps also
+   diagnose issues or tripped connections"*). **HISTORY BUILT 2027-01-01 on
+   `feat/activity-history`; the Log tab is still to build.** The owner chose one page,
+   **Settings → Activity**, with two halves:
+   - **History (built).** One entry per job, newest first: problems listed, successes folded
+     behind a count, *Problems only*, 30 jobs per page, kept 90 days. Every job writes to it
+     (`backend/app/activity/`): imports by hand, the slskd inbox and review decisions, lyrics,
+     artist art, reorganize, Disk sync, Plex sync, and a search, download or Test button that
+     fails on another service. What it leaves open is under Open bugs.
+   - **Log (next, its own plan).** The operator log readable in the page, through the same
+     credential masker, with a download button.
+   The small half of the same complaint, dismissing a Done row, is shipped in PR #301 =
+   v0.60.0 (2026-12-30).
 
 10. ~~**Replace the six native `<select>`s with the shadcn Select**~~ — **SHIPPED 2026-12-29, PR #296 = v0.59.0,
     built on `feat/small-and-visible`** (owner, 2026-09-19, on the candidate page: *"the check button is
@@ -843,9 +850,10 @@ entry carries a dated correction block where the pass changed it._
     **So the branch records PRESENCE:** a flag on the track that a lyrics file sits beside
     it, set by the import as it carries the file, read by every surface that says "has
     lyrics", and kept true by the Fetch gate. Nothing of a download's content enters the
-    database or the tags. **For the owner to confirm:** this differs from the sentence they
-    said yes to; what it gives up is the text embedded in the audio file's tags for players
-    that read tags (MusicDrop's own Fetch still embeds what it fetches).
+    database or the tags. **Confirmed by the owner 2027-01-01** (*"yes keep all three"*): this
+    differs from the sentence they first said yes to; what it gives up is the text embedded in
+    the audio file's tags for players that read tags (MusicDrop's own Fetch still embeds what
+    it fetches).
 
 The 40 banked #143 Plex review Minors stay fully adjudicated (2026-08-25, every item
 re-verified against v0.44.0): 12 shipped as the triage fix slice (see Recently shipped), 12
@@ -855,13 +863,68 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
 
 ## Open bugs / hardening
 
+- **What the Activity history leaves open (2027-01-01, `feat/activity-history`, from the writers
+  and the review seats).** Recorded, not built. One operator behind one password; the text that
+  is not theirs is what another service or a download's tags put into a name or an error.
+  - **What the credential masker does not know.** A settings file replaced on disk by hand,
+    until the next save in the app. A credential under 6 characters. Subsonic's hex form of a
+    password, and any encoding other than percent-encoding. A URL password holding `#`, `?` or
+    `/`: the part after that character stays (nothing stores such a URL today; the Log tab
+    will). Token files a plugin keeps, `smartplaylist.uri_format`, and a third-party plugin's
+    own secrets.
+  - **A stricter shape, not built:** the recorder taking the exception itself, so no caller can
+    store an HTTP client's sentence by mistake. Today each call site applies the rule (a failed
+    request is stored as its status or the error's class).
+  - **An import that crashes writes its traceback to the container output** (asked for by the
+    security seat: it was logged nowhere). That text is the HTTP client's own and can quote an
+    address. The Log tab must mask it.
+  - **The file.** Deleted jobs stay readable in `activity.db` until SQLite reuses their pages.
+    Another program holding the file at start costs 5 s, then no history until the next
+    start. Worst case size is about 860 MB (every line 500 four-byte characters); ordinary
+    lines give about 49 MB at the 200,000-line limit (security seat, calculated).
+  - **Reasons that say little.** A timeout reads as the error's class (`ReadTimeout`); plain
+    words for the common classes would be a word table. plexapi answers are stored by class,
+    so a 503 reads `BadRequest`. slskd "not logged in" reads `HTTP 409`; a YouTube Music
+    server error has no status. A lyrics source refusing its key reads as not found. The
+    artist-image chain says only that all sources failed when more than one did. yubal's "queue
+    full" (409) and slskd's "busy" (429) are listed as connection problems though the service
+    works. "Plex gave no access token" is treated as an answer from Plex; plexapi returns the
+    same for a failed plex.tv request.
+  - **A long path pushes the reason out.** A line is cut at 500 characters, so a path of about
+    470 leaves no room for why. A name that is not UTF-8 is stored with `?`.
+  - **Not recorded at all:** a Soulseek Download, slskd Connect and Disconnect, a playlist
+    import from Plex, tracks Plex sync removed, and why a track was not matched in Plex. Deezer's
+    by-id lookup failing during an import (beets logs it on a line the watcher does not
+    match). A line sent to review has no match percentage. Disk sync lines have no album link.
+  - **A metadata search that fails on the Review page while an import runs is put on that
+    import's job.** The watcher hears beets' log from every thread (accepted 2027-01-01).
+  - **Imports.** Past 20,000 albums a sweep's totals count an album under both "importing" and
+    "imported" (the recorder has no line left to replace). A crash in a plugin's import step
+    reads "Not added" though beets may have added the album; the import page says the same, and
+    did before this branch. An inbox import the owner stops ends as failed where one by hand
+    ends as stopped. A review decision whose crash cannot be written either leaves its job
+    reading as running until the next start. An unexpected error from the import registry's
+    start ends the inbox drain until a restart.
+  - **The album link on a line** is kept only when the album exists and was added no later
+    than the line. Still wrong: a re-import in place that takes a deleted album's id, an
+    `added` date edited by hand, and `importadded` switched off after it rewrote dates. No
+    line links while `importadded` is loaded. A line's track id is not checked and not linked.
+  - **Names differ by job:** "Artist · Album" on imports, "Artist - Album - Title" on lyrics
+    (each job's own label, by ruling).
+  - **The page.** The folded count line can break inside a clause ("4 already / imported");
+    the import page's helper that prevents it is private to that page. Switching to an empty
+    *Problems only* is not announced to a screen reader.
+  - **Tests.** `backend/tests/conftest.py` resolves every host name to one real public
+    address. Two races are argued, not pinned: the store's lock being dropped between two
+    writers, and the one-warning flag under two failing reads.
+
 - **What lyrics presence leaves open (2026-12-31, PR #311, from the writers and the review seats).**
   Recorded, not built. One operator behind one password; the input that is not theirs is the
   contents of a download folder. The record is the flag `musicdrop_lyrics_file` on a track
   (`backend/app/beets/lyrics_presence.py`); a wrong one costs a wrong word on a page, a
   skipped web search or a track *Mark all* passes over, never a file, a tag or any text
   (security seat).
-  - **Three choices built the recommended way, for the owner to confirm.** (1) Presence, not
+  - **Three choices built the recommended way, confirmed by the owner 2027-01-01.** (1) Presence, not
     text: the file is never read into beets' `lyrics` field, so the audio file's tags do not
     get the text (MusicDrop's own Fetch still embeds what it fetches); see Next up 16 for the
     measurements. (2) Order of precedence: lyrics text, then the instrumental mark, then the
