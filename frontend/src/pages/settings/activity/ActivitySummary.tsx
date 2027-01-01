@@ -6,14 +6,15 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { countText } from "@/pages/settings/activity/activityWords";
 
-/** One under the other until three fit beside each other. In three, a tile at
- * 21rem has about 90px for text, which a six-digit number or "Connection"
- * needs; that is also why the padding and the gap start one step down. The
- * list's own width decides, as the settings rail narrows it on a tablet too. */
+/** Three across, and one under the other only where five digits would not fit:
+ * at 18rem a tile has 74px for text and "20,000" is 71px wide (measured). On a
+ * 375px phone the list is 327px, a tile's text box 87px, and "125,000" 84px;
+ * that is why the padding and the gap start one step down. The list's own width
+ * decides, as the settings rail narrows it on a tablet too. */
 function FigureGrid({ children }: Readonly<{ children: ReactNode }>) {
   return (
     <div className="@container">
-      <div className="grid grid-cols-1 gap-2 @min-[21rem]:grid-cols-3 @sm:gap-3">
+      <div className="grid grid-cols-1 gap-2 @min-[18rem]:grid-cols-3 @sm:gap-3">
         {children}
       </div>
     </div>

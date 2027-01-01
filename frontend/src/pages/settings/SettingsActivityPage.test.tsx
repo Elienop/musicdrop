@@ -742,7 +742,7 @@ describe("the figures", () => {
     // jsdom has no layout: this pins the one column and the width it ends at.
     expect(failed.parentElement).toHaveClass(
       "grid-cols-1",
-      "@min-[21rem]:grid-cols-3",
+      "@min-[18rem]:grid-cols-3",
     );
     expect(failed.parentElement?.parentElement).toHaveClass("@container");
   });
@@ -884,6 +884,26 @@ describe("the list", () => {
     expect(within(run).getByText("Sent to review")).toBeInTheDocument();
     expect(within(run).getByText("5 more not listed")).toBeInTheDocument();
     expect(within(run).queryByText(/albums imported/)).not.toBeInTheDocument();
+    expect(within(run).queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  test.each([
+    ["interrupted", ["1 not confirmed"]],
+    // Still being filed: nothing to say about it yet.
+    ["running", []],
+  ])("Problems only, with an album an %s job never confirmed, says %j", async (outcome, says) => {
+    serve({
+      runs: [makeRun({ outcome, counts: { imported: 12, importing: 1 } })],
+    });
+    renderPage("/settings/activity?problems=1");
+    const run = await findRun(/^Import/);
+    // The whole line, so "12 albums imported" is not on it.
+    const lines = within(run).queryAllByText(/not confirmed|import(ed|ing)/);
+    expect(lines.map((line) => line.textContent)).toEqual(says);
+    for (const line of lines) {
+      const glyph = line.closest(".grid")?.querySelector("svg");
+      expect(glyph).toHaveClass("text-muted-foreground");
+    }
     expect(within(run).queryByRole("button")).not.toBeInTheDocument();
   });
 

@@ -346,6 +346,25 @@ function LoadFailed({ onRetry }: Readonly<{ onRetry: () => void }>) {
   );
 }
 
+/** Albums a job that ended accepted and never confirmed. */
+function unconfirmedCount(run: ActivityRun): number {
+  return run.outcome === "running" ? 0 : (run.counts.importing ?? 0);
+}
+
+/** What "Problems only" keeps of the successes line: "1 not confirmed". An
+ * interrupted import may have nothing else to show. */
+export function RunUnconfirmed({ run }: Readonly<{ run: ActivityRun }>) {
+  const importing = unconfirmedCount(run);
+  if (importing === 0) return null;
+  return (
+    <GlyphRow icon={PLAIN_LOOK.icon} iconClassName={PLAIN_LOOK.tone}>
+      <p className="text-muted-foreground tabular-nums">
+        {foldedLine({ importing })}
+      </p>
+    </GlyphRow>
+  );
+}
+
 /** A job's successes in one quiet line, with its plain totals. "Show" reads and
  * lists them, fifty at a time. */
 export function RunSuccesses({ run }: Readonly<{ run: ActivityRun }>) {
@@ -366,10 +385,10 @@ export function RunSuccesses({ run }: Readonly<{ run: ActivityRun }>) {
   const problems = new Set(run.problems.map((item) => item.status));
   const line = foldedLine(run.counts, problems, { running });
   const name = foldedName(run.counts, problems, { running });
-  const unconfirmed = !running && (run.counts.importing ?? 0) > 0;
-  const look = unconfirmed
-    ? PLAIN_LOOK
-    : { icon: Success, tone: "text-success" };
+  const look =
+    unconfirmedCount(run) > 0
+      ? PLAIN_LOOK
+      : { icon: Success, tone: "text-success" };
   if (line === "") return null;
 
   function renderList() {

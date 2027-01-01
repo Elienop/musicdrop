@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderHook, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import type { ReactNode } from "react";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 
 import {
   type ActivityItem,
@@ -75,6 +75,46 @@ test("past the server's 200 a request, a longer list is read in pieces", async (
   expect(result.current.data?.rows.map((row) => row.id)).toEqual(
     Array.from({ length: 250 }, (_, i) => i + 1),
   );
+});
+
+test("pieces that answer out of order are still joined in order", async () => {
+  const answered: number[] = [];
+  server.use(
+    http.get(ITEMS_URL, async ({ request }) => {
+      const query = new URL(request.url).searchParams;
+      const offset = Number(query.get("offset"));
+      // Each piece waits for the one after it, so they answer last to first.
+      if (offset > 0 && offset < 600) {
+        await vi.waitFor(() => expect(answered).toContain(offset + 200));
+      }
+      answered.push(offset);
+      const size = Number(query.get("limit"));
+      return HttpResponse.json({
+        total: 1_000,
+        items: Array.from({ length: size }, (_, i) => item(offset + i + 1)),
+      });
+    }),
+  );
+  const { result } = renderItems(650);
+  await waitFor(() => expect(result.current.data).toBeDefined());
+  expect(answered).toEqual([0, 600, 400, 200]);
+  expect(result.current.data?.rows.map((row) => row.id)).toEqual(
+    Array.from({ length: 650 }, (_, i) => i + 1),
+  );
+});
+
+test("one piece that fails fails the whole read", async () => {
+  serve(1_000);
+  server.use(
+    http.get(ITEMS_URL, ({ request }) =>
+      new URL(request.url).searchParams.get("offset") === "400"
+        ? new HttpResponse(null, { status: 500 })
+        : undefined,
+    ),
+  );
+  const { result } = renderItems(650);
+  await waitFor(() => expect(result.current.isError).toBe(true));
+  expect(result.current.data).toBeUndefined();
 });
 
 test("a huge count from the address bar asks for no more than there is", async () => {

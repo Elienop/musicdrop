@@ -30,6 +30,7 @@ import {
   GlyphRow,
   RunProblems,
   RunSuccesses,
+  RunUnconfirmed,
 } from "@/pages/settings/activity/RunItems";
 
 const RUN_ICONS: ReadonlyMap<string, AppIcon> = new Map([
@@ -161,7 +162,8 @@ function ConnectionRun({
 }
 
 /** One job: its header, its error if it failed as a whole, its problems open,
- * and its successes folded into one line, which `problemsOnly` leaves out. */
+ * and its successes folded into one line. `problemsOnly` leaves that line out,
+ * but for the albums nothing confirmed. */
 export function RunSection({
   run,
   problemsOnly,
@@ -194,7 +196,7 @@ export function RunSection({
         </GlyphRow>
       )}
       <RunProblems run={run} />
-      {!problemsOnly && <RunSuccesses run={run} />}
+      {problemsOnly ? <RunUnconfirmed run={run} /> : <RunSuccesses run={run} />}
       {isBlank(run) && (
         <GlyphRow>
           <p className="text-muted-foreground">Nothing to report</p>

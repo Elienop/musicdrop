@@ -40,24 +40,33 @@ interface Rows<T> {
   rows: T[];
 }
 
-/** The first `limit` rows, in as many requests as the server's cap needs. A job
+/** The first `limit` rows, in as many requests as the server's cap needs. The
+ * first piece says how many rows there are, and the rest are read together:
+ * bounded by that total, because the limit can come from the address bar. A job
  * that starts between two of them moves a row onto both, so a row is kept once.
- * Bounded by `total`, because the limit can come from the address bar. */
+ * One piece that fails fails the whole read. */
 async function readRows<T extends { id: number }>(
   limit: number,
   readPage: (offset: number, limit: number) => Promise<Rows<T>>,
 ): Promise<Rows<T>> {
+  const readPiece = (offset: number) =>
+    readPage(offset, Math.min(MAX_ROWS_PER_REQUEST, limit - offset));
+  const first = await readPiece(0);
+  const offsets: number[] = [];
+  for (
+    let offset = MAX_ROWS_PER_REQUEST;
+    offset < Math.min(limit, first.total);
+    offset += MAX_ROWS_PER_REQUEST
+  ) {
+    offsets.push(offset);
+  }
+  // In the order of the offsets, whichever answers first.
+  const rest = await Promise.all(offsets.map(readPiece));
   const rows = new Map<number, T>();
-  let total = 0;
-  let offset = 0;
-  do {
-    const size = Math.min(MAX_ROWS_PER_REQUEST, limit - offset);
-    const page = await readPage(offset, size);
+  for (const page of [first, ...rest]) {
     for (const row of page.rows) rows.set(row.id, row);
-    total = page.total;
-    offset += size;
-  } while (offset < Math.min(limit, total));
-  return { total, rows: [...rows.values()] };
+  }
+  return { total: (rest.at(-1) ?? first).total, rows: [...rows.values()] };
 }
 
 /** The three figures. `running`: a job is running, so they can move with it. */
