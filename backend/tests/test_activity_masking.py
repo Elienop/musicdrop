@@ -45,6 +45,16 @@ def test_a_short_credential_is_left_alone() -> None:
     assert mask("fake5 fake-6") == "fake5 ***"
 
 
+def test_a_short_configured_credential_is_left_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The same floor for a value ``refresh`` reads as for one ``note`` is handed."""
+    monkeypatch.setattr(settings, "plex_token", "fake5")
+    monkeypatch.setattr(settings, "slskd_token", "fake-6")
+
+    masking.refresh()
+
+    assert mask("fake5 fake-6") == "fake5 ***"
+
+
 def test_the_longer_value_wins_when_one_contains_another() -> None:
     masking.note("fake-token")
     masking.note("fake-token-with-a-tail")
