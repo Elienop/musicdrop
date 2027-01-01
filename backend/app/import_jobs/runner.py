@@ -13,12 +13,16 @@ in the mypy disallow_untyped_calls override because it constructs beets objects.
 from __future__ import annotations
 
 import errno
+import logging
 import os
 import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Final, Protocol
 
+import requests
+
+from app.activity.reasons import failure_reason
 from app.beets.import_session import (
     ImportBridge,
     WebImportSession,
@@ -40,6 +44,8 @@ from app.beets.store_layout import import_source_refusal
 from app.config import Settings
 from app.models.bank import BankApplyDirective
 from app.models.import_models import ImportOptions
+
+logger = logging.getLogger(__name__)
 
 
 class SourcePathMissingError(Exception):
@@ -396,6 +402,14 @@ class BeetsImportRunner:
             # Broad by design: any worker crash must become a failed job, never
             # an unhandled thread exception (which the API could not surface).
             except Exception as exc:
+                # The one full record of it: the history may keep only a reason.
+                logger.exception("import: the import of %r crashed", paths)
+                # The client beets and its plugins call other services with. beets
+                # guards its metadata lookups (2.15.0 ``metadata_plugins.py:427``)
+                # and not a plugin's import step: ``mbcollection`` handles only the
+                # errors beets has a class for (``beetsplug/mbcollection.py:223``).
+                if isinstance(exc, requests.RequestException) and bridge.on_failed_request:
+                    bridge.on_failed_request(f"A network request failed: {failure_reason(exc)}")
                 # The message VERBATIM. beets' own exception family interpolates
                 # absolute paths and a MusicBrainz URL into ``str(exc)``, and
                 # that is the diagnosis - `/import` takes an arbitrary server

@@ -19,13 +19,13 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from app.activity.recorder import RunHandle, RunOutcome, get_recorder
+from app.activity.recorder import RunHandle, RunOutcome
 from app.beets.import_mapping import embedded_art
 from app.beets.import_session import ImportBridge, album_folder_under_source, source_as_walked
 from app.beets.store_layout import SourceRows, source_rows
 from app.config import Settings
 from app.events.broker import EventBroker
-from app.import_jobs.history import JobHistory
+from app.import_jobs.history import JobHistory, PendingRun
 from app.import_jobs.runner import BeetsImportRunner, ImportRunner
 from app.models.bank import BankApplyDirective
 from app.models.import_api import (
@@ -403,7 +403,12 @@ class ImportJobRegistry:
             if self._job is not None and self._job.phase in _ACTIVE_PHASES:
                 raise RuntimeError("an import is already running")
             history = JobHistory(
-                as_is=directive is not None and directive.action in ("asis", "astracks")
+                as_is=directive is not None and directive.action in ("asis", "astracks"),
+                # The opposite of the session's own ``unattended``, which decides
+                # whether it parks or banks. Not ``origin``: "inbox" is also the
+                # Review page's start of a folder by hand.
+                attended=directive is None
+                and (options is None or not (options.unattended or options.sweep)),
             )
             job = ImportJob(
                 id=uuid.uuid4().hex,
@@ -413,6 +418,7 @@ class ImportJobRegistry:
                     on_outcome=lambda outcome: self._record_outcome(job, outcome),
                     on_known_skip=history.known_skip,
                     on_source_failure=history.source_failed,
+                    on_failed_request=history.failed_request,
                 ),
                 origin=origin,
                 path=paths[0] if len(paths) == 1 else None,
@@ -437,14 +443,16 @@ class ImportJobRegistry:
 
         # After the locks, and only for a start that was accepted: one refused
         # above never ran, and has nothing to tell.
-        opened = run
-        if opened is None:
-            opened = get_recorder().open_run(
+        if run is None:
+            own = PendingRun(
                 "sweep" if origin == "sweep" else "import",
                 trigger="manual",
                 subject=_subject(paths),
             )
-        history.begin(opened, ours=run is None)
+            own.begin()
+            history.begin(own, ours=True)
+        else:
+            history.begin(run, ours=False)
 
         try:
             runner.run(
@@ -515,9 +523,11 @@ class ImportJobRegistry:
     def _settle_history(
         self, job_id: str, outcome: RunOutcome, *, error: str | None = None
     ) -> None:
-        """Correct the albums that did not land, then end the run (worker thread).
+        """Give each album its last word, then end the run (worker thread).
 
-        Before the job reads finished: see ``run`` in :meth:`start`.
+        Before the job reads finished: see ``run`` in :meth:`start`. Only a line
+        the verdict changes is written again: an album that was ``importing`` did
+        not land, or it landed in a shape that never gets an album id.
         """
         job = self.get(job_id)
         if job is None:
@@ -527,12 +537,12 @@ class ImportJobRegistry:
         else:
             with job.history.writing:
                 with self._lock:
-                    lines = [
-                        job.history.line(job.albums[index], did_not_land=True)
-                        for index in self._not_landed(job, terminal=True)
-                        # A noted row said so itself, with its reason.
-                        if job.albums[index].outcome.note is None
-                    ]
+                    not_landed = set(self._not_landed(job, terminal=True))
+                    lines = []
+                    for index, row in sorted(job.albums.items()):
+                        line = job.history.line(row, did_not_land=index in not_landed)
+                        if line != job.history.line(row):
+                            lines.append(line)
                 for line in lines:
                     job.history.write(line)
         job.history.close(outcome, error=error)

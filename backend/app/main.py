@@ -53,6 +53,7 @@ from app.auth.gate import SessionGateMiddleware, boot_auth_posture
 from app.auth.session import load_or_create_session_secret, session_secret_path
 from app.bank.store import reconcile_interrupted
 from app.beets.library import LibraryHandle, close_library
+from app.beets.log_output import wire_beets_log_output
 from app.beets.setup import CONFIG_ERRORS, setup_beets
 from app.beets.store_layout import StoreLayoutError, checked_store_dirs
 from app.body_limit import BodySizeLimitMiddleware
@@ -222,6 +223,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # FIRST, so every record below reaches the operator level-tagged rather
     # than through ``lastResort`` (see the helper). No-op off uvicorn.
     wire_app_log_namespace()
+    # And beets' own records, which an import would otherwise silence.
+    wire_beets_log_output()
     # Open the beets library once at startup (a SQLite connection we keep for
     # the process lifetime) and close it on shutdown. setup_beets always returns
     # a handle — missing BEETSDIR / config.yaml are created from the starter —
@@ -516,11 +519,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # a no-op, so the pre-Apply case is unchanged.
         live: LibraryHandle = app.state.beets_library
         close_library(live.lib)
-        # After the import drain above, so an import that finished in it is
-        # recorded. Reset first: a worker still running then records nothing
-        # through the run it holds, where a closed file would read as a failed
-        # write. One that asks for a NEW run from here on builds a recorder again,
-        # which can reopen the file; the next boot closes that run if it is open.
+        # After the import drain above, so a by-hand import or a sweep that finished
+        # in it has closed its own run. An inbox or review run has not: the thread
+        # that closes it was stopped first, so it stays open and the next boot
+        # closes it as interrupted, whatever the import did. Reset first: a worker
+        # still running then records nothing through the run it holds, where a
+        # closed file would read as a failed write. One that asks for a NEW run from
+        # here on builds a recorder again, which can reopen the file; the next boot
+        # closes that run if it is open.
         reset_recorder()
         close_connections()
         # Remove the broker before the event loop is torn down so that any

@@ -490,7 +490,8 @@ async def post_import_choice(
     reg: Annotated[ImportJobRegistry, Depends(get_registry)],
 ) -> None:
     try:
-        reg.record_choice(job_id, index, choice)
+        # Off the loop: it waits for a write to the activity history.
+        await run_in_threadpool(reg.record_choice, job_id, index, choice)
     except KeyError:
         # No job, or no album parked at this index (incl. a second choice after
         # the worker advanced — park popped the slot).
@@ -540,7 +541,8 @@ async def post_import_duplicate_decision(
     reg: Annotated[ImportJobRegistry, Depends(get_registry)],
 ) -> None:
     try:
-        reg.record_duplicate_decision(job_id, index, decision)
+        # Off the loop: it waits for a write to the activity history.
+        await run_in_threadpool(reg.record_duplicate_decision, job_id, index, decision)
     except KeyError:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="No duplicate to resolve"

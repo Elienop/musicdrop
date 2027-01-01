@@ -210,8 +210,9 @@ class ImportBridge:
 
     The callbacks tell the owner what happened AS it happens, on the worker
     thread, with no consumer having to read: ``on_outcome`` after each outcome is
-    queued, ``on_known_skip`` for each folder skipped as already imported, and
-    ``on_source_failure(source, reason)`` when a metadata source did not answer.
+    queued, ``on_known_skip`` for each folder skipped as already imported,
+    ``on_failed_request(reason)`` when the import is ending on a failed request,
+    and ``on_source_failure(source, reason)`` when a metadata source did not answer.
     That last one runs on whichever thread beets logged the failure from, which
     is often one of its lookup pool's. They must be quick and must not raise.
     None (a Trash restore) = nobody asked.
@@ -223,11 +224,14 @@ class ImportBridge:
         on_outcome: Callable[[AlbumOutcome], None] | None = None,
         on_known_skip: Callable[[], None] | None = None,
         on_source_failure: Callable[[str, str], None] | None = None,
+        on_failed_request: Callable[[str], None] | None = None,
     ) -> None:
         self._on_outcome = on_outcome
         self._on_known_skip = on_known_skip
         # Public: the session watches beets for failures only when this is set.
         self.on_source_failure = on_source_failure
+        # Public too: the runner calls it, which has the exception and not the session.
+        self.on_failed_request = on_failed_request
         self._out: queue.Queue[ParkedAlbum] = queue.Queue()
         self._outcomes: queue.Queue[AlbumOutcome] = queue.Queue()
         self._replies: dict[int, _ReplySlot[ImportChoice]] = {}

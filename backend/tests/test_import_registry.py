@@ -2501,6 +2501,10 @@ class _ScriptedRunner(FakeImportRunner):
         self._script(bridge)
 
 
+def _until(event: threading.Event) -> None:
+    assert event.wait(5)
+
+
 def _activity(statement: str) -> list[tuple[object, ...]]:
     conn = activity_store.open_store(Path(app_settings.activity_dir))
     assert conn is not None
@@ -2567,7 +2571,7 @@ def test_an_applied_album_is_one_item_updated_with_its_album_id() -> None:
     job_id = registry.start("/music/incoming")
     assert noted.wait(5)
     label, detail = "Radiohead · OK Computer", "12 tracks · 97% match"
-    assert _history() == {"album:0": (label, "ok", "imported", detail, None)}
+    assert _history() == {"album:0": (label, "ok", "importing", detail, None)}
     landed.set()
     _run_to_end(registry, job_id)
 
@@ -2601,7 +2605,7 @@ def test_a_sweep_records_each_album_with_no_browser_reading() -> None:
         "album:1": "duplicate_waiting",
         "album:2": "did_not_land",
         "album:3": "sent_to_review",
-        "album:4": "imported",
+        "album:4": "importing",
     }
     assert _statuses() == so_far
     job = registry.get(job_id)
@@ -2659,12 +2663,13 @@ def test_no_match_carries_its_reason() -> None:
     ("action", "status", "at_end"),
     [
         (ImportAction.skip, "skipped_by_you", "skipped_by_you"),
-        (ImportAction.asis, "imported_as_is", "did_not_land"),
-        (ImportAction.apply, "imported", "did_not_land"),
-        (ImportAction.astracks, "imported_as_is", "imported_as_is"),
-        # Neither answers the album: it stays in review until the worker parks it again.
-        (ImportAction.search, "sent_to_review", "sent_to_review"),
-        (ImportAction.rescan, "sent_to_review", "sent_to_review"),
+        (ImportAction.asis, "importing", "did_not_land"),
+        (ImportAction.apply, "importing", "did_not_land"),
+        # Its tracks form no album, so no id ever comes: the end of the run says it landed.
+        (ImportAction.astracks, "importing", "imported_as_is"),
+        # Neither answers the album: the worker asks about it again.
+        (ImportAction.search, "not_decided", "not_decided"),
+        (ImportAction.rescan, "not_decided", "not_decided"),
     ],
 )
 def test_a_choice_is_recorded_when_it_is_made(
@@ -2680,7 +2685,7 @@ def test_a_choice_is_recorded_when_it_is_made(
     registry = ImportJobRegistry(runner=_ScriptedRunner(script))
     job_id = registry.start("/music/incoming")
     _poll_parked(registry, job_id, 0)
-    assert _statuses() == {"album:0": "sent_to_review"}
+    assert _statuses() == {"album:0": "not_decided"}
 
     search = ImportSearch(release_id="r") if action is ImportAction.search else None
     registry.record_choice(job_id, 0, ImportChoice(action=action, search=search))
@@ -2708,9 +2713,9 @@ def test_an_attended_skip_reads_skipped_by_you() -> None:
     ("action", "status"),
     [
         (DuplicateAction.skip_new, "skipped_by_you"),
-        (DuplicateAction.keep_both, "imported"),
-        (DuplicateAction.replace, "imported"),
-        (DuplicateAction.merge, "imported"),
+        (DuplicateAction.keep_both, "importing"),
+        (DuplicateAction.replace, "importing"),
+        (DuplicateAction.merge, "importing"),
     ],
 )
 def test_a_duplicate_decision_is_recorded_when_it_is_made(
@@ -2727,7 +2732,7 @@ def test_a_duplicate_decision_is_recorded_when_it_is_made(
     registry = ImportJobRegistry(runner=_ScriptedRunner(script))
     job_id = registry.start("/music/incoming")
     _poll(lambda: registry.state(job_id).awaiting_decision, bool)
-    assert _statuses() == {"album:0": "duplicate_waiting"}
+    assert _statuses() == {"album:0": "not_decided"}
 
     registry.record_duplicate_decision(job_id, 0, DuplicateDecision(action=action))
 
@@ -2754,7 +2759,7 @@ def test_a_refused_replace_says_why() -> None:
 
     assert state.albums[0].did_not_land is True
     # Once, when it happened: the end of the run has nothing to correct.
-    assert run.statuses == ["imported", "duplicate_waiting", "imported", "replace_refused"]
+    assert run.statuses == ["importing", "not_decided", "importing", "replace_refused"]
     assert run.details[-1] == note
 
 
@@ -2795,6 +2800,17 @@ def test_a_stopped_import_closes_its_run_stopped() -> None:
     _run_to_end(registry, job_id)
 
     assert _runs() == [("import", "manual", "incoming", "stopped", None)]
+
+
+def test_an_import_is_in_the_history_before_its_first_album() -> None:
+    """Looking up the first album can take minutes, and the page says it is running."""
+    finish = threading.Event()
+    registry = ImportJobRegistry(runner=_ScriptedRunner(lambda _bridge: _until(finish)))
+    job_id = registry.start("/music/incoming")
+
+    assert _runs() == [("import", "manual", "incoming", None, None)]
+    finish.set()
+    _run_to_end(registry, job_id)
 
 
 def test_a_stop_that_cut_nothing_short_is_done() -> None:
@@ -2841,7 +2857,7 @@ def test_a_caller_supplied_run_is_used_and_not_closed_twice() -> None:
         runner=FakeImportRunner(applied=[_applied_outcome(0), _applied_follow_up(0, 7)])
     )
     _run_to_end(registry, registry.start("/music/incoming", run=run))
-    assert run.statuses == ["imported", "imported"]
+    assert run.statuses == ["importing", "imported"]
 
     failing = ImportJobRegistry(runner=FakeImportRunner(fail_with="boom"))
     _run_to_end(failing, failing.start("/music/incoming", run=run))
@@ -2926,7 +2942,7 @@ def test_the_history_is_complete_before_the_job_reads_finished() -> None:
     _run_to_end(registry, ids[0])
 
     assert phases == [
-        ("imported", ImportPhase.scanning),
+        ("importing", ImportPhase.scanning),
         ("did_not_land", ImportPhase.scanning),
     ]
 
@@ -2938,7 +2954,7 @@ def test_a_choice_is_never_written_over_by_an_older_one() -> None:
     answered = threading.Event()
 
     def hold(status: str) -> None:
-        if status == "imported" and not answered.is_set():
+        if status == "importing" and not answered.is_set():
             answered.set()
             time.sleep(0.2)  # the worker's own write would land first, if it could
 
@@ -2956,7 +2972,237 @@ def test_a_choice_is_never_written_over_by_an_older_one() -> None:
     state = _run_to_end(registry, job_id)
 
     assert state.albums[0].status is ImportAlbumStatus.needs_review
-    assert run.statuses == ["sent_to_review", "imported", "sent_to_review"]
+    assert run.statuses == ["not_decided", "importing", "not_decided"]
+
+
+class _HeldAnswer:
+    """Holds the write of the owner's answer until the worker has tried to write too.
+
+    The worker tries either way: it is turned away by the album's lock, or it gets
+    its line in first. So the order in the history is the lock's doing and not a
+    matter of time.
+    """
+
+    def __init__(self) -> None:
+        self.run = _SpyRun(on_item=self._on_item)
+        #: The answer is delivered and its line is being written.
+        self.answered = threading.Event()
+        self._worker_tried = threading.Event()
+        self._answerer = threading.current_thread()
+        self._lock = threading.Lock()
+
+    def _on_item(self, _status: str) -> None:
+        if threading.current_thread() is self._answerer:
+            self.answered.set()
+            assert self._worker_tried.wait(5)
+        elif self.answered.is_set():
+            self._worker_tried.set()
+
+    def __enter__(self) -> None:
+        if not self._lock.acquire(blocking=False):
+            self._worker_tried.set()
+            self._lock.acquire()
+
+    def __exit__(self, *_exc: object) -> None:
+        self._lock.release()
+
+
+def test_a_duplicate_answer_is_never_written_over_the_refusal_it_led_to(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Nothing would correct it: a refused Replace has no second line to write."""
+    held = _HeldAnswer()
+
+    def script(bridge: ImportBridge) -> None:
+        bridge.note_outcome(_applied_outcome(0))
+        bridge.note_outcome(_dup_outcome(0))
+        bridge.park_duplicate(_dup_prompt(0))
+        assert held.answered.wait(5)
+        bridge.note_outcome(_replace_note_outcome(0, "The old copy was not moved."))
+
+    registry = ImportJobRegistry(runner=_ScriptedRunner(script))
+    job_id = registry.start("/music/incoming", run=held.run)
+    _poll(lambda: registry.state(job_id).awaiting_decision, bool)
+    monkeypatch.setattr(registry._require(job_id).history, "writing", held)
+    registry.record_duplicate_decision(job_id, 0, DuplicateDecision(action=DuplicateAction.replace))
+    _run_to_end(registry, job_id)
+
+    assert held.run.statuses == ["importing", "not_decided", "importing", "replace_refused"]
+
+
+def test_an_answer_is_never_written_over_the_end_of_the_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The run ends right after the answer, with the album never added."""
+    held = _HeldAnswer()
+
+    def script(bridge: ImportBridge) -> None:
+        bridge.note_outcome(_needs_review_outcome(0))
+        bridge.park(_parked(0, Recommendation.medium))
+        assert held.answered.wait(5)
+
+    registry = ImportJobRegistry(runner=_ScriptedRunner(script))
+    job_id = registry.start("/music/incoming", run=held.run)
+    _poll_parked(registry, job_id, 0)
+    monkeypatch.setattr(registry._require(job_id).history, "writing", held)
+    registry.record_choice(job_id, 0, ImportChoice(action=ImportAction.apply))
+    _run_to_end(registry, job_id)
+
+    assert held.run.statuses == ["not_decided", "importing", "did_not_land"]
+
+
+def _counts() -> dict[str, int]:
+    ((counts,),) = _activity("SELECT counts_json FROM run")
+    found: dict[str, int] = json.loads(str(counts))
+    return found
+
+
+@pytest.mark.parametrize("ending", ["stop", "crash"])
+@pytest.mark.parametrize("question", ["match", "duplicate"])
+def test_an_import_by_hand_that_ends_at_its_question_did_not_send_it_to_review(
+    question: str, ending: str
+) -> None:
+    """It asks here and banks nothing, so the review queue has no such album."""
+    ended = threading.Event()
+
+    def script(bridge: ImportBridge) -> None:
+        if question == "match":
+            bridge.note_outcome(_needs_review_outcome(0))
+        else:
+            bridge.note_outcome(_applied_outcome(0))
+            bridge.note_outcome(_dup_outcome(0))
+        if ending == "crash":
+            raise RuntimeError("the disk is full")
+        ended.set()
+        if question == "match":
+            bridge.park(_parked(0, Recommendation.medium))
+        else:
+            bridge.park_duplicate(_dup_prompt(0))
+
+    registry = ImportJobRegistry(runner=_ScriptedRunner(script))
+    job_id = registry.start("/music/incoming")
+    if ending == "stop":
+        assert ended.wait(5)
+        registry.request_stop(job_id)
+    _run_to_end(registry, job_id)
+
+    label = "Radiohead · OK Computer"
+    assert _history() == {"album:0": (label, "attention", "not_decided", None, None)}
+    assert _counts() == {"not_decided": 1}
+
+
+@pytest.mark.parametrize(
+    ("options", "directive"),
+    [
+        (ImportOptions(unattended=True), None),
+        (ImportOptions(sweep=True), None),
+        (None, BankApplyDirective(action="apply", search_id="an-id")),
+    ],
+    ids=["inbox", "sweep", "review"],
+)
+def test_a_run_that_banks_says_where_its_albums_wait(
+    options: ImportOptions | None, directive: BankApplyDirective | None
+) -> None:
+    fake = FakeImportRunner(applied=[_needs_review_outcome(0), _dup_outcome(1)])
+    registry = ImportJobRegistry(runner=fake)
+    _run_to_end(registry, registry.start("/music/incoming", options=options, directive=directive))
+
+    assert _statuses() == {"album:0": "sent_to_review", "album:1": "duplicate_waiting"}
+
+
+@pytest.mark.parametrize("sweep", [False, True])
+def test_an_album_is_not_in_the_library_when_the_app_dies_before_it_landed(sweep: bool) -> None:
+    """beets has chosen the match and moved nothing yet. Boot closes the run."""
+    noted = threading.Event()
+    finish = threading.Event()
+
+    def script(bridge: ImportBridge) -> None:
+        bridge.note_outcome(_applied_outcome(0))
+        noted.set()
+        assert finish.wait(5)
+
+    registry = ImportJobRegistry(runner=_ScriptedRunner(script))
+    job_id = registry.start("/music/incoming", options=ImportOptions(sweep=sweep))
+    assert noted.wait(5)
+
+    assert get_recorder().close_interrupted() == 1
+
+    label = "Radiohead · OK Computer"
+    assert _history() == {"album:0": (label, "ok", "importing", "99% match", None)}
+    assert [run[3] for run in _runs()] == ["interrupted"]
+    assert _counts() == {"importing": 1}
+    finish.set()
+    _run_to_end(registry, job_id)
+
+
+def test_albums_that_get_no_id_are_imported_when_the_run_ends() -> None:
+    """A merge lands as the next album, and "as tracks" as no album at all."""
+
+    def script(bridge: ImportBridge) -> None:
+        bridge.note_outcome(_applied_outcome(0))
+        bridge.note_outcome(_dup_outcome(0))
+        bridge.park_duplicate(_dup_prompt(0))
+        bridge.note_outcome(_applied_outcome(1))
+        bridge.note_outcome(_applied_follow_up(1, 7))
+        bridge.note_outcome(_needs_review_outcome(2))
+        bridge.park(_parked(2, Recommendation.medium))
+
+    registry = ImportJobRegistry(runner=_ScriptedRunner(script))
+    job_id = registry.start("/music/incoming")
+    _poll(lambda: registry.state(job_id).awaiting_decision, bool)
+    registry.record_duplicate_decision(job_id, 0, DuplicateDecision(action=DuplicateAction.merge))
+    _poll_parked(registry, job_id, 2)
+    assert _statuses() == {
+        "album:0": "importing",
+        "album:1": "imported",
+        "album:2": "not_decided",
+    }
+    registry.record_choice(job_id, 2, ImportChoice(action=ImportAction.astracks))
+    _run_to_end(registry, job_id)
+
+    assert _statuses() == {
+        "album:0": "imported",
+        "album:1": "imported",
+        "album:2": "imported_as_is",
+    }
+    assert _counts() == {"imported": 2, "imported_as_is": 1}
+
+
+def test_a_banked_as_tracks_decision_is_imported_when_the_run_ends() -> None:
+    run = _SpyRun()
+    registry = ImportJobRegistry(runner=FakeImportRunner(applied=[_applied_outcome(0)]))
+    directive = BankApplyDirective(action="astracks")
+    _run_to_end(registry, registry.start("/music/incoming", directive=directive, run=run))
+
+    assert run.statuses == ["importing", "imported_as_is"]
+
+
+def test_an_album_matched_by_hand_has_no_percentage() -> None:
+    """The number is the top candidate's, and the owner may have picked another."""
+
+    def script(bridge: ImportBridge) -> None:
+        for index, album_id in ((0, 7), (1, 8)):
+            outcome = _applied_outcome(index).model_copy(update={"track_count": 12})
+            if index == 0:
+                bridge.note_outcome(
+                    outcome.model_copy(update={"status": AlbumOutcomeStatus.needs_review})
+                )
+                bridge.park(_parked(0, Recommendation.medium))
+            else:
+                bridge.note_outcome(outcome)
+            bridge.note_outcome(outcome.model_copy(update={"album_id": album_id}))
+
+    registry = ImportJobRegistry(runner=_ScriptedRunner(script))
+    job_id = registry.start("/music/incoming")
+    _poll_parked(registry, job_id, 0)
+    registry.record_choice(job_id, 0, ImportChoice(action=ImportAction.apply, candidate_index=1))
+    _run_to_end(registry, job_id)
+
+    label = "Radiohead · OK Computer"
+    assert _history() == {
+        "album:0": (label, "ok", "imported", "12 tracks", 7),
+        "album:1": (label, "ok", "imported", "12 tracks · 99% match", 8),
+    }
 
 
 def _finished_rows() -> list[_FeedAlbum]:
@@ -2981,9 +3227,22 @@ def _finished_rows() -> list[_FeedAlbum]:
     ]
 
 
-def test_every_row_reads_alike_in_the_feed_and_the_history() -> None:
-    """Against the registry's own verdicts, over every shape a row can end in."""
+@pytest.mark.parametrize(
+    ("attended", "never"),
+    [(False, {"not_decided"}), (True, {"sent_to_review", "duplicate_waiting"})],
+)
+def test_every_row_reads_alike_in_the_feed_and_the_history(attended: bool, never: set[str]) -> None:
+    """Against the registry's own verdicts, over every shape a row can end in.
+
+    One shape reads differently, and the history is right. A banked Replace that
+    landed keeps its question on the feed (``needs_dup_resolution``), because the
+    decision never goes there, so the page counts nothing applied. Its album id
+    says it is in the library
+    (``test_a_banked_replace_that_landed_reads_imported``). The rows here with an
+    id under another unanswered status are read the same way; no import makes one.
+    """
     seen: set[str] = set()
+    differs = False
     for row in _finished_rows():
         job = ImportJob(id="j", bridge=ImportBridge(), phase=ImportPhase.done, albums={0: row})
         registry = ImportJobRegistry()
@@ -2991,18 +3250,23 @@ def test_every_row_reads_alike_in_the_feed_and_the_history() -> None:
         state = registry.state("j")
         not_landed = state.albums[0].did_not_land
 
-        line = JobHistory().line(row, did_not_land=not_landed)
+        line = JobHistory(attended=attended).line(row, did_not_land=not_landed)
 
         assert line is not None
         seen.add(line.status)
         assert line.album_id == row.outcome.album_id
         assert (line.result == "failed") is not_landed, row
         imported = line.status in ("imported", "imported_as_is")
-        if state.progress.applied:
-            assert imported, row
-        elif row.outcome.album_id is None:
-            assert not imported, row
-    assert seen == set(_RESULT) - {"no_match_source_down"}
+        landed_unseen_by_the_page = (
+            not state.progress.applied and not not_landed and row.outcome.album_id is not None
+        )
+        assert imported is (bool(state.progress.applied) or landed_unseen_by_the_page), row
+        differs = differs or (
+            landed_unseen_by_the_page and row.status is ImportAlbumStatus.needs_dup_resolution
+        )
+    assert differs  # the banked Replace is among them
+    # ``importing`` is for a run that goes on.
+    assert seen == set(_RESULT) - {"no_match_source_down", "importing"} - never
 
 
 @pytest.mark.parametrize(

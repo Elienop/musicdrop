@@ -1,3 +1,4 @@
+import asyncio
 import time
 
 import pytest
@@ -5,7 +6,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from app.import_jobs.fakes import FakeImportRunner
-from app.import_jobs.registry import reset_registry
+from app.import_jobs.registry import ImportJobRegistry, reset_registry
 from app.import_jobs.runner import InLibraryCopyError
 from app.main import app
 from app.models.import_api import (
@@ -542,6 +543,66 @@ def test_second_choice_after_advance_is_404() -> None:
     _poll(client, job_id, lambda s: any(a["index"] == 1 for a in s["albums"]))
     second = client.post(f"/api/import/{job_id}/albums/0/choice", json={"action": "skip"})
     assert second.status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "action", "not_found", "taken"),
+    [
+        (
+            "record_choice",
+            "choice",
+            "skip",
+            "Import album not found",
+            "A choice was already submitted",
+        ),
+        (
+            "record_duplicate_decision",
+            "duplicate",
+            "skip_new",
+            "No duplicate to resolve",
+            "A decision was already submitted",
+        ),
+    ],
+)
+def test_an_answer_is_recorded_off_the_event_loop(
+    method: str,
+    path: str,
+    action: str,
+    not_found: str,
+    taken: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """It writes to the activity history, and a slow disk would hold up every route.
+
+    Asked of the recorded call itself: a loop runs in its thread, or none does.
+    """
+    on_loop: list[bool] = []
+    raises: list[Exception] = []
+
+    def record(_registry: ImportJobRegistry, job_id: str, index: int, _answer: object) -> None:
+        assert (job_id, index) == ("a-job", 3)
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            on_loop.append(False)
+        else:
+            on_loop.append(True)
+        if raises:
+            raise raises[0]
+
+    monkeypatch.setattr(ImportJobRegistry, method, record)
+    client = _client_with_fake()
+
+    def answer() -> tuple[int, object]:
+        sent = client.post(f"/api/import/a-job/albums/3/{path}", json={"action": action})
+        return sent.status_code, sent.json() if sent.content else None
+
+    assert answer() == (204, None)
+    raises[:] = [KeyError(3)]
+    assert answer() == (404, {"detail": not_found})
+    raises[:] = [RuntimeError("choice already submitted")]
+    assert answer() == (409, {"detail": taken})
+    assert on_loop == [False, False, False]
 
 
 def test_worker_crash_marks_failed_never_500() -> None:
