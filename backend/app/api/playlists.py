@@ -10,6 +10,8 @@ from __future__ import annotations
 import logging
 import os
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Final, Literal
@@ -17,6 +19,7 @@ from typing import Annotated, Final, Literal
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 
+from app.activity.recorder import NULL_RUN, RunHandle, get_recorder
 from app.api.albums import get_library
 from app.api.http_cache import revalidating_image_response
 from app.api.plex import get_plex_store
@@ -421,8 +424,53 @@ async def sync_playlist_endpoint(
         if candidate.is_file():
             artwork = PlexArtwork(file=candidate, hash=record.artwork.hash)
 
+    # A sync that only removes copies matches no track, so it writes no history.
+    run = (
+        get_recorder().open_run("plex_sync", trigger="manual", subject=record.name)
+        if wanted
+        else NULL_RUN
+    )
+    with _closing(run):
+        return await _sync_and_save(
+            record,
+            playlist_id,
+            wanted=wanted,
+            removed=removed,
+            playlists_dir=playlists_dir,
+            handle=handle,
+            config=config,
+            artwork=artwork,
+            run=run,
+        )
+
+
+@contextmanager
+def _closing(run: RunHandle) -> Iterator[None]:
+    """Close ``run`` on every way out of the block, with the error that ended it."""
+    try:
+        yield
+    except BaseException as exc:
+        reason = str(exc.detail) if isinstance(exc, HTTPException) else str(exc)
+        run.close("failed", error=reason or type(exc).__name__)
+        raise
+    run.close("done")
+
+
+async def _sync_and_save(
+    record: StoredPlaylist,
+    playlist_id: str,
+    *,
+    wanted: set[str],
+    removed: list[str],
+    playlists_dir: Path,
+    handle: LibraryHandle,
+    config: PlexConfig,
+    artwork: PlexArtwork | None,
+    run: RunHandle,
+) -> PlaylistDetail:
+    """Sync the ``wanted`` accounts, take the copy off the ``removed`` ones, save both."""
     # Nothing ticked: no copy to write, so no library read or Plex scan either.
-    states = await _sync_states(record, handle, config, artwork) if wanted else {}
+    states = await _sync_states(record, handle, config, artwork, run) if wanted else {}
 
     # `record` still holds the PRE-sync plex state map. The owner's copy goes
     # through the same path as a user's, deleted on the owner's own server. Its
@@ -451,19 +499,19 @@ async def sync_playlist_endpoint(
     for target in unconfirmed:
         states[target] = record.plex[target].model_copy(update={"missing_tracks": []})
     try:
-        record = await run_in_threadpool(
+        saved = await run_in_threadpool(
             store.replace_plex_states, playlists_dir, playlist_id, states
         )
     except OSError as exc:
         raise HTTPException(status_code=500, detail="Failed to record sync state.") from exc
-    if record is None:  # deleted mid-flight
+    if saved is None:  # deleted mid-flight
         raise HTTPException(status_code=404, detail=_PLAYLIST_NOT_FOUND)
     # With nothing ticked, the removal IS the sync: a 200 over a copy still in
     # Plex would say it went. The record above already keeps that copy's entry
     # for the next try.
     if not wanted and unconfirmed:
         raise HTTPException(status_code=502, detail=_NOT_REMOVED)
-    return await _detail_response(record, handle)
+    return await _detail_response(saved, handle)
 
 
 async def _sync_states(
@@ -471,6 +519,7 @@ async def _sync_states(
     handle: LibraryHandle,
     config: PlexConfig,
     artwork: PlexArtwork | None,
+    run: RunHandle,
 ) -> dict[str, PlexTargetState]:
     """Sync the playlist to every ticked account; the Plex failures as HTTP errors."""
     try:
@@ -489,6 +538,7 @@ async def _sync_states(
             priors=dict(record.plex),
             artwork=artwork,
             include_owner=record.sync_to_owner,
+            run=run,
         )
     except PlexNotConfigured as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc

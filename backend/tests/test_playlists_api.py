@@ -7,8 +7,11 @@ from beets.library import Item
 from fastapi.testclient import TestClient
 from requests.exceptions import ConnectionError as ReqConnectionError
 
+from app.activity import store as activity_store
+from app.activity.masking import MASK
 from app.api import playlists as playlists_api
 from app.beets.library import LibraryHandle, _require_id
+from app.config import settings
 from app.models.playlist import PendingTrack, Playlist, PlaylistDetail
 from app.models.plex import PlexTargetState
 from app.playlists import store
@@ -1545,3 +1548,120 @@ def test_an_unconfigured_plex_is_a_409_even_with_only_a_copy_to_remove(
     assert r.status_code == 409
     assert r.json()["detail"] == "Connect Plex first"
     assert client.get(f"/api/playlists/{pid}").json()["plex"]["admin"]["rating_key"] == "500"
+
+
+# --- A sync writes one run to the activity history -----------------------------
+
+
+def _history(statement: str) -> list[tuple[object, ...]]:
+    """One statement on the history's own connection; the store allows no second."""
+    conn = activity_store.open_store(Path(settings.activity_dir))
+    assert conn is not None
+    with activity_store._LOCK:
+        return conn.execute(statement).fetchall()
+
+
+def _runs() -> list[tuple[object, ...]]:
+    return _history("SELECT kind, trigger, subject, outcome, error FROM run ORDER BY id")
+
+
+def test_a_sync_is_one_finished_run_named_after_the_playlist(
+    client: TestClient, beets_library: LibraryHandle, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pid, _ = _synced_to_owner(client, beets_library, monkeypatch)
+    gone = _add_track(beets_library, "Beta")
+    client.post(f"/api/playlists/{pid}/tracks", json={"track_ids": [gone]})
+
+    assert client.post(f"/api/playlists/{pid}/sync").status_code == 200
+
+    assert _runs() == [("plex_sync", "manual", "Mix", "done", None)] * 2
+    assert _history("SELECT run_id, key, label, status, detail FROM item") == [
+        (2, f"track:{gone}", "Art · Beta", "not_matched", "Owner's account")
+    ]
+
+
+def test_an_unreachable_plex_is_a_failed_run_with_no_token_in_it(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _down(base_url: str, token: str) -> object:
+        raise ReqConnectionError(f"no route to /?X-Plex-Token={token}")
+
+    monkeypatch.setattr(plex_sync.client, "connect", _down)
+    client.put(
+        "/api/plex/settings", json={"base_url": "http://plex:32400", "token": "fake-owner-token"}
+    )
+    pid = client.post("/api/playlists", json={"name": "Mix"}).json()["id"]
+
+    assert client.post(f"/api/playlists/{pid}/sync").status_code == 502
+
+    assert _runs() == [("plex_sync", "manual", "Mix", "failed", "Plex sync failed.")]
+    assert _history("SELECT key, detail FROM item") == [
+        ("conn:Plex", f"no route to /?X-Plex-Token={MASK}")
+    ]
+
+
+def test_unreadable_library_files_are_a_failed_run(
+    client: TestClient, beets_library: LibraryHandle, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pid, _ = _synced_to_owner(client, beets_library, monkeypatch)
+
+    def _unreadable(*args: object) -> object:
+        raise OSError("stale file handle")
+
+    monkeypatch.setattr(playlists_api, "_plex_specs_for", _unreadable)
+    assert client.post(f"/api/playlists/{pid}/sync").status_code == 502
+
+    assert _runs()[1][3:] == ("failed", "Couldn't read the library files.")
+
+
+def test_a_result_that_cannot_be_saved_is_a_failed_run(
+    client: TestClient, beets_library: LibraryHandle, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pid, _ = _synced_to_owner(client, beets_library, monkeypatch)
+
+    def _full(*args: object) -> object:
+        raise OSError("no space left on device")
+
+    monkeypatch.setattr(store, "replace_plex_states", _full)
+    assert client.post(f"/api/playlists/{pid}/sync").status_code == 500
+
+    assert _runs()[1][3:] == ("failed", "Failed to record sync state.")
+
+
+def test_a_playlist_deleted_during_its_sync_is_a_failed_run(
+    client: TestClient, beets_library: LibraryHandle, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pid, _ = _synced_to_owner(client, beets_library, monkeypatch)
+    monkeypatch.setattr(store, "replace_plex_states", lambda *args: None)
+
+    assert client.post(f"/api/playlists/{pid}/sync").status_code == 404
+
+    assert _runs()[1][3:] == ("failed", "Playlist not found")
+
+
+def test_an_unexpected_error_still_closes_the_run(
+    client: TestClient, beets_library: LibraryHandle, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pid, _ = _synced_to_owner(client, beets_library, monkeypatch)
+
+    def _bug(*args: object, **kwargs: object) -> object:
+        raise KeyError("a bug")
+
+    monkeypatch.setattr(plex_sync, "sync_playlist_to_targets", _bug)
+    with pytest.raises(KeyError):
+        client.post(f"/api/playlists/{pid}/sync")
+
+    assert _runs()[1][3:] == ("failed", "'a bug'")
+
+
+def test_a_sync_that_syncs_to_no_account_writes_no_run(
+    client: TestClient, beets_library: LibraryHandle, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One that only removes copies, and one refused because there is nothing to do."""
+    pid, _ = _synced_to_owner(client, beets_library, monkeypatch)
+    client.patch(f"/api/playlists/{pid}", json={"sync_to_owner": False})
+
+    assert client.post(f"/api/playlists/{pid}/sync").status_code == 200
+    assert client.post(f"/api/playlists/{pid}/sync").status_code == 409
+
+    assert len(_runs()) == 1  # the first sync, to the owner
