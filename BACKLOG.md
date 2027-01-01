@@ -1586,10 +1586,11 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
       set). If the last unfinished file's poll lands in that window, `active` goes false and the
       list shows "failed" until the next refetch. One extra poll after `active` flips would be a
       new mechanism; the window is milliseconds.
-    - **The YouTube Music search is a GET with an outbound effect** (`GET /api/find/youtube-music`,
-      `app/api/find.py:52`), outside the origin guard like the Soulseek search was before it moved
-      to POST. Weaker: an anonymous Google request from the NAS, no name attached, and a short hold
-      on a worker slot. Moving it to POST changes the page's request; decide on its own.
+    - ~~**The YouTube Music search is a GET with an outbound effect**~~ **CLOSED 2027-01-02 on
+      `feat/activity-history`:** the search is `POST /api/find/youtube-music` with `q` in the
+      body, so the origin guard covers it like the Soulseek search. What forced the decision: a
+      failed search now writes a line to the activity history, and a GET let another origin
+      cause that write (security seat, measured).
     - **`GET /api/slskd/settings` returns the base URL as saved**, `user:pass@` included
       (`app/api/slskd.py:78`). Owner-to-owner; the new Soulseek routes never echo it.
     - **slskd's search limits are its defaults, not sent explicitly.** 250 responses and 25 000

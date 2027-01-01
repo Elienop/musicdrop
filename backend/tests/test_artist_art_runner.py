@@ -721,7 +721,7 @@ async def test_the_run_is_closed_before_open_tabs_are_told() -> None:
     assert seen == ["done"]
 
 
-def test_a_worker_that_cannot_start_leaves_the_run_to_the_caller(
+def test_a_worker_that_cannot_start_leaves_no_run(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def refuse(self: threading.Thread) -> None:
@@ -729,14 +729,14 @@ def test_a_worker_that_cannot_start_leaves_the_run_to_the_caller(
 
     reg = ArtistArtBackfillRegistry()
     reg.start(force=False)
-    run = _pending_run()
+    lib, cache_dir, run = _Lib(), Path("/tmp/x"), _pending_run()
     monkeypatch.setattr(threading.Thread, "start", refuse)
 
     with pytest.raises(RuntimeError, match="can't start new thread"):
         start_backfill(
             reg,
-            _Lib(),
-            cache_dir=Path("/tmp/x"),
+            lib,
+            cache_dir=cache_dir,
             settings=settings,
             delay=0,
             force=False,
@@ -746,7 +746,7 @@ def test_a_worker_that_cannot_start_leaves_the_run_to_the_caller(
     error = reg.state().error
     assert error is not None
     assert "can't start new thread" in error
-    assert _sql("SELECT * FROM run") == []  # the route writes it, off the event loop
+    assert _sql("SELECT * FROM run") == []
 
 
 def test_the_started_worker_writes_into_the_run_it_was_given(

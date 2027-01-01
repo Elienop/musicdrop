@@ -73,6 +73,8 @@ class JobHistory:
         # album of it ever waits in the review queue.
         self._attended = attended
         self._run: RunHandle = NULL_RUN
+        # The same run once there is one, for :meth:`failed_request`.
+        self._pending: PendingRun | None = None
         self._ours = False
         self._source_failed = False
         #: Held from reading an album's feed row until its line is written, so
@@ -81,9 +83,9 @@ class JobHistory:
         #: the write.
         self.writing = threading.Lock()
 
-    def begin(self, run: RunHandle, *, ours: bool) -> None:
+    def begin(self, run: PendingRun, *, ours: bool) -> None:
         """Record into ``run``. ``ours``: the registry opened it, and closes it."""
-        self._run = run
+        self._run = self._pending = run
         self._ours = ours
 
     def close(self, outcome: RunOutcome, *, error: str | None = None) -> None:
@@ -98,8 +100,8 @@ class JobHistory:
 
     def failed_request(self, reason: str) -> None:
         """See :meth:`PendingRun.failed_request`. Before the run is closed, by anyone."""
-        if isinstance(self._run, PendingRun):
-            self._run.failed_request(reason)
+        if self._pending is not None:
+            self._pending.failed_request(reason)
 
     def known_skip(self) -> None:
         self._run.count("already_imported")
@@ -155,12 +157,11 @@ class JobHistory:
             return chosen
         # The status before any decision: a row parked again keeps its last answer.
         if row.status is ImportAlbumStatus.needs_review:
-            return "not_decided" if self._attended else "sent_to_review"
+            return self._undecided("sent_to_review")
         if row.status is ImportAlbumStatus.needs_dup_resolution:
-            return "not_decided" if self._attended else "duplicate_waiting"
+            return self._undecided("duplicate_waiting")
         if row.status is ImportAlbumStatus.skipped:
-            blamed = self._source_failed and outcome.reason == "no_match"
-            return "no_match_source_down" if blamed else "no_match"
+            return self._no_match(row)
         if row.duplicate_action is not None:
             skipped = row.duplicate_action is DuplicateAction.skip_new
             return "skipped_by_you" if skipped else chosen
@@ -170,7 +171,16 @@ class JobHistory:
             return chosen
         # Being looked up again: a rescan decides nothing, and the album is parked
         # again after it.
-        return "not_decided" if self._attended else "sent_to_review"
+        return self._undecided("sent_to_review")
+
+    def _undecided(self, in_review: str) -> str:
+        """An album at its question: ``in_review`` where it waits in the review queue."""
+        return "not_decided" if self._attended else in_review
+
+    def _no_match(self, row: _FeedAlbum) -> str:
+        """An album left out, and whether a source that did not answer may be why."""
+        blamed = self._source_failed and row.outcome.reason == "no_match"
+        return "no_match_source_down" if blamed else "no_match"
 
     def _detail(self, row: _FeedAlbum, status: str) -> str | None:
         """Like "12 tracks · 97% match", for an album that is or may be in the library.

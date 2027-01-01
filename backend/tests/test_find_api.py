@@ -1,4 +1,4 @@
-"""``GET /api/find/youtube-music``: the route over the search (ytmusicapi faked)."""
+"""``POST /api/find/youtube-music``: the route over the search (ytmusicapi faked)."""
 
 from __future__ import annotations
 
@@ -58,7 +58,7 @@ def test_search_returns_songs_and_albums(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake = _use(monkeypatch, _FakeYTMusic())
-    r = client.get("/api/find/youtube-music", params={"q": "  Royel Otis  "})
+    r = client.post("/api/find/youtube-music", json={"q": "  Royel Otis  "})
     assert r.status_code == 200
     body = r.json()
     assert [s["url"] for s in body["songs"]] == ["https://music.youtube.com/watch?v=v1"]
@@ -84,7 +84,7 @@ def test_search_returns_songs_and_albums(
 def test_search_works_without_yubal(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     _use(monkeypatch, _FakeYTMusic())
     assert client.get("/api/yubal/settings").json()["configured"] is False
-    r = client.get("/api/find/youtube-music", params={"q": "x"})
+    r = client.post("/api/find/youtube-music", json={"q": "x"})
     assert r.status_code == 200
     assert len(r.json()["songs"]) == 1
 
@@ -93,7 +93,7 @@ def test_search_runs_off_the_event_loop(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     fake = _use(monkeypatch, _FakeYTMusic())
-    client.get("/api/find/youtube-music", params={"q": "x"})
+    client.post("/api/find/youtube-music", json={"q": "x"})
     # Every ytmusicapi call ran in a thread with no running event loop.
     assert fake.on_loop == [False, False]
 
@@ -101,7 +101,7 @@ def test_search_runs_off_the_event_loop(
 @pytest.mark.parametrize("q", ["", "   ", "x" * 201])
 def test_the_query_is_bounded(client: TestClient, monkeypatch: pytest.MonkeyPatch, q: str) -> None:
     fake = _use(monkeypatch, _FakeYTMusic())
-    r = client.get("/api/find/youtube-music", params={"q": q})
+    r = client.post("/api/find/youtube-music", json={"q": q})
     assert r.status_code == 422
     assert fake.queries == []
 
@@ -110,20 +110,20 @@ def test_a_query_of_exactly_200_after_trimming_is_accepted(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _use(monkeypatch, _FakeYTMusic())
-    r = client.get("/api/find/youtube-music", params={"q": " " + "x" * 200 + " "})
+    r = client.post("/api/find/youtube-music", json={"q": " " + "x" * 200 + " "})
     assert r.status_code == 200
 
 
 def test_a_missing_query_is_422(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     _use(monkeypatch, _FakeYTMusic())
-    assert client.get("/api/find/youtube-music").status_code == 422
+    assert client.post("/api/find/youtube-music").status_code == 422
 
 
 def test_a_search_failure_is_502_with_one_line(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _use(monkeypatch, _FakeYTMusic(error=RuntimeError("Server returned HTTP 500: secret body")))
-    r = client.get("/api/find/youtube-music", params={"q": "x"})
+    r = client.post("/api/find/youtube-music", json={"q": "x"})
     assert r.status_code == 502
     assert r.json() == {"detail": SEARCH_FAILED}
 
@@ -279,7 +279,7 @@ def test_a_failed_youtube_music_search_writes_one_connection_run(
 ) -> None:
     _use(monkeypatch, _FakeYTMusic(error=YTMusicServerError("Server returned HTTP 503: no")))
 
-    r = client.get("/api/find/youtube-music", params={"q": "linger"})
+    r = client.post("/api/find/youtube-music", json={"q": "linger"})
 
     assert (r.status_code, r.json()) == (502, {"detail": SEARCH_FAILED})
     run = the_run()
@@ -293,6 +293,27 @@ def test_a_failed_youtube_music_search_writes_one_connection_run(
     )
 
 
+@pytest.mark.parametrize("method", ["GET", "POST"])
+def test_a_search_from_a_foreign_page_writes_nothing(
+    method: str, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another site's page could fill the history with failures the owner did not cause."""
+    fake = _use(monkeypatch, _FakeYTMusic(error=YTMusicServerError("Server returned HTTP 503: no")))
+
+    def search_from(origin: str, method: str) -> int:
+        q = {"q": "linger"}
+        headers = {"Origin": origin}
+        r = client.request(method, "/api/find/youtube-music", params=q, json=q, headers=headers)
+        return r.status_code
+
+    assert search_from("http://evil.test", method) in (403, 405)
+    assert fake.queries == []
+    assert run_count() == 0
+    # The same search from MusicDrop's own page is recorded, so the 403 is the guard's.
+    assert search_from("http://testserver", "POST") == 502
+    assert run_count() == 1
+
+
 def test_a_failed_library_check_writes_nothing(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -304,7 +325,7 @@ def test_a_failed_library_check_writes_nothing(
     _use(monkeypatch, _FakeYTMusic())
     monkeypatch.setattr(find, "mark_library_presence", broken)
 
-    assert client.get("/api/find/youtube-music", params={"q": "linger"}).status_code == 200
+    assert client.post("/api/find/youtube-music", json={"q": "linger"}).status_code == 200
     assert run_count() == 0
 
 

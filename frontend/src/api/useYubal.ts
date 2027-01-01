@@ -105,7 +105,7 @@ function youtubeMusicSearchQuery(q: string) {
     queryKey: ["find", "youtube-music", q] as const,
     queryFn: () =>
       unwrapLine(
-        client.GET("/api/find/youtube-music", { params: { query: { q } } }),
+        client.POST("/api/find/youtube-music", { body: { q } }),
         "Couldn’t search YouTube Music. Try again.",
       ),
     retry: false,

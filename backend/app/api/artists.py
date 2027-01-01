@@ -307,7 +307,7 @@ async def rename_artist_endpoint(
         except RuntimeError:
             art_job = "skipped_busy"
         else:
-            await _start(app_obj, reg, handle.lib, force=False, artist=payload.new_name)
+            _start(app_obj, reg, handle.lib, force=False, artist=payload.new_name)
             art_job = "started"
 
     reexported = await reexport_playlists_containing(moved_ids, handle, playlists_dir)
@@ -1088,7 +1088,7 @@ async def apply_artist_art(
             status_code=409, detail="An artist-art job is already running"
         ) from None
     handle = request.app.state.beets_library
-    await _start(request.app, reg, handle.lib, force=True, artist=name)
+    _start(request.app, reg, handle.lib, force=True, artist=name)
     return reg.state()
 
 
@@ -1111,7 +1111,7 @@ async def start_artist_art_backfill(
             status_code=409, detail="An artist-art job is already running"
         ) from None
     handle = request.app.state.beets_library
-    await _start(request.app, reg, handle.lib, force=False, artist=None)
+    _start(request.app, reg, handle.lib, force=False, artist=None)
     return reg.state()
 
 
@@ -1184,7 +1184,7 @@ def _art_trash_store(app: object, settings: Settings) -> ArtTrashStore | None:
         return None
 
 
-async def _start(
+def _start(
     app: object,
     reg: ArtistArtBackfillRegistry,
     lib: object,
@@ -1198,32 +1198,27 @@ async def _start(
     run = PendingRun(
         "artist_art", trigger="manual", subject="All artists" if artist is None else artist
     )
-    try:
-        start_art_backfill(
-            reg,
-            lib,
-            # The same cache dir the lifespan-built service uses, so the sweep sees
-            # the manual overrides + cached positives.
-            cache_dir=resolve_artist_image_cache_dir(),
-            settings=app_settings,
-            delay=delay,
-            force=force,
-            # Only a forced run gets a resolver — the skip-existing sweep replaces
-            # nothing, so it has no file to move aside. Not called here: the job
-            # asks it per artist, on its own thread.
-            resolve_trash=partial(_art_trash_store, app, app_settings) if force else None,
-            artist=artist,
-            # Repaint open tabs when the run finishes (fired from the daemon thread;
-            # the broker hops onto the main loop via call_soon_threadsafe). UNSCOPED:
-            # a sweep repaints many artists, and even a single-artist run cannot use a
-            # display name as an asset identity (see the override handlers above).
-            on_complete=lambda: emit_art_changed(app),
-            run=run,
-        )
-    except Exception:
-        # No worker, so nothing else will end it. In the threadpool: it writes.
-        await run_in_threadpool(run.close, "failed", error=reg.state().error)
-        raise
+    start_art_backfill(
+        reg,
+        lib,
+        # The same cache dir the lifespan-built service uses, so the sweep sees
+        # the manual overrides + cached positives.
+        cache_dir=resolve_artist_image_cache_dir(),
+        settings=app_settings,
+        delay=delay,
+        force=force,
+        # Only a forced run gets a resolver — the skip-existing sweep replaces
+        # nothing, so it has no file to move aside. Not called here: the job
+        # asks it per artist, on its own thread.
+        resolve_trash=partial(_art_trash_store, app, app_settings) if force else None,
+        artist=artist,
+        # Repaint open tabs when the run finishes (fired from the daemon thread;
+        # the broker hops onto the main loop via call_soon_threadsafe). UNSCOPED:
+        # a sweep repaints many artists, and even a single-artist run cannot use a
+        # display name as an asset identity (see the override handlers above).
+        on_complete=lambda: emit_art_changed(app),
+        run=run,
+    )
 
 
 @router.delete(

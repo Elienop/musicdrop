@@ -9,7 +9,7 @@ are kept apart:
 
 - A write that fails ends the history for the process, with one warning. Every
   handle then does nothing, so a full disk costs a job neither an error nor a
-  retry per item, and :attr:`Recorder.available` tells the page.
+  retry per item. The page sees it as :meth:`Recorder.read_figures` answering None.
 - Anything else, a wrong argument or a bug here, drops that one call and the
   history carries on. The first one is logged.
 

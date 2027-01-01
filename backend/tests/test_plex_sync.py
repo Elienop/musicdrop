@@ -2606,9 +2606,10 @@ def test_a_plex_that_refuses_the_owner_is_stored_as_the_status(
         raise _refused_by_plex()
 
     monkeypatch.setattr(sync.client, "connect", _connect)
+    specs = [_p("/m/10")]
 
     with pytest.raises(PlexConnectionError, match=r"^Plex sync failed\.$"):
-        _recorded_fan_out([_p("/m/10")])
+        _recorded_fan_out(specs)
 
     assert _sql("SELECT kind, detail FROM item") == [("connection", "HTTP 503")]
 

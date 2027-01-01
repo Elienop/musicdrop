@@ -104,8 +104,8 @@ describe("useYoutubeMusicSearch", () => {
     client = new QueryClient();
     const sent: string[] = [];
     server.use(
-      http.get(SEARCH, ({ request }) => {
-        sent.push(new URL(request.url).searchParams.get("q") ?? "");
+      http.post(SEARCH, async ({ request }) => {
+        sent.push(((await request.json()) as { q: string }).q);
         return new HttpResponse(null, { status: 502 });
       }),
     );

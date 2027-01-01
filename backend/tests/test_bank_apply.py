@@ -27,7 +27,8 @@ import pytest
 from beets.autotag.match import Recommendation as BeetsRec
 from beets.library import Item
 
-from app.activity.recorder import RunHandle, get_recorder
+from app.activity.pending import PendingRun
+from app.activity.recorder import get_recorder
 from app.bank import store
 from app.bank.apply_runner import BankApplyRunner, directive_for
 from app.bank.fingerprint import folder_fingerprint
@@ -397,7 +398,7 @@ def test_drains_queued_row_to_done_with_album_id(tmp_path: Path) -> None:
         options: ImportOptions | None = None,
         origin: ImportOrigin = "manual",
         directive: BankApplyDirective | None = None,
-        run: RunHandle | None = None,
+        run: PendingRun | None = None,
     ) -> str:
         calls.append((source, options, origin))
         return real_start(source, options=options, origin=origin, directive=directive, run=run)
@@ -471,7 +472,7 @@ def test_fifo_order_is_decided_at(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
         options: ImportOptions | None = None,
         origin: ImportOrigin = "manual",
         directive: BankApplyDirective | None = None,
-        run: RunHandle | None = None,
+        run: PendingRun | None = None,
     ) -> str:
         order.append(source)
         return real_start(source, options=options, origin=origin, directive=directive, run=run)
@@ -1527,7 +1528,7 @@ def test_slot_toctou_requeues_and_retries(tmp_path: Path) -> None:
         options: ImportOptions | None = None,
         origin: ImportOrigin = "manual",
         directive: BankApplyDirective | None = None,
-        run: RunHandle | None = None,
+        run: PendingRun | None = None,
     ) -> str:
         calls["n"] += 1
         if calls["n"] == 1:
@@ -1571,7 +1572,7 @@ def test_a_folder_rebanked_while_its_row_applies_survives_a_lost_slot(tmp_path: 
         options: ImportOptions | None = None,
         origin: ImportOrigin = "manual",
         directive: BankApplyDirective | None = None,
-        run: RunHandle | None = None,
+        run: PendingRun | None = None,
     ) -> str:
         calls["n"] += 1
         if calls["n"] == 1:
@@ -2244,7 +2245,7 @@ def _start_raises(reg: ImportJobRegistry, exc: Exception) -> None:
         options: ImportOptions | None = None,
         origin: ImportOrigin = "manual",
         directive: BankApplyDirective | None = None,
-        run: RunHandle | None = None,
+        run: PendingRun | None = None,
     ) -> str:
         raise exc
 

@@ -10711,27 +10711,22 @@
       }
     },
     "/api/find/youtube-music": {
-      "get": {
+      "post": {
         "tags": [
           "find"
         ],
         "summary": "Find On Youtube Music",
-        "operationId": "find_on_youtube_music_api_find_youtube_music_get",
-        "parameters": [
-          {
-            "name": "q",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 200,
-              "description": "What to search for, 1 to 200 characters once trimmed.",
-              "title": "Q"
-            },
-            "description": "What to search for, 1 to 200 characters once trimmed."
-          }
-        ],
+        "operationId": "find_on_youtube_music_api_find_youtube_music_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/YoutubeMusicSearchRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -10775,6 +10770,26 @@
           },
           "401": {
             "description": "Rejected by the session gate before the route ran: no valid MusicDrop session cookie was presented (missing, tampered with, or expired). Sign in at POST /api/auth/login.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Rejected by the cross-origin write guard before the route ran: the Origin header is not allowed to write (browser-CSRF protection; requests without an Origin pass).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Rejected by the body-size guard before the route ran: the declared Content-Length exceeds the limit.",
             "content": {
               "application/json": {
                 "schema": {
@@ -20427,7 +20442,23 @@
           "library_checked"
         ],
         "title": "YoutubeMusicResults",
-        "description": "GET /find/youtube-music: up to 10 songs and up to 10 albums, in YouTube Music's order.\n\n``library_checked`` is false when the library could not be read: the results\nstill come back, every ``library`` is null, and no row can be read as \"not\nin your library\"."
+        "description": "POST /find/youtube-music: up to 10 songs and up to 10 albums, in YouTube Music's order.\n\n``library_checked`` is false when the library could not be read: the results\nstill come back, every ``library`` is null, and no row can be read as \"not\nin your library\"."
+      },
+      "YoutubeMusicSearchRequest": {
+        "properties": {
+          "q": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Q"
+          }
+        },
+        "type": "object",
+        "required": [
+          "q"
+        ],
+        "title": "YoutubeMusicSearchRequest",
+        "description": "POST /find/youtube-music body: what to search for, 1 to 200 characters once trimmed.\n\nA POST, not a GET, so the cross-origin write guard covers it: a search that\nfails is written to the activity history."
       },
       "YoutubeMusicSong": {
         "properties": {

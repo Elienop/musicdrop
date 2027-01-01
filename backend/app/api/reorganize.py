@@ -219,25 +219,20 @@ async def start_reorganize(
         trigger="manual",
         subject=artist if artist is not None else "Whole library",
     )
-    try:
-        start_backfill(
-            reg,
-            handle,
-            scope=scope,
-            artist=artist,
-            album_id=None,
-            trash_dir=trash_dir,
-            trash_origins_dir=origins_dir,
-            ignore_dirs=ignore_dirs,
-            playlists_dir=playlists_dir,
-            settings=_settings(app),
-            on_complete=lambda: emit_library_changed(app),
-            run=run,
-        )
-    except Exception:
-        # No worker, so nothing else will end it. In the threadpool: it writes.
-        await run_in_threadpool(run.close, "failed", error=reg.state().error)
-        raise
+    start_backfill(
+        reg,
+        handle,
+        scope=scope,
+        artist=artist,
+        album_id=None,
+        trash_dir=trash_dir,
+        trash_origins_dir=origins_dir,
+        ignore_dirs=ignore_dirs,
+        playlists_dir=playlists_dir,
+        settings=_settings(app),
+        on_complete=lambda: emit_library_changed(app),
+        run=run,
+    )
     return reg.state()
 
 
@@ -272,25 +267,20 @@ async def start_album_reorganize(
         raise HTTPException(status.HTTP_409_CONFLICT, "A reorganize is already running") from None
     # Opened by the worker: opening it here would write on the event loop.
     run = PendingRun("reorganize", trigger="manual", subject=label)
-    try:
-        start_backfill(
-            reg,
-            handle,
-            scope="album",
-            artist=None,
-            album_id=album_id,
-            trash_dir=trash_dir,
-            trash_origins_dir=origins_dir,
-            ignore_dirs=ignore_dirs,
-            playlists_dir=playlists_dir,
-            settings=_settings(app),
-            on_complete=lambda: emit_library_changed(app),
-            run=run,
-        )
-    except Exception:
-        # No worker, so nothing else will end it. In the threadpool: it writes.
-        await run_in_threadpool(run.close, "failed", error=reg.state().error)
-        raise
+    start_backfill(
+        reg,
+        handle,
+        scope="album",
+        artist=None,
+        album_id=album_id,
+        trash_dir=trash_dir,
+        trash_origins_dir=origins_dir,
+        ignore_dirs=ignore_dirs,
+        playlists_dir=playlists_dir,
+        settings=_settings(app),
+        on_complete=lambda: emit_library_changed(app),
+        run=run,
+    )
     return reg.state()
 
 

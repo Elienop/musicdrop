@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import logging
 import os
 import threading
@@ -362,7 +361,7 @@ def test_per_album_fetch_409_during_backfill(
 
     req = _Req()
     with pytest.raises(HTTPException) as ei:
-        asyncio.run(start_album_lyrics_op(req, 1))
+        start_album_lyrics_op(req, 1)
     assert ei.value.status_code == 409
     reset_lyrics_backfill()
 
@@ -942,7 +941,7 @@ def _raises_on_exit(handle: LibraryHandle) -> Iterator[None]:
     raise RuntimeError("exit failed")
 
 
-def test_a_worker_thread_that_does_not_start_leaves_the_run_to_the_caller(
+def test_a_worker_thread_that_does_not_start_leaves_no_run(
     edit_lib: Library, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def refuse(self: threading.Thread) -> None:
@@ -950,14 +949,13 @@ def test_a_worker_thread_that_does_not_start_leaves_the_run_to_the_caller(
 
     monkeypatch.setattr(threading.Thread, "start", refuse)
     reg = _started()
+    handle, run = _handle(edit_lib, tmp_path), _pending_run()
 
     with pytest.raises(RuntimeError, match="can't start new thread"):
-        runner.start_backfill(
-            reg, _handle(edit_lib, tmp_path), delay=0.0, write=False, run=_pending_run()
-        )
+        runner.start_backfill(reg, handle, delay=0.0, write=False, run=run)
 
     assert "can't start new thread" in (reg.state().error or "")
-    assert run_count() == 0  # the route writes it, off the event loop
+    assert run_count() == 0
 
 
 def test_the_worker_thread_gets_the_run(

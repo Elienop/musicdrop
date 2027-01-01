@@ -117,7 +117,7 @@ function serve({
       calls.jobs += 1;
       return HttpResponse.json({ jobs: [] });
     }),
-    http.get(`${ORIGIN}/api/find/youtube-music`, () => {
+    http.post(`${ORIGIN}/api/find/youtube-music`, () => {
       calls.youtube += 1;
       return HttpResponse.json({ songs: [], albums: [], library_checked: true });
     }),

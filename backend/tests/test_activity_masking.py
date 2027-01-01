@@ -208,8 +208,10 @@ def test_a_url_without_a_password_blanks_nothing(client: TestClient, url: str) -
 
 def _httpx_error(url: str) -> Exception:
     transport = httpx.MockTransport(lambda _request: httpx.Response(401))
-    with httpx.Client(transport=transport) as client, pytest.raises(httpx.HTTPError) as caught:
-        client.get(url).raise_for_status()
+    with httpx.Client(transport=transport) as client:
+        response = client.get(url)
+    with pytest.raises(httpx.HTTPError) as caught:
+        response.raise_for_status()
     return caught.value
 
 

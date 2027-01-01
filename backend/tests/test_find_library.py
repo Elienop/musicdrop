@@ -56,7 +56,7 @@ def _find(
 ) -> dict[str, Any]:
     fake = _FakeYTMusic(songs or [], albums or [])
     monkeypatch.setattr(search, "get_client", lambda: fake)
-    r = client.get("/api/find/youtube-music", params={"q": "royel otis"})
+    r = client.post("/api/find/youtube-music", json={"q": "royel otis"})
     assert r.status_code == 200
     body: dict[str, Any] = r.json()
     return body

@@ -23,7 +23,8 @@ import pytest
 from app.acquisition.inbox import list_inbox
 from app.acquisition.ledger import AcquisitionLedger
 from app.acquisition.queue import AcquisitionQueue
-from app.activity.recorder import RunHandle, get_recorder
+from app.activity.pending import PendingRun
+from app.activity.recorder import get_recorder
 from app.api.acquisition import _start_inbox_item
 from app.beets.import_session import ImportAbortError, ImportBridge
 from app.import_jobs.fakes import FakeImportRunner
@@ -106,7 +107,7 @@ def test_queue_drains_to_registry_with_move_unattended_inbox(tmp_path: Path) -> 
         options: ImportOptions | None = None,
         origin: ImportOrigin = "manual",
         directive: BankApplyDirective | None = None,
-        run: RunHandle | None = None,
+        run: PendingRun | None = None,
     ) -> str:
         calls.append((source, options, origin))
         return real_start(source, options=options, origin=origin, directive=directive, run=run)
@@ -853,8 +854,9 @@ def test_a_start_that_crashes_the_drain_still_leaves_a_failed_run(tmp_path: Path
     fake = FakeImportRunner()
     fake.run_error = ValueError("the session could not be built")
     q = _queue_over(tmp_path, fake)
+    folder = _inbox_folder(tmp_path)
     with pytest.raises(ValueError, match="could not be built"):
-        q._process_one(_inbox_folder(tmp_path))
+        q._process_one(folder)
 
     run = the_run()
     assert (run.outcome, run.error) == ("failed", "the session could not be built")

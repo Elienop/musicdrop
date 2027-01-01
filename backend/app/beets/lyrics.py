@@ -29,7 +29,7 @@ import errno
 import logging
 import os
 import stat
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -733,6 +733,16 @@ def _try_backend(
     return _apply_fetched_result(item_id, item, result, write=write), None
 
 
+def _search_attempts(plugin: Any, item: Any) -> Iterator[tuple[Any, str, str]]:
+    """Every (backend, artist, title) to try, in order: each pair on every backend first."""
+    from beetsplug.lyrics import search_pairs
+
+    for artist, titles in search_pairs(item):
+        for title in titles:
+            for backend in plugin.backends:
+                yield backend, artist, title
+
+
 def _search_for_lyrics(
     plugin: Any, item: Any, *, item_id: int, write: bool
 ) -> tuple[ItemLyricsOutcome | None, dict[str, str]]:
@@ -743,28 +753,24 @@ def _search_for_lyrics(
     fetch failed, by backend name (``fetch_failed`` is transient and must NOT be
     marked ``lyrics_checked``).
     """
-    from beetsplug.lyrics import search_pairs
-
     album = str(item.album or "")
     length = int(item.length or 0)
     errors: dict[str, str] = {}
-    for artist, titles in search_pairs(item):
-        for title in titles:
-            for backend in plugin.backends:
-                outcome, error = _try_backend(
-                    backend,
-                    item,
-                    artist=artist,
-                    title=title,
-                    album=album,
-                    length=length,
-                    item_id=item_id,
-                    write=write,
-                )
-                if error is not None:
-                    errors.setdefault(_backend_name(backend), error)
-                if outcome is not None:
-                    return outcome, errors
+    for backend, artist, title in _search_attempts(plugin, item):
+        outcome, error = _try_backend(
+            backend,
+            item,
+            artist=artist,
+            title=title,
+            album=album,
+            length=length,
+            item_id=item_id,
+            write=write,
+        )
+        if error is not None:
+            errors.setdefault(_backend_name(backend), error)
+        if outcome is not None:
+            return outcome, errors
     return None, errors
 
 
@@ -873,7 +879,7 @@ def _album_scope_label(lib: Library, album_id: int) -> str:
         return label or f"album {album_id}"
 
 
-async def start_album_lyrics_op(
+def start_album_lyrics_op(
     request_obj: Any, album_id: int, on_complete: Callable[[], None] | None = None
 ) -> LyricsBackfillStatus:
     """Start an album-scoped lyrics fetch JOB (marching progress); returns its status.
@@ -889,7 +895,6 @@ async def start_album_lyrics_op(
     """
     from fastapi import HTTPException
     from fastapi import status as http_status
-    from fastapi.concurrency import run_in_threadpool
 
     from app.activity.pending import PendingRun
     from app.library_busy import raise_if_library_busy
@@ -918,21 +923,16 @@ async def start_album_lyrics_op(
     delay = float(getattr(app_settings, "lyrics_backfill_delay_seconds", 0.2))
     # Opened by the worker: opening it here would write on the event loop.
     run = PendingRun("lyrics", trigger="manual", subject=label)
-    try:
-        start_backfill(
-            reg,
-            handle,
-            delay=delay,
-            write=write,
-            album_id=album_id,
-            recheck_misses=True,
-            on_complete=on_complete,
-            run=run,
-        )
-    except Exception:
-        # No worker, so nothing else will end it. In the threadpool: it writes.
-        await run_in_threadpool(run.close, "failed", error=reg.state().error)
-        raise
+    start_backfill(
+        reg,
+        handle,
+        delay=delay,
+        write=write,
+        album_id=album_id,
+        recheck_misses=True,
+        on_complete=on_complete,
+        run=run,
+    )
     return reg.state()
 
 

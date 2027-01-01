@@ -1,4 +1,3 @@
-import asyncio
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -65,12 +64,12 @@ def test_artist_art_runs_emit_an_unscoped_art_event(
     stub_app = SimpleNamespace(state=SimpleNamespace(settings=None))
     reg = ArtistArtBackfillRegistry()
 
-    asyncio.run(artists_mod._start(stub_app, reg, object(), force=True, artist="ABBA"))
+    artists_mod._start(stub_app, reg, object(), force=True, artist="ABBA")
     captured["on_complete"]()  # type: ignore[operator]  # captured callback is callable
     assert emitted == [None]  # single-artist run -> still global
 
     emitted.clear()
-    asyncio.run(artists_mod._start(stub_app, reg, object(), force=False, artist=None))
+    artists_mod._start(stub_app, reg, object(), force=False, artist=None)
     captured["on_complete"]()  # type: ignore[operator]  # captured callback is callable
     assert emitted == [None]  # full sweep -> global
 
@@ -99,11 +98,9 @@ def test_apply_asks_for_a_forcing_run_and_backfill_does_not(
 
     reg = _Recorder()
     jobs: list[bool] = []
-
-    async def note_force(*_args: object, force: bool, artist: str | None) -> None:
-        jobs.append(force)
-
-    monkeypatch.setattr(artists_mod, "_start", note_force)
+    monkeypatch.setattr(
+        artists_mod, "_start", lambda _app, _reg, _lib, *, force, artist: jobs.append(force)
+    )
     toggle.set_enabled(True)
     app.dependency_overrides[get_artist_art_write_toggle] = lambda: toggle
     app.dependency_overrides[get_artist_art_backfill] = lambda: reg
@@ -152,8 +149,8 @@ def test_a_forced_job_is_handed_a_resolver_for_the_checked_trash_store(
     stub_app = SimpleNamespace(state=SimpleNamespace(settings=None, beets_library=handle))
     reg = ArtistArtBackfillRegistry()
 
-    asyncio.run(artists_mod._start(stub_app, reg, edit_lib, force=True, artist="ABBA"))
-    asyncio.run(artists_mod._start(stub_app, reg, edit_lib, force=False, artist=None))
+    artists_mod._start(stub_app, reg, edit_lib, force=True, artist="ABBA")
+    artists_mod._start(stub_app, reg, edit_lib, force=False, artist=None)
 
     trash_dir, origins_dir = checked_store_dirs(settings, handle)
     # The identities too: the mover opens the Trash ROOT as the directory this
@@ -194,11 +191,7 @@ def test_a_refused_store_layout_still_starts_the_job_with_no_store(
     handle = make_test_handle(edit_lib, beets_dir_for(tmp_path))
     stub_app = SimpleNamespace(state=SimpleNamespace(settings=None, beets_library=handle))
 
-    asyncio.run(
-        artists_mod._start(
-            stub_app, ArtistArtBackfillRegistry(), edit_lib, force=True, artist="ABBA"
-        )
-    )
+    artists_mod._start(stub_app, ArtistArtBackfillRegistry(), edit_lib, force=True, artist="ABBA")
 
     assert resolvers[0]() is None  # started, with nowhere to put a replaced file
 
@@ -239,11 +232,7 @@ def test_an_unmounted_library_still_starts_the_job_with_no_store(
     handle = make_test_handle(edit_lib, beets_dir_for(tmp_path))
     stub_app = SimpleNamespace(state=SimpleNamespace(settings=None, beets_library=handle))
 
-    asyncio.run(
-        artists_mod._start(
-            stub_app, ArtistArtBackfillRegistry(), edit_lib, force=True, artist="ABBA"
-        )
-    )
+    artists_mod._start(stub_app, ArtistArtBackfillRegistry(), edit_lib, force=True, artist="ABBA")
 
     with caplog.at_level(logging.WARNING):
         assert resolvers[0]() is None  # started, with nowhere to put a replaced file
@@ -269,11 +258,7 @@ def test_starting_a_run_opens_its_history_entry(
     monkeypatch.setattr(artists_mod, "start_art_backfill", fake_start)
     stub_app = SimpleNamespace(state=SimpleNamespace(settings=None))
 
-    asyncio.run(
-        artists_mod._start(
-            stub_app, ArtistArtBackfillRegistry(), object(), force=False, artist=artist
-        )
-    )
+    artists_mod._start(stub_app, ArtistArtBackfillRegistry(), object(), force=False, artist=artist)
 
     conn = store.open_store(Path(settings.activity_dir))
     assert conn is not None

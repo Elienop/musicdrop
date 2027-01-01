@@ -21,7 +21,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 
 from app.activity.pending import PendingRun
-from app.activity.recorder import NULL_RUN, RunHandle
+from app.activity.recorder import NULL_RUN, RunHandle, RunOutcome
 from app.api.albums import get_library
 from app.api.http_cache import revalidating_image_response
 from app.api.plex import get_plex_store
@@ -455,13 +455,17 @@ def _closing(run: RunHandle) -> Iterator[None]:
     through here too, and the next ``await`` of a cancelled task can be cancelled
     as well, which would leave the run reading as running until the next boot.
     """
+    outcome: RunOutcome = "done"
+    error: str | None = None
     try:
         yield
     except BaseException as exc:
+        outcome = "failed"
         reason = str(exc.detail) if isinstance(exc, HTTPException) else str(exc)
-        run.close("failed", error=reason or type(exc).__name__)
+        error = reason or type(exc).__name__
         raise
-    run.close("done")
+    finally:
+        run.close(outcome, error=error)
 
 
 async def _sync_and_save(

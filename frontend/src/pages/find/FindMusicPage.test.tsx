@@ -133,8 +133,8 @@ function serve({
       calls.jobs += 1;
       return HttpResponse.json({ jobs });
     }),
-    http.get(SEARCH, ({ request }) => {
-      calls.search.push(new URL(request.url).searchParams.get("q") ?? "");
+    http.post(SEARCH, async ({ request }) => {
+      calls.search.push(((await request.json()) as { q: string }).q);
       return HttpResponse.json({ songs, albums, library_checked: libraryChecked });
     }),
     http.get(TRACKS, ({ params }) => {
@@ -237,7 +237,7 @@ describe("FindMusicPage", () => {
     expect(button.querySelector(".animate-spin")).toBeNull();
 
     server.use(
-      http.get(SEARCH, async () => {
+      http.post(SEARCH, async () => {
         await new Promise<void>((resolve) => {
           release = resolve;
         });
@@ -566,7 +566,7 @@ describe("FindMusicPage", () => {
 
   test("a bodyless 502 from a proxy shows the fallback line, never a status", async () => {
     serve();
-    server.use(http.get(SEARCH, () => new HttpResponse(null, { status: 502 })));
+    server.use(http.post(SEARCH, () => new HttpResponse(null, { status: 502 })));
     renderPage("/find?q=linger");
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Couldn’t search YouTube Music. Try again.",
@@ -577,7 +577,7 @@ describe("FindMusicPage", () => {
   test("a search failure with a detail shows that line", async () => {
     serve();
     server.use(
-      http.get(SEARCH, () =>
+      http.post(SEARCH, () =>
         HttpResponse.json(
           { detail: "YouTube Music search failed. Try again in a moment." },
           { status: 502 },
@@ -592,7 +592,7 @@ describe("FindMusicPage", () => {
 
   test("a search that fails outright shows the fallback line, never the browser's words", async () => {
     serve();
-    server.use(http.get(SEARCH, () => HttpResponse.error()));
+    server.use(http.post(SEARCH, () => HttpResponse.error()));
     renderPage("/find?q=linger");
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Couldn’t search YouTube Music. Try again.",
@@ -604,8 +604,8 @@ describe("FindMusicPage", () => {
     serve();
     const sent: string[] = [];
     server.use(
-      http.get(SEARCH, ({ request }) => {
-        sent.push(new URL(request.url).searchParams.get("q") ?? "");
+      http.post(SEARCH, async ({ request }) => {
+        sent.push(((await request.json()) as { q: string }).q);
         return new HttpResponse(null, { status: 502 });
       }),
     );
@@ -631,7 +631,7 @@ describe("FindMusicPage", () => {
   test("FastAPI's own validation reply shows the fallback line, not its machine copy", async () => {
     serve();
     server.use(
-      http.get(SEARCH, () =>
+      http.post(SEARCH, () =>
         HttpResponse.json(
           {
             detail: [

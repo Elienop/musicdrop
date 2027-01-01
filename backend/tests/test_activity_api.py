@@ -298,6 +298,25 @@ def test_items_past_the_cap_are_only_a_number(
     assert shown["unlisted"] == 2
 
 
+def test_problems_only_lists_a_run_that_could_not_list_everything(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The failure is past the cap, so no line of the run says it is there."""
+    monkeypatch.setattr("app.activity.recorder.MAX_ITEMS_PER_RUN", 2)
+    for subject, albums in (("cut short", 3), ("listed whole", 2)):
+        run = _open(subject)
+        for n in range(albums):
+            _item(run, f"album {n}", "failed" if n == 2 else "ok")
+        run.close("done")
+
+    page = _get(client, _RUNS, problems_only="true")
+
+    assert _subjects(page) == ["cut short"]
+    assert page["total"] == 1
+    (shown,) = page["runs"]
+    assert (shown["unlisted"], shown["problem_total"]) == (1, 0)
+
+
 # --- one run's items ----------------------------------------------------------
 
 
@@ -509,6 +528,9 @@ def test_a_library_that_cannot_be_read_costs_only_the_links(
     assert run["problems"][0]["album_id"] is None
     (warning,) = _warnings(caplog)
     assert "album links" in warning
+    assert "disk gone" in warning
+    # An open page asks every few seconds, so no traceback each time.
+    assert [r.exc_info for r in caplog.records if "album links" in r.getMessage()] == [None]
 
 
 # --- the three figures --------------------------------------------------------

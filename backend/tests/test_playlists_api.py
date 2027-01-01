@@ -7,10 +7,12 @@ from typing import Any
 
 import pytest
 from beets.library import Item
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from requests.exceptions import ConnectionError as ReqConnectionError
 
 from app.activity import store as activity_store
+from app.activity.pending import PendingRun
 from app.activity.recorder import Recorder, RunHandle
 from app.api import playlists as playlists_api
 from app.api.plex import get_plex_store
@@ -1764,3 +1766,39 @@ def test_a_sync_cancelled_while_its_run_is_being_opened_still_closes_it(
     held.sync(pid, beets_library)
 
     assert _runs()[1:] == [("plex_sync", "manual", "Mix", "failed", "CancelledError")]
+
+
+@pytest.mark.parametrize(
+    ("ended_by", "closed"),
+    [
+        (None, ("done", None)),
+        (
+            HTTPException(status_code=502, detail="Plex sync failed."),
+            ("failed", "Plex sync failed."),
+        ),
+        (KeyError("a bug"), ("failed", "'a bug'")),
+        (asyncio.CancelledError(), ("failed", "CancelledError")),
+    ],
+    ids=["finished", "answered-with-an-error", "crashed", "cancelled"],
+)
+def test_the_run_of_a_sync_is_closed_once_however_the_sync_ends(
+    ended_by: BaseException | None,
+    closed: tuple[str, str | None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The history keeps the first close only, so there a second one would not show."""
+    seen: list[tuple[str, str | None]] = []
+    monkeypatch.setattr(
+        PendingRun, "close", lambda _run, outcome, *, error=None: seen.append((outcome, error))
+    )
+    passed_on: BaseException | None = None
+
+    try:
+        with playlists_api._closing(PendingRun("plex_sync", trigger="manual", subject="Mix")):
+            if ended_by is not None:
+                raise ended_by
+    except BaseException as exc:
+        passed_on = exc
+
+    assert seen == [closed]
+    assert passed_on is ended_by

@@ -41,9 +41,10 @@ def test_start_backfill_frees_the_slot_if_the_worker_thread_refuses(
             raise RuntimeError("can't start new thread")
 
     monkeypatch.setattr("app.jobs.base.threading.Thread", _BoomThread)
+    run = _pending_run()
     with pytest.raises(RuntimeError, match="can't start new thread"):
         # handle is only captured by the (never-run) worker lambda, so None is safe.
-        start_backfill(reg, None, scope="library", run=_pending_run())  # type: ignore[arg-type]  # handle unused pre-spawn
+        start_backfill(reg, None, scope="library", run=run)  # type: ignore[arg-type]  # handle unused pre-spawn
 
     assert reg.is_running() is False  # slot released
     assert reg.state().phase == "failed"
@@ -408,7 +409,7 @@ def _raises_on_exit(handle: LibraryHandle) -> Iterator[None]:
     raise RuntimeError("exit failed")
 
 
-def test_a_worker_thread_that_does_not_start_leaves_the_run_to_the_caller(
+def test_a_worker_thread_that_does_not_start_leaves_no_run(
     reorganize_lib: Library, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def refuse(self: threading.Thread) -> None:
@@ -416,17 +417,13 @@ def test_a_worker_thread_that_does_not_start_leaves_the_run_to_the_caller(
 
     monkeypatch.setattr(threading.Thread, "start", refuse)
     reg = _started()
+    handle, run = make_test_handle(reorganize_lib, beets_dir_for(tmp_path)), _pending_run()
 
     with pytest.raises(RuntimeError, match="can't start new thread"):
-        start_backfill(
-            reg,
-            make_test_handle(reorganize_lib, beets_dir_for(tmp_path)),
-            scope="library",
-            run=_pending_run(),
-        )
+        start_backfill(reg, handle, scope="library", run=run)
 
     assert "can't start new thread" in (reg.state().error or "")
-    assert run_count() == 0  # the route writes it, off the event loop
+    assert run_count() == 0
 
 
 def test_the_worker_thread_gets_the_run(

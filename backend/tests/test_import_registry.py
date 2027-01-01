@@ -8,7 +8,7 @@ import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Literal
+from typing import Literal, get_type_hints
 
 import pytest
 
@@ -2535,10 +2535,11 @@ def _run_to_end(registry: ImportJobRegistry, job_id: str) -> ImportJobState:
     return registry.state(job_id)
 
 
-class _SpyRun:
-    """A caller's own handle: what was written to it, and whether it was closed."""
+class _SpyRun(PendingRun):
+    """A caller's own run: what was written to it, and whether it was closed."""
 
     def __init__(self, on_item: Callable[[str], None] = lambda _status: None) -> None:
+        super().__init__("review", trigger="manual", subject="A caller's own")
         self.statuses: list[str] = []
         self.details: list[object] = []
         self.closed: list[str] = []
@@ -2865,11 +2866,18 @@ def test_a_caller_supplied_run_is_used_and_not_closed_twice() -> None:
 
     refusing = FakeImportRunner()
     refusing.run_error = RuntimeError("no thread")
+    refused = ImportJobRegistry(runner=refusing)
     with pytest.raises(RuntimeError, match="no thread"):
-        ImportJobRegistry(runner=refusing).start("/music/incoming", run=run)
+        refused.start("/music/incoming", run=run)
 
     assert run.closed == []
     assert _runs() == []  # and none of its own beside it
+
+
+def test_an_import_takes_no_run_that_cannot_keep_a_failed_requests_reason() -> None:
+    """Any other handle would store the HTTP client's own sentence, and nothing would say so."""
+    assert get_type_hints(ImportJobRegistry.start)["run"] == PendingRun | None
+    assert get_type_hints(JobHistory.begin)["run"] is PendingRun
 
 
 def test_a_pending_run_takes_everything_the_import_reports() -> None:

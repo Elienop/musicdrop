@@ -186,11 +186,11 @@ def test_apply_kicks_the_art_job_when_files_moved_and_toggle_on(
     app.dependency_overrides[get_artist_art_write_toggle] = lambda: _ToggleOn()
     app.dependency_overrides[get_artist_art_backfill] = lambda: reg
     started: list[tuple[str, bool]] = []
-
-    async def note_start(*_args: object, force: bool, artist: str | None) -> None:
-        started.append((str(artist), force))
-
-    monkeypatch.setattr(artists_mod, "_start", note_start)
+    monkeypatch.setattr(
+        artists_mod,
+        "_start",
+        lambda _app, _reg, _lib, *, force, artist: started.append((str(artist), force)),
+    )
     client, _, _ = rename_client
     r = client.post("/api/artists/rename", json={"name": "Fayrouz", "new_name": "Fairuz"})
     assert r.status_code == 200
@@ -265,11 +265,11 @@ def test_apply_reports_skipped_busy_and_never_starts_the_runner(
     app.dependency_overrides[get_artist_art_write_toggle] = lambda: _ToggleOn()
     app.dependency_overrides[get_artist_art_backfill] = lambda: _RegistryBusy()
     started: list[str] = []
-
-    async def note_start(*_args: object, force: bool, artist: str | None) -> None:
-        started.append(str(artist))
-
-    monkeypatch.setattr(artists_mod, "_start", note_start)
+    monkeypatch.setattr(
+        artists_mod,
+        "_start",
+        lambda _app, _reg, _lib, *, force, artist: started.append(str(artist)),
+    )
     client, _, _ = rename_client
     r = client.post("/api/artists/rename", json={"name": "Fayrouz", "new_name": "Fairuz"})
     assert r.status_code == 200

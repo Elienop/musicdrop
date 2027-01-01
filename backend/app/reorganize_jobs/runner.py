@@ -52,7 +52,6 @@ def sweep(
     playlists_dir: Path | None = None,
     settings: Settings | None = None,
     reorg_album: Callable[..., ReorganizeOutcome] = reorganize_album,
-    reorg_singleton: Callable[..., ReorganizeOutcome] = reorganize_singleton,
     on_complete: Callable[[], None] | None = None,
     run: RunHandle = NULL_RUN,
 ) -> None:
@@ -114,7 +113,7 @@ def sweep(
                     reg,
                     handle.lib,
                     singletons,
-                    reorg_singleton,
+                    reorganize_singleton,
                     kind="track",
                     run=run,
                     vacated=vacated,
@@ -353,8 +352,7 @@ def start_backfill(
     instead of wedging every library mutation (see SingleSlotRegistry).
 
     ``run`` is opened by the worker, since this runs on the event loop and opening
-    it writes. So does ending it: when the thread is refused this raises, and that
-    is left to the caller."""
+    it writes. When the thread is refused this raises, and nothing was opened."""
     reg.spawn_worker(
         lambda: sweep(
             reg,

@@ -657,6 +657,36 @@ def test_a_failed_outcome_names_every_backend_that_raised_once(edit_lib: Library
     assert out.error == "lrclib: ReadTimeout; genius: KeyError"
 
 
+def test_each_artist_and_title_is_tried_on_every_source_before_the_next(edit_lib: Library) -> None:
+    """In that order, and a source is named with the first error it raised."""
+    from app.beets.lyrics import fetch_item_lyrics
+
+    asked: list[tuple[str, str, str]] = []
+
+    class _First(_NamedBackend):
+        def fetch(self, artist: str, title: str, album: str, length: int) -> Lyrics | None:
+            asked.append((self.name, artist, title))
+            return super().fetch(artist, title, album, length)
+
+    class _Second(_First):
+        name = "genius"
+
+    item = _first_item(edit_lib)
+    item.artist, item.artist_sort, item.title = "Band feat. Guest", "", "Speak / Breathe"
+    timeout, refused = requests.exceptions.ReadTimeout(), requests.exceptions.ConnectionError()
+    plugin = _FakePlugin([_First(timeout, refused, None), _Second(None)])
+
+    out = fetch_item_lyrics(plugin, item, force=False, write=False)
+
+    assert asked == [
+        (source, artist, title)
+        for artist in ("Band feat. Guest", "Band")
+        for title in ("Speak / Breathe", "Speak", "Breathe")
+        for source in ("lrclib", "genius")
+    ]
+    assert out.backend_errors == {"lrclib": "ReadTimeout"}
+
+
 def test_an_error_without_a_text_is_named_by_its_type(edit_lib: Library) -> None:
     from app.beets.lyrics import fetch_item_lyrics
 

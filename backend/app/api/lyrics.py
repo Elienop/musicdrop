@@ -99,20 +99,15 @@ async def start_lyrics_backfill(
     delay = float(getattr(app_settings, "lyrics_backfill_delay_seconds", 0.2))
     # Opened by the worker: opening it here would write on the event loop.
     run = PendingRun("lyrics", trigger="manual", subject="Whole library")
-    try:
-        start_backfill(
-            reg,
-            handle,
-            delay=delay,
-            write=write,
-            recheck_misses=recheck_misses,
-            on_complete=lambda: emit_library_changed(app),
-            run=run,
-        )
-    except Exception:
-        # No worker, so nothing else will end it. In the threadpool: it writes.
-        await run_in_threadpool(run.close, "failed", error=reg.state().error)
-        raise
+    start_backfill(
+        reg,
+        handle,
+        delay=delay,
+        write=write,
+        recheck_misses=recheck_misses,
+        on_complete=lambda: emit_library_changed(app),
+        run=run,
+    )
     return reg.state()
 
 

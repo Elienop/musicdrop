@@ -87,18 +87,13 @@ async def start_disk_sync(
     handle = app.state.beets_library
     # Opened by the worker: opening it here would write on the event loop.
     run = PendingRun("disk_sync", trigger="manual", subject="Whole library")
-    try:
-        start_backfill(
-            reg,
-            handle,
-            playlists_dir=playlists_dir,
-            on_complete=lambda: emit_library_changed(app),
-            run=run,
-        )
-    except Exception:
-        # No worker, so nothing else will end it. In the threadpool: it writes.
-        await run_in_threadpool(run.close, "failed", error=reg.state().error)
-        raise
+    start_backfill(
+        reg,
+        handle,
+        playlists_dir=playlists_dir,
+        on_complete=lambda: emit_library_changed(app),
+        run=run,
+    )
     return reg.state()
 
 

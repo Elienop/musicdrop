@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from app.activity.pending import PendingRun
-from app.activity.recorder import RunHandle, RunOutcome
+from app.activity.recorder import RunOutcome
 from app.beets.import_mapping import embedded_art
 from app.beets.import_session import ImportBridge, album_folder_under_source, source_as_walked
 from app.beets.store_layout import SourceRows, source_rows
@@ -354,7 +354,7 @@ class ImportJobRegistry:
         options: ImportOptions | None = None,
         origin: ImportOrigin = "manual",
         directive: BankApplyDirective | None = None,
-        run: RunHandle | None = None,
+        run: PendingRun | None = None,
     ) -> str:
         """Start an import; raise RuntimeError if one is already active or refused.
 
@@ -403,31 +403,7 @@ class ImportJobRegistry:
         ):
             if self._job is not None and self._job.phase in _ACTIVE_PHASES:
                 raise RuntimeError("an import is already running")
-            history = JobHistory(
-                as_is=directive is not None and directive.action in ("asis", "astracks"),
-                # The opposite of the session's own ``unattended``, which decides
-                # whether it parks or banks. Not ``origin``: "inbox" is also the
-                # Review page's start of a folder by hand.
-                attended=directive is None
-                and (options is None or not (options.unattended or options.sweep)),
-            )
-            job = ImportJob(
-                id=uuid.uuid4().hex,
-                bridge=ImportBridge(
-                    # ``job`` is the one being built: no outcome can come before
-                    # ``runner.run`` below.
-                    on_outcome=lambda outcome: self._record_outcome(job, outcome),
-                    on_known_skip=history.known_skip,
-                    on_source_failure=history.source_failed,
-                    on_failed_request=history.failed_request,
-                ),
-                origin=origin,
-                path=paths[0] if len(paths) == 1 else None,
-                sources=tuple(paths),
-                sweep=SweepStatus() if origin == "sweep" else None,
-                directive_astracks=directive is not None and directive.action == "astracks",
-                history=history,
-            )
+            job = self._new_job(paths, options=options, origin=origin, directive=directive)
             self._job = job
 
         # After the slot claim and the busy check, so the record is about a
@@ -451,9 +427,9 @@ class ImportJobRegistry:
                 subject=_subject(paths),
             )
             own.begin()
-            history.begin(own, ours=True)
+            job.history.begin(own, ours=True)
         else:
-            history.begin(run, ours=False)
+            job.history.begin(run, ours=False)
 
         try:
             runner.run(
@@ -478,9 +454,45 @@ class ImportJobRegistry:
                 # today, but keep the invariant explicit).
                 if self._job is job:
                     self._job = None
-            history.close("failed", error=str(exc) or exc.__class__.__name__)
+            job.history.close("failed", error=str(exc) or exc.__class__.__name__)
             raise
         return job.id
+
+    def _new_job(
+        self,
+        paths: list[str],
+        *,
+        options: ImportOptions | None,
+        origin: ImportOrigin,
+        directive: BankApplyDirective | None,
+    ) -> ImportJob:
+        """The job of an accepted start, wired to its history. Records nothing yet."""
+        history = JobHistory(
+            as_is=directive is not None and directive.action in ("asis", "astracks"),
+            # The opposite of the session's own ``unattended``, which decides
+            # whether it parks or banks. Not ``origin``: "inbox" is also the
+            # Review page's start of a folder by hand.
+            attended=directive is None
+            and (options is None or not (options.unattended or options.sweep)),
+        )
+        job = ImportJob(
+            id=uuid.uuid4().hex,
+            bridge=ImportBridge(
+                # ``job`` is the one being built: no outcome can come before
+                # ``runner.run`` in :meth:`start`.
+                on_outcome=lambda outcome: self._record_outcome(job, outcome),
+                on_known_skip=history.known_skip,
+                on_source_failure=history.source_failed,
+                on_failed_request=history.failed_request,
+            ),
+            origin=origin,
+            path=paths[0] if len(paths) == 1 else None,
+            sources=tuple(paths),
+            sweep=SweepStatus() if origin == "sweep" else None,
+            directive_astracks=directive is not None and directive.action == "astracks",
+            history=history,
+        )
+        return job
 
     # ----- the activity history -----
     #

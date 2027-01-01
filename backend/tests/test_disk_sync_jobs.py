@@ -242,7 +242,7 @@ def _raises_on_exit(handle: LibraryHandle) -> Iterator[None]:
     raise RuntimeError("exit failed")
 
 
-def test_a_worker_thread_that_does_not_start_leaves_the_run_to_the_caller(
+def test_a_worker_thread_that_does_not_start_leaves_no_run(
     edit_lib: Library, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def refuse(self: threading.Thread) -> None:
@@ -250,14 +250,13 @@ def test_a_worker_thread_that_does_not_start_leaves_the_run_to_the_caller(
 
     monkeypatch.setattr(threading.Thread, "start", refuse)
     reg = _started()
+    handle, run = make_test_handle(edit_lib, beets_dir_for(tmp_path)), _pending_run()
 
     with pytest.raises(RuntimeError, match="can't start new thread"):
-        runner.start_backfill(
-            reg, make_test_handle(edit_lib, beets_dir_for(tmp_path)), run=_pending_run()
-        )
+        runner.start_backfill(reg, handle, run=run)
 
     assert "can't start new thread" in (reg.state().error or "")
-    assert run_count() == 0  # the route writes it, off the event loop
+    assert run_count() == 0
 
 
 def test_the_worker_thread_gets_the_run(

@@ -72,11 +72,12 @@ class Figures(NamedTuple):
 def run_page(conn: sqlite3.Connection, *, offset: int, limit: int, problems_only: bool) -> RunPage:
     """Runs newest first.
 
-    ``problems_only``: those with a problem, failed as a whole, or cut off by a
-    restart, which may have left work half done without one line saying so.
+    ``problems_only``: those with a problem, failed as a whole, cut off by a
+    restart, which may have left work half done without one line saying so, or
+    past the limit of what they may list: a failure there has no line.
     """
     where = (
-        " WHERE outcome IN ('failed', 'interrupted')"
+        " WHERE outcome IN ('failed', 'interrupted') OR unlisted > 0"
         f" OR EXISTS (SELECT 1 FROM item WHERE run_id = run.id AND {_PROBLEM})"
         if problems_only
         else ""

@@ -28,6 +28,7 @@ from app.artwork.toggle import ArtistArtWriteToggle
 from app.beets.library import LibraryHandle
 from app.config import settings
 from app.jobs.base import SingleSlotRegistry
+from app.library_busy import library_job_active
 from app.main import app as real_app
 from app.models.artist_art import ArtistArtOutcome
 from tests._activity_rows import run_count, the_run
@@ -97,6 +98,7 @@ class _Spawned:
     """The server's event loop, and the worker a start route spawned from it."""
 
     def __init__(self) -> None:
+        self.reg: SingleSlotRegistry[Any] | None = None  # Any: each job type has its own state
         self.loop: asyncio.AbstractEventLoop | None = None
         self.ended = threading.Event()
 
@@ -118,6 +120,7 @@ def spawned(monkeypatch: pytest.MonkeyPatch) -> _Spawned:
             finally:
                 seen.ended.set()
 
+        seen.reg = reg
         seen.loop = asyncio.get_running_loop()
         spawn(reg, work, name=name)
 
@@ -192,26 +195,24 @@ def test_the_run_is_open_before_the_job_does_anything(
 
 
 @every_start
-def test_a_worker_that_cannot_start_is_a_failed_run_written_off_the_event_loop(
-    start: _Start,
-    starts: TestClient,
-    spawned: _Spawned,
-    writes: list[asyncio.AbstractEventLoop | None],
-    monkeypatch: pytest.MonkeyPatch,
+def test_a_worker_that_cannot_start_leaves_no_run_and_frees_the_slot(
+    start: _Start, starts: TestClient, spawned: _Spawned, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Nothing ran. The answer and the job's own status already say why."""
     _refuse_threads(monkeypatch)
 
     answer = starts.post(start.path, json=start.body)
 
     assert (answer.status_code, answer.text) == (500, "Internal Server Error")
-    run = the_run()
-    assert (run.kind, run.subject, run.outcome) == (start.kind, start.subject, "failed")
-    assert run.error is not None
-    assert run.error.startswith("could not start the musicdrop-")
-    assert run.error.endswith(" worker: can't start new thread")
-    assert spawned.loop is not None
-    assert writes
-    assert spawned.loop not in writes
+    assert run_count() == 0
+    assert not library_job_active()
+    assert spawned.reg is not None
+    job = spawned.reg._job
+    assert job is not None
+    assert job.phase == "failed"
+    assert job.error is not None
+    assert job.error.startswith("could not start the musicdrop-")
+    assert job.error.endswith(" worker: can't start new thread")
 
 
 @pytest.mark.parametrize("start", _STARTS[:-1], ids=lambda s: s.path)

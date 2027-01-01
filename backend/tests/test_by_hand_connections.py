@@ -40,7 +40,7 @@ class _Action(NamedTuple):
 
 
 _SOULSEEK: Final = _Action("POST", "/api/find/soulseek", {"q": "fake-words"})
-_YOUTUBE: Final = _Action("GET", "/api/find/youtube-music?q=fake-words")
+_YOUTUBE: Final = _Action("POST", "/api/find/youtube-music", {"q": "fake-words"})
 _SEND: Final = _Action("POST", "/api/yubal/jobs", {"url": "https://fake-host.lan/fake-words"})
 _TESTS: Final = [_Action("POST", f"/api/{name}/test") for name in ("plex", "slskd", "yubal")]
 _ACTIONS: Final = [_SOULSEEK, _YOUTUBE, _SEND, *_TESTS]
@@ -213,7 +213,7 @@ def test_a_service_that_is_not_set_up_writes_nothing(
     [
         _SOULSEEK._replace(body={"q": " "}),
         _SEND._replace(body={"url": ""}),
-        _YOUTUBE._replace(path="/api/find/youtube-music?q="),
+        _YOUTUBE._replace(body={"q": ""}),
     ],
     ids=lambda a: a.path,
 )

@@ -127,10 +127,11 @@ def _added(handle: LibraryHandle, items: Iterable[ItemRow]) -> dict[int, float]:
         return {}
     try:
         return albums_added_at(handle, album_ids)
-    except Exception:
+    except Exception as exc:
         # Deliberately broad: the library only adds links, so no failure of it (a
-        # locked, missing or damaged database) may cost the history.
-        logger.warning("Activity: the album links could not be checked", exc_info=True)
+        # locked, missing or damaged database) may cost the history. One line and no
+        # traceback: an open page asks again every few seconds.
+        logger.warning("Activity: the album links could not be checked (%r)", exc)
         return {}
 
 
