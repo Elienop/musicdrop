@@ -13,6 +13,7 @@ from typing import Annotated, Final
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.concurrency import run_in_threadpool
 
+from app.activity import masking
 from app.config import PLEX_STORE, settings, store_dir
 from app.models.errors import ErrorDetail
 from app.models.plex import (
@@ -81,6 +82,7 @@ async def put_plex_settings(
         library_path=body.library_path,
         library_section=body.library_section,
     )
+    await run_in_threadpool(masking.refresh)
     return _to_settings(config)
 
 

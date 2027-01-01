@@ -543,6 +543,34 @@ def activity_store_in_tmp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> It
     close_connections()
 
 
+@pytest.fixture(autouse=True)
+def reset_masking() -> Iterator[None]:
+    """Forget the credentials the masker learned around every test.
+
+    Module-global, and a save or a lifespan fills it: one test's fake token
+    would be blanked out of the next test's text.
+    """
+    from app.activity import masking
+
+    masking.reset()
+    yield
+    masking.reset()
+
+
+@pytest.fixture
+def beets_dir_in_tmp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Point ``settings.beets_dir`` at this test's own tmp dir, without creating it.
+
+    For a test that stores a password without the ``client`` fixture: the save
+    refreshes the masker, which reads the saved Plex, slskd and yubal settings,
+    and the suite's ``beets_dir`` is the cwd-relative default. Without this it
+    would read the dev checkout's own.
+    """
+    beets_dir = tmp_path / "beets"
+    monkeypatch.setattr(settings, "beets_dir", str(beets_dir))
+    return beets_dir
+
+
 @pytest.fixture
 def inbox_bank_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Point the bank the inbox routes ask at this test's own tmp dir.

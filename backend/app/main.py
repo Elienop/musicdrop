@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app import library_busy
+from app.activity import masking
 from app.api.acquisition import router as acquisition_router
 from app.api.albums import router as albums_router
 from app.api.artists import router as artists_router
@@ -254,6 +255,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             exc,
         )
         raise
+
+    # The first moment beets' config, one of the sources, can be read.
+    masking.refresh()
 
     # Before ANYTHING is attached or started: refuse to come up on a refused
     # store layout (see app/beets/store_layout.py for the table). Here as well as

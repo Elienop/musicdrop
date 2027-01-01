@@ -15,6 +15,7 @@ from typing import Annotated, Final
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.concurrency import run_in_threadpool
 
+from app.activity import masking
 from app.config import YUBAL_STORE, settings, store_dir
 from app.models.errors import ErrorDetail
 from app.models.yubal import (
@@ -67,6 +68,7 @@ async def put_yubal_settings(
     store: Annotated[YubalConfigStore, Depends(get_yubal_store)],
 ) -> YubalSettings:
     config = await run_in_threadpool(store.update, base_url=body.base_url)
+    await run_in_threadpool(masking.refresh)
     return _to_settings(config)
 
 

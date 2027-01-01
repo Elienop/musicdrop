@@ -14,6 +14,7 @@ from typing import Any
 
 import httpx
 
+from app.activity import masking
 from app.artwork.download import download_image
 from app.artwork.normalize import normalize_artist_name
 from app.artwork.source import ArtistImageSourceBase, ResolvedImage, TransientSourceError
@@ -96,6 +97,7 @@ class SpotifyArtistImageSource(ArtistImageSourceBase):
             raise TransientSourceError("Spotify token response missing access_token")
         expires_in = payload.get("expires_in") if isinstance(payload, dict) else None
         ttl = float(expires_in) if isinstance(expires_in, (int, float)) else 3600.0
+        masking.note(token)
         self._token = token
         self._token_expiry = now + ttl - _TOKEN_SKEW
         return token

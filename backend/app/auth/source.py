@@ -42,6 +42,7 @@ import stat
 from pathlib import Path
 from typing import Final, Literal
 
+from app.activity import masking
 from app.config import settings
 from app.playlists.atomic import write_atomic_text
 
@@ -254,3 +255,4 @@ def write_password_hash(stored: str) -> None:
     from.
     """
     write_atomic_text(live_password_hash_path(), stored + "\n", mode=PASSWORD_FILE_MODE)
+    masking.refresh()

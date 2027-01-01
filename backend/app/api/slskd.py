@@ -35,6 +35,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 
 from app.acquisition.inbox import coalesce_album_root, contain
+from app.activity import masking
 from app.api.acquisition import inbox_read
 from app.config import SLSKD_STORE, settings, store_dir
 from app.models.errors import ErrorDetail
@@ -108,6 +109,7 @@ async def put_slskd_settings(
         webhook_secret=body.webhook_secret,
         auto_import=body.auto_import,
     )
+    await run_in_threadpool(masking.refresh)
     return await _to_settings(config, request)
 
 
