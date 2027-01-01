@@ -4,22 +4,29 @@ A job asks :func:`get_recorder` for a run, hands the :class:`RunHandle` to its
 worker, and reports each outcome as it happens. Any thread may use a handle:
 every statement runs under the store's one lock.
 
-The first write that fails ends the history for the process, with one warning.
-Every handle then does nothing, so a full disk costs a job neither an error nor
-a retry per item, and :attr:`Recorder.available` tells the page.
+Nothing here raises into a job (:func:`_never_raises`), and two kinds of failure
+are kept apart:
+
+- A write that fails ends the history for the process, with one warning. Every
+  handle then does nothing, so a full disk costs a job neither an error nor a
+  retry per item, and :attr:`Recorder.available` tells the page.
+- Anything else, a wrong argument or a bug here, drops that one call and the
+  history carries on. The first one is logged.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import operator
 import sqlite3
 import threading
 from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from functools import wraps
 from pathlib import Path
-from typing import Final, Literal, Protocol, TypeVar
+from typing import Final, Literal, ParamSpec, Protocol, TypeVar
 
 from app.activity import store
 from app.activity.masking import mask
@@ -54,16 +61,63 @@ MAX_TEXT_LENGTH: Final = 500
 _EPOCH: Final = datetime(1970, 1, 1, tzinfo=UTC)
 _MICROSECOND: Final = timedelta(microseconds=1)
 
-#: What a write can raise. ``OverflowError`` is the binding's own, for an integer
-#: past 64 bits, and is no ``sqlite3.Error``.
-_WRITE_FAILED: Final = (sqlite3.Error, OSError, OverflowError)
+#: What a write that reached the disk can raise. Not ``OverflowError``, the
+#: binding's own for an integer past 64 bits: that is a wrong argument, and drops
+#: one call.
+_WRITE_FAILED: Final = (sqlite3.Error, OSError)
 
+_P = ParamSpec("_P")
 _T = TypeVar("_T")
 _Row = dict[str, str | int | None]
 
+#: Whether a dropped call was logged. Changed under its own lock: the warning can
+#: come from inside :func:`reset_recorder`, which holds the other one.
+_drop_logged = False
+_drop_lock = threading.Lock()
+
+
+def _never_raises(dropped: _T) -> Callable[[Callable[_P, _T]], Callable[_P, _T]]:
+    """Put on every public method: an exception drops the call, which returns ``dropped``."""
+
+    def guard(method: Callable[_P, _T]) -> Callable[_P, _T]:
+        @wraps(method)
+        def guarded(*args: _P.args, **kwargs: _P.kwargs) -> _T:
+            try:
+                return method(*args, **kwargs)
+            except Exception as exc:
+                _log_dropped(method.__name__, exc)
+                return dropped
+
+        return guarded
+
+    return guard
+
+
+def _log_dropped(method: str, exc: Exception) -> None:
+    """One warning per process. The type only: the text can quote a credential."""
+    global _drop_logged
+    with _drop_lock:
+        if _drop_logged:
+            return
+        _drop_logged = True
+    operator_logger.warning(
+        "the activity history dropped a call to %s (%s), so an entry may be missing or a"
+        " finished job may read as running. This is a bug in MusicDrop; later ones are not logged.",
+        method,
+        type(exc).__name__,
+    )
+
 
 class RunHandle(Protocol):
-    """One run, as the job doing the work sees it. No method raises or retries."""
+    """One run, as the job doing the work sees it.
+
+    No method raises, whatever it is given: a call with a wrong argument records
+    nothing. So pass ``str(exc)``, not ``exc``; a dropped ``close`` leaves the run
+    reading as running until the next boot.
+
+    A run the app restarts under is closed as interrupted. It keeps the counts
+    of its items and loses its :meth:`count` totals, which are only in memory.
+    """
 
     def item(
         self,
@@ -77,7 +131,14 @@ class RunHandle(Protocol):
         album_id: int | None = None,
         item_id: int | None = None,
     ) -> None:
-        """Record what happened to one thing. The same ``key`` again replaces it WHOLE."""
+        """Record what happened to one thing.
+
+        The same ``key`` again replaces the WHOLE row, so pass everything each
+        time: leaving out ``album_id`` clears the link to the album.
+
+        Past :data:`MAX_ITEMS_PER_RUN` a new key is counted but not listed, and
+        one reported twice counts twice.
+        """
 
     def connection(self, service: str, detail: str) -> None:
         """Record that ``service`` did not answer: one row per service, counting."""
@@ -90,6 +151,7 @@ class RunHandle(Protocol):
 
 
 class _NullRun:
+    @_never_raises(None)
     def item(
         self,
         key: str,
@@ -104,12 +166,15 @@ class _NullRun:
     ) -> None:
         return
 
+    @_never_raises(None)
     def connection(self, service: str, detail: str) -> None:
         return
 
+    @_never_raises(None)
     def count(self, name: str, n: int = 1) -> None:
         return
 
+    @_never_raises(None)
     def close(self, outcome: RunOutcome, *, error: str | None = None) -> None:
         return
 
@@ -127,6 +192,7 @@ class _Run:
         self._listed = 0
         self._tallies: Counter[str] = Counter()
 
+    @_never_raises(None)
     def item(
         self,
         key: str,
@@ -143,13 +209,13 @@ class _Run:
             "run_id": self._id,
             "key": _key(key),
             "at": _micros(datetime.now(UTC)),
-            "kind": kind,
+            "kind": _text(kind),
             "label": _text(label),
-            "result": result,
+            "result": _text(result),
             "status": _text(status),
             "detail": None if detail is None else _text(detail),
-            "album_id": album_id,
-            "item_id": item_id,
+            "album_id": None if album_id is None else operator.index(album_id),
+            "item_id": None if item_id is None else operator.index(item_id),
             "last_at": None,
         }
         self._recorder._use(
@@ -162,6 +228,7 @@ class _Run:
             )
         )
 
+    @_never_raises(None)
     def connection(self, service: str, detail: str) -> None:
         now = _micros(datetime.now(UTC))
         row: _Row = {
@@ -186,19 +253,21 @@ class _Run:
             )
         )
 
+    @_never_raises(None)
     def count(self, name: str, n: int = 1) -> None:
-        tally = _text(name)
+        tally, more = _text(name), operator.index(n)
         with store._LOCK:
-            self._tallies[tally] += n
+            self._tallies[tally] += more
 
+    @_never_raises(None)
     def close(self, outcome: RunOutcome, *, error: str | None = None) -> None:
-        reason = None if error is None else _text(error)
+        ended, reason = _text(outcome), None if error is None else _text(error)
 
         def write(conn: sqlite3.Connection) -> bool:
             if not _is_open(conn, self._id):
                 return False
             now = _micros(datetime.now(UTC))
-            _close(conn, self._id, outcome, finished_at=now, error=reason, tallies=self._tallies)
+            _close(conn, self._id, ended, finished_at=now, error=reason, tallies=self._tallies)
             return True
 
         if self._recorder._use(write):
@@ -236,9 +305,10 @@ class Recorder:
     def available(self) -> bool:
         return self._conn is not None
 
+    @_never_raises(NULL_RUN)
     def open_run(self, kind: RunKind, *, trigger: Trigger, subject: str) -> RunHandle:
         """Start a run. The caller must ``close`` it on every way out."""
-        stored_subject = _text(subject)
+        row = (_text(kind), _text(trigger), _text(subject))
 
         def write(conn: sqlite3.Connection) -> int:
             (newest,) = conn.execute("SELECT ifnull(max(id), 0) FROM run").fetchone()
@@ -247,13 +317,14 @@ class Recorder:
             self._last_run_id = max(self._last_run_id, newest) + 1
             conn.execute(
                 "INSERT INTO run (id, kind, trigger, subject, started_at) VALUES (?, ?, ?, ?, ?)",
-                (self._last_run_id, kind, trigger, stored_subject, _micros(datetime.now(UTC))),
+                (self._last_run_id, *row, _micros(datetime.now(UTC))),
             )
             return self._last_run_id
 
         run_id = self._use(write)
         return NULL_RUN if run_id is None else _Run(self, run_id)
 
+    @_never_raises(0)
     def close_interrupted(self) -> int:
         """Close every run still open, and return how many. For boot, before any job."""
 
@@ -270,6 +341,7 @@ class Recorder:
 
         return self._use(write) or 0
 
+    @_never_raises(None)
     def prune(self, *, now: datetime | None = None) -> None:
         """Delete the runs past the age limit, then the oldest past the size limit."""
 
@@ -293,6 +365,7 @@ class Recorder:
 
         self._use(write)
 
+    @_never_raises(None)
     def stop(self) -> None:
         """Record nothing more, without a warning."""
         with store._LOCK:
@@ -328,7 +401,7 @@ def _is_open(conn: sqlite3.Connection, run_id: int) -> bool:
 def _close(
     conn: sqlite3.Connection,
     run_id: int,
-    outcome: RunOutcome,
+    outcome: str,
     *,
     finished_at: int,
     error: str | None = None,
@@ -347,7 +420,11 @@ def _close(
 
 
 def _text(value: str) -> str:
-    """``value`` as it is stored. In this order: the masker knows whole values only."""
+    """``value`` as it is stored. In this order: the masker knows whole values only.
+
+    Raises on anything but a ``str``, which is why the fixed words go through it
+    too: SQLite refuses other types with an error that looks like a failed write.
+    """
     return _storable(mask(value), "replace")[:MAX_TEXT_LENGTH]
 
 
@@ -384,8 +461,10 @@ def get_recorder() -> Recorder:
 
 def reset_recorder() -> None:
     """Drop the recorder: its handles go quiet and the next call builds a new one."""
-    global _recorder
+    global _recorder, _drop_logged
     with _recorder_lock:
         if _recorder is not None:
             _recorder.stop()
         _recorder = None
+    with _drop_lock:
+        _drop_logged = False

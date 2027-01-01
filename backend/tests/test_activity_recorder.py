@@ -9,6 +9,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
@@ -432,12 +433,205 @@ def test_a_disk_that_fills_mid_run_keeps_what_was_written(
     assert 0 < kept < 200
 
 
-def test_an_id_too_large_for_sqlite_does_not_raise(caplog: pytest.LogCaptureFixture) -> None:
-    """The binding raises ``OverflowError`` here, which is no ``sqlite3.Error``."""
+def test_an_id_too_large_for_sqlite_drops_that_call_only(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The binding raises ``OverflowError`` here: a wrong argument, not a failed write."""
     run = _open()
     run.item("album:1", kind="album", label="A", result="ok", status="x", album_id=2**63)
+    _album(run, "album:2")
 
+    (warning,) = _warnings(caplog)
+    assert "dropped a call to item (OverflowError)" in warning
+    assert get_recorder().available
+    assert _sql("SELECT key FROM item") == [("album:2",)]
+
+
+#: Not known to the masker, as a token inside a stray exception would not be.
+_STRAY_TOKEN = "fake-stray-token"
+
+_ITEM = {"kind": "album", "label": "A", "result": "ok", "status": "imported"}
+
+
+def _item_with(run: RunHandle, **bad: Any) -> None:  # Any: a wrong type is the point
+    fields: dict[str, Any] = {**_ITEM, **bad}  # Any: the same
+    run.item("album:2", **fields)
+
+
+#: One call per argument: the public method it is on, and the call given a bad value.
+_BAD_CALLS: list[tuple[str, Callable[[RunHandle, Any], object]]] = [  # Any: the same
+    ("item", lambda run, bad: run.item(bad, kind="album", label="A", result="ok", status="x")),
+    ("item", lambda run, bad: _item_with(run, kind=bad)),
+    ("item", lambda run, bad: _item_with(run, label=bad)),
+    ("item", lambda run, bad: _item_with(run, result=bad)),
+    ("item", lambda run, bad: _item_with(run, status=bad)),
+    ("item", lambda run, bad: _item_with(run, detail=bad)),
+    ("item", lambda run, bad: _item_with(run, album_id=bad)),
+    ("item", lambda run, bad: _item_with(run, item_id=bad)),
+    ("item", lambda run, bad: _item_with(run, no_such_field=bad)),
+    ("connection", lambda run, bad: run.connection(bad, "timed out")),
+    ("connection", lambda run, bad: run.connection("LRCLib", bad)),
+    ("count", lambda run, bad: run.count(bad)),
+    ("count", lambda run, bad: run.count("skipped", bad)),
+    ("close", lambda run, bad: run.close(bad)),
+    ("close", lambda run, bad: run.close("failed", error=bad)),
+    ("open_run", lambda _run, bad: get_recorder().open_run(bad, trigger="manual", subject="S")),
+    ("open_run", lambda _run, bad: get_recorder().open_run("import", trigger=bad, subject="S")),
+    ("open_run", lambda _run, bad: _open(bad)),
+    ("prune", lambda _run, bad: get_recorder().prune(now=bad)),
+]
+
+
+def _all_rows() -> list[list[tuple[object, ...]]]:
+    return [_sql("SELECT * FROM run ORDER BY id"), _sql("SELECT * FROM item ORDER BY id")]
+
+
+def _assert_still_recording(run: RunHandle) -> None:
+    """A following correct call to every method is stored: the history is not off."""
+    assert get_recorder().available
+    _album(run, "album:9")
+    run.connection("Genius", "timed out")
+    run.count("skipped")
+    run.close("done")
+    assert _counts() == {"imported": 2, "connection_failed": 1, "skipped": 1}
+    assert _sql("SELECT outcome FROM run WHERE id = 1") == [("done",)]
+    _open("After")
+    assert _sql("SELECT subject FROM run ORDER BY id DESC LIMIT 1") == [("After",)]
+
+
+@pytest.mark.parametrize("masker_knows_a_secret", [False, True])
+@pytest.mark.parametrize(
+    "bad", [ValueError(f"url?token={_STRAY_TOKEN}"), Path(f"/{_STRAY_TOKEN}"), 1.5, b"x"], ids=repr
+)
+@pytest.mark.parametrize(("method", "call"), _BAD_CALLS)
+def test_a_wrong_argument_drops_only_that_call(
+    method: str,
+    call: Callable[[RunHandle, Any], object],  # Any: a wrong type is the point
+    bad: object,
+    masker_knows_a_secret: bool,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    if masker_knows_a_secret:  # with none, the masker hands any object back untouched
+        masking.note("fake-known-secret")
+    run = _open()
+    _album(run, "album:1")
+    before = _all_rows()
+
+    returned = call(run, bad)
+
+    assert returned is (NULL_RUN if method == "open_run" else None)
+    assert _all_rows() == before
+    (record,) = [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert record.name == "uvicorn.error"
+    assert method in record.getMessage().split()
+    assert "Error" in record.getMessage()
+    assert _STRAY_TOKEN not in logging.Formatter().format(record)
+    assert _STRAY_TOKEN not in repr(record.__dict__)
+    _assert_still_recording(run)
+
+
+@pytest.mark.parametrize("field", ["kind", "label", "result", "status"])
+def test_none_for_a_required_field_drops_the_call(field: str) -> None:
+    run = _open()
+    _album(run, "album:1")
+    before = _all_rows()
+
+    _item_with(run, **{field: None})
+
+    assert _all_rows() == before
+    _assert_still_recording(run)
+
+
+def test_closing_with_no_outcome_drops_the_call() -> None:
+    """Stored as it is, None would leave a run both finished and running."""
+    run = _open()
+    outcome: Any = None  # Any: a wrong type is the point
+    run.close(outcome)
+
+    assert _sql("SELECT finished_at FROM run") == [(None,)]
+
+
+def test_an_id_that_is_text_drops_the_call() -> None:
+    """SQLite would take it, and store text in an integer column."""
+    run = _open()
+    _item_with(run, album_id="seven")
+
+    assert _sql("SELECT * FROM item") == []
+    assert get_recorder().available
+
+
+@pytest.mark.parametrize(
+    ("method", "call", "breaks"),
+    [
+        ("item", lambda run: _album(run, "album:2"), "_is_open"),
+        ("connection", lambda run: run.connection("LRCLib", "x"), "_is_open"),
+        ("close", lambda run: run.close("failed"), "_close"),
+        ("open_run", lambda _run: _open(), "_micros"),
+        ("close_interrupted", lambda _run: get_recorder().close_interrupted(), "_close"),
+        ("prune", lambda _run: get_recorder().prune(), "_micros"),
+    ],
+)
+def test_a_bug_inside_the_write_drops_only_that_call(
+    method: str,
+    call: Callable[[RunHandle], object],
+    breaks: str,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    run = _open()
+    _album(run, "album:1")
+    before = _all_rows()
+    raised: list[bool] = []
+
+    def broken(*_args: object, **_kwargs: object) -> None:
+        raised.append(store._LOCK.locked())
+        raise ValueError(_STRAY_TOKEN)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(recorder, breaks, broken)
+        returned = call(run)
+
+    assert raised == [True]  # the control: it failed inside the write, under the lock
+    assert returned == {"open_run": NULL_RUN, "close_interrupted": 0}.get(method)
+    assert _all_rows() == before
+    (record,) = [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert method in record.getMessage().split()
+    assert "ValueError" in record.getMessage()
+    # Formatted whole: a traceback would quote the exception's text too.
+    assert _STRAY_TOKEN not in logging.Formatter().format(record)
+    _assert_still_recording(run)
+
+
+def test_dropped_calls_warn_once_and_a_write_failure_still_warns(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    run, other = _open(), _open()
+    for _method, call in _BAD_CALLS:
+        call(run, ValueError("bad"))
+        call(other, ValueError("bad"))
     assert len(_warnings(caplog)) == 1
+
+    store.close_connections()
+    _album(run, "album:1")
+
+    (_dropped, failed) = _warnings(caplog)
+    assert "could not be written" in failed
+    assert not get_recorder().available
+
+
+def test_the_null_run_takes_anything() -> None:
+    for method, call in _BAD_CALLS:
+        if method in ("item", "connection", "count", "close"):
+            call(NULL_RUN, ValueError("bad"))
+
+
+@pytest.mark.parametrize("handle", [recorder._Run, recorder._NullRun, Recorder])
+def test_no_public_method_is_without_its_guard(handle: type) -> None:
+    """For the method added later: the guard has to be written on each one."""
+    public = {n: f for n, f in vars(handle).items() if callable(f) and not n.startswith("_")}
+
+    assert {"item", "connection", "count", "close"} <= set(public) or "open_run" in public
+    assert [n for n, f in public.items() if not hasattr(f, "__wrapped__")] == []
 
 
 def test_two_threads_failing_at_once_warn_once(caplog: pytest.LogCaptureFixture) -> None:
