@@ -211,8 +211,10 @@ class ImportBridge:
     The callbacks tell the owner what happened AS it happens, on the worker
     thread, with no consumer having to read: ``on_outcome`` after each outcome is
     queued, ``on_known_skip`` for each folder skipped as already imported, and
-    ``on_source_failure(source, error)`` when a metadata source did not answer.
-    They must be quick and must not raise. None (a Trash restore) = nobody asked.
+    ``on_source_failure(source, reason)`` when a metadata source did not answer.
+    That last one runs on whichever thread beets logged the failure from, which
+    is often one of its lookup pool's. They must be quick and must not raise.
+    None (a Trash restore) = nobody asked.
     """
 
     def __init__(

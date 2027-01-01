@@ -1,8 +1,9 @@
 """What the import is told when a metadata source does not answer.
 
-beets swallows the error and logs it, so these drive the INSTALLED beets with a
-source that raises: a release that rewords the line fails here, rather than
-leaving the history to say "no match" while a source was down.
+beets swallows the error and logs it, in one of two lines, so these drive the
+INSTALLED beets: its own sources with every request failing, and a made-up source
+that raises. A release that rewords a line fails here, rather than leaving the
+history to say "no match" while a source was down.
 """
 
 from __future__ import annotations
@@ -13,10 +14,13 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 import pytest
+import requests
 from beets import logging as beets_logging
 from beets import metadata_plugins
 from beets.autotag import AlbumInfo, TrackInfo
 from beets.library import Item
+from beetsplug.deezer import DeezerPlugin
+from beetsplug.musicbrainz import MusicBrainzPlugin
 
 from app.activity import store
 from app.beets import metadata_failures
@@ -56,14 +60,83 @@ class DownPlugin(metadata_plugins.MetadataSourcePlugin):
 @pytest.fixture
 def down_source(monkeypatch: pytest.MonkeyPatch) -> DownPlugin:
     plugin = DownPlugin()
-    # Cached like the original, whose cache MusicDrop clears when it opens beets.
-    found = functools.cache(lambda: [plugin])
-    monkeypatch.setattr(metadata_plugins, "find_metadata_source_plugins", found)
+    _use(monkeypatch, plugin)
     return plugin
+
+
+#: What an HTTP client's own error text can hold, and the history must not.
+_ADDRESS = "https://fake-user:fake-password@example.invalid/ws/2/release?token=fake-token"
+
+
+@pytest.fixture
+def dead_http(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every request fails before it leaves the machine, as with no network."""
+
+    def send(*_args: object, **_kwargs: object) -> requests.Response:
+        raise requests.exceptions.ConnectionError(f"cannot reach {_ADDRESS}")
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
+
+
+@pytest.fixture
+def busy_http(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every request is answered 503."""
+
+    def send(
+        _adapter: object, request: requests.PreparedRequest, **_kwargs: object
+    ) -> requests.Response:
+        response = requests.Response()
+        response.status_code = 503
+        response.url = _ADDRESS
+        response.request = request
+        return response
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send)
+
+
+def _use(monkeypatch: pytest.MonkeyPatch, *plugins: metadata_plugins.MetadataSourcePlugin) -> None:
+    # Cached like the original, whose cache MusicDrop clears when it opens beets.
+    found = functools.cache(lambda: list(plugins))
+    monkeypatch.setattr(metadata_plugins, "find_metadata_source_plugins", found)
 
 
 def _search() -> None:
     list(metadata_plugins.candidates([], "Artist", "Album", False))
+
+
+_MBID = "6b0a2b3c-0000-4000-8000-000000000000"
+
+
+@pytest.mark.usefixtures("dead_http")
+def test_a_failed_name_search_is_reported_for_each_of_beets_own_sources(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """beets logs these from a pool thread, not from the one that asked."""
+    _use(monkeypatch, MusicBrainzPlugin(), DeezerPlugin())
+    told: list[tuple[str, str]] = []
+
+    with metadata_failures.watching(lambda source, reason: told.append((source, reason))):
+        _search()
+
+    assert sorted(told) == [("Deezer", "ConnectionError"), ("MusicBrainz", "ConnectionError")]
+
+
+@pytest.mark.parametrize("lookup", ["name", "id"])
+@pytest.mark.usefixtures("busy_http")
+def test_a_source_that_answers_an_error_is_reported_by_its_status(
+    lookup: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same reason from both of beets' lines."""
+    _use(monkeypatch, MusicBrainzPlugin())
+    told: list[tuple[str, str]] = []
+
+    with metadata_failures.watching(lambda source, reason: told.append((source, reason))):
+        if lookup == "name":
+            _search()
+        else:
+            list(metadata_plugins.albums_for_ids([_MBID]))
+
+    assert told == [("MusicBrainz", "HTTP 503")]
 
 
 def _handlers() -> list[beets_logging.Handler]:
@@ -79,36 +152,41 @@ def test_a_raising_metadata_plugin_is_reported_by_source() -> None:
         list(metadata_plugins.albums_for_ids(["an-id"]))
 
     assert told == [
-        ("Down", "name or service not known"),
-        ("Down", "read timed out\nafter 10 s"),
+        ("Down", "ConnectionError"),
+        ("Down", "TimeoutError"),
     ]
 
 
 @pytest.mark.usefixtures("down_source")
-def test_another_threads_record_is_ignored() -> None:
-    """A review page searches on its own thread, through the same logger."""
+def test_a_failure_on_any_thread_is_reported() -> None:
+    """The cost of hearing the pool threads: a review page's search counts too."""
     told: list[str] = []
 
-    with metadata_failures.watching(lambda source, _error: told.append(source)):
+    with metadata_failures.watching(lambda source, _reason: told.append(source)):
         other = threading.Thread(target=_search)
         other.start()
         other.join(timeout=10)
         assert not other.is_alive()
-        assert told == []
-        _search()  # the control: the same line, on the thread that watches
 
     assert told == ["Down"]
 
 
-def test_other_lines_on_the_logger_are_not_failures() -> None:
+def test_other_lines_on_the_logger_are_not_failures(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     told: list[str] = []
     log = beets_logging.getLogger("beets")
 
     with metadata_failures.watching(lambda source, _error: told.append(source)):
         log.error("state file could not be written: {}", "Error in 'Down.candidates': x")
-        log.warning("Error in '{}.{}': {}", "Down", "candidates", "only a warning")
+        log.warning("Error in '{}.{}': {}", "Down", "candidates", OSError("only a warning"))
+        log.error(OSError("logged as it is, with no message around it"))
+        beets_logging.getLogger("beets.deezer").error("Error fetching data from {}: {}", "x", "y")
+        assert told == []
+        log.error("Error in '{}.{}': {}", "Down", "candidates", OSError("the control"))
 
-    assert told == []
+    assert told == ["Down"]
+    assert capsys.readouterr().err == ""  # passed over, not failed on
 
 
 @pytest.mark.usefixtures("down_source")
@@ -163,10 +241,29 @@ def test_no_match_after_a_source_failure_says_so(
     _wait_until_done(registry, job_id)
     assert _items() == [
         ("album:0", "Artist · 1 First", "attention", "no_match", None, 1),
-        ("conn:Down", "Down", "failed", "connection_failed", "name or service not known", 1),
+        ("conn:Down", "Down", "failed", "connection_failed", "ConnectionError", 1),
         ("album:1", "Artist · 2 Second", "attention", "no_match_source_down", None, 1),
         # Once a source has failed, any later no-match may be its doing.
         ("album:2", "Artist · 3 Third", "attention", "no_match_source_down", None, 1),
+    ]
+
+
+@pytest.mark.usefixtures("dead_http")
+def test_an_import_with_musicbrainz_down_says_so(
+    beets_library: LibraryHandle, tmp_path: Path
+) -> None:
+    """The ordinary outage, whole: beets' own MusicBrainz, loaded as the app loads it."""
+    source = tmp_path / "incoming"
+    for album in ("1 First", "2 Second"):
+        _tagged_flac(source / album / "01.flac", artist="Artist", album=album, title="T", track=1)
+    registry = ImportJobRegistry(runner=BeetsImportRunner(beets_library.lib))
+
+    _wait_until_done(registry, registry.start(str(source), options=ImportOptions(unattended=True)))
+
+    assert _items() == [
+        ("conn:MusicBrainz", "MusicBrainz", "failed", "connection_failed", "ConnectionError", 2),
+        ("album:0", "Artist · 1 First", "attention", "no_match_source_down", None, 1),
+        ("album:1", "Artist · 2 Second", "attention", "no_match_source_down", None, 1),
     ]
 
 
@@ -182,7 +279,7 @@ def test_a_banked_release_that_could_not_be_fetched_says_so(
     _wait_until_done(registry, registry.start(str(source), directive=directive))
 
     assert _items() == [
-        ("conn:Down", "Down", "failed", "connection_failed", "read timed out\nafter 10 s", 1),
+        ("conn:Down", "Down", "failed", "connection_failed", "TimeoutError", 1),
         ("album:0", "Artist · A", "attention", "no_match_source_down", None, 1),
     ]
 
