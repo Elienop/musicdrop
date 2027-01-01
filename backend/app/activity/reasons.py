@@ -25,6 +25,6 @@ def wrapped_reason(exc: BaseException, cause: BaseException) -> str:
     The words in front are ours and say which service it was.
     """
     text, quoted = str(exc), str(cause)
-    if quoted and not text.endswith(quoted):
+    if not text.endswith(quoted):
         return failure_reason(cause)
     return text.removesuffix(quoted) + failure_reason(cause)
