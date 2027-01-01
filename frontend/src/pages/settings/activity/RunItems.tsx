@@ -143,8 +143,9 @@ function ConnectionLine({ item }: Readonly<{ item: ActivityItem }>) {
 }
 
 /** A stored text, here and everywhere on this page, sits in its own `<bdi>`: a
- * right-to-left name or an override character in it cannot reorder our words
- * beside it.
+ * right-to-left name or a bare override character in it cannot reorder our
+ * words beside it. Not a full guarantee: a text that carries an isolate closer
+ * (U+2069) before an override breaks out and can garble the rest of its line.
  *
  * An album still in the library is a link to it. `item_id` never is one: the
  * server does not check it, and another track may have that id by now. */

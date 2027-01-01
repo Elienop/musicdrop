@@ -932,6 +932,17 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     confirmed" does not say which album; in the full view it sits among the job's successes
     in time order, at the end of a long sweep (UI seat: listing those lines first is one
     sort term on the server).
+  - **One stored reason can paint our words backwards.** Each stored text sits in a `<bdi>`,
+    which holds a bare override character but not an isolate closer followed by one. On a
+    connection line our "· 2 times" follows the stored reason, so such a text reverses it
+    (security seat, measured: the row read "semit 2 ·"). Only a hostile fanart.tv reply gets
+    there: an image address Python's `urlsplit` refuses is quoted raw in "image download
+    blocked: ..." (`backend/app/artwork/download.py`). The cost is one garbled row. Putting
+    the count before the reason fixed it on the seat's scratch copy.
+  - **Artist art: a worker that starts but cannot create its event loop** (the process is out
+    of file descriptors) leaves its history entry and its job slot "running" until a restart
+    (security seat, simulated; the slot did the same before this branch). `asyncio.run`
+    offers nothing for it; a guard would be new.
   - **`Recorder.available` has no reader outside the tests.** The page learns that the
     history is unavailable from the summary's own `available` field, which the read route
     sets from a read that returned nothing (`backend/app/api/activity.py`), not from this
@@ -1599,7 +1610,10 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
       `feat/activity-history`:** the search is `POST /api/find/youtube-music` with `q` in the
       body, so the origin guard covers it like the Soulseek search. What forced the decision: a
       failed search now writes a line to the activity history, and a GET let another origin
-      cause that write (security seat, measured).
+      cause that write (security seat, measured). What stays: a link to `/find?q=...` makes
+      the page itself search once per load, so another page can still cause one search, and
+      one line when it fails, each time it opens one. Kept: it is what makes a search
+      bookmarkable.
     - **`GET /api/slskd/settings` returns the base URL as saved**, `user:pass@` included
       (`app/api/slskd.py:78`). Owner-to-owner; the new Soulseek routes never echo it.
     - **slskd's search limits are its defaults, not sent explicitly.** 250 responses and 25 000
@@ -1620,8 +1634,9 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
       the same exposure, `Response.jsx:185`).
     - **A link can choose what the owner searches** (`FindMusicPage.tsx:146,195`): the query comes
       from the address, and the Soulseek switch or Search sends it under the owner's Soulseek name;
-      zero-width characters in it are invisible in the box. It needs the owner's press and the
-      attacker knowing MusicDrop's address. Engine: none (Soulseek.NET refuses only empty,
+      zero-width characters in it are invisible in the box. On the Soulseek side it needs the
+      owner's press (the YouTube Music side searches once per load, see the closed entry
+      above) and the attacker knowing MusicDrop's address. Engine: none (Soulseek.NET refuses only empty,
       exclusion-only or one-letter queries, `SoulseekClient.cs:2194-2224`). Record only.
     - **A stranger's folder can take the ledger's name.** slskd names a download's folder after
       the peer's last folder (`${SOURCE_DIRECTORY}`); a peer folder called
