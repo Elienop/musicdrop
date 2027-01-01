@@ -2462,7 +2462,9 @@ export interface components {
         };
         /**
          * ActivityItem
-         * @description What happened to one thing. ``attention`` and ``failed`` are its problems.
+         * @description What happened to one thing. ``result`` is ``ok``, or ``attention`` or
+         *     ``failed`` for a problem. A newer version may have stored another word in it
+         *     or in ``kind``, so neither is a closed list.
          *
          *     ``hits`` and ``last_at`` are for a ``connection`` line: how often the service
          *     did not answer, and when it last did not. ``at`` is then the first time.
@@ -2477,18 +2479,12 @@ export interface components {
              * Format: date-time
              */
             at: string;
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "album" | "track" | "artist" | "folder" | "account" | "connection";
+            /** Kind */
+            kind: string;
             /** Label */
             label: string;
-            /**
-             * Result
-             * @enum {string}
-             */
-            result: "ok" | "attention" | "failed";
+            /** Result */
+            result: string;
             /** Status */
             status: string;
             /** Detail */
@@ -2516,6 +2512,10 @@ export interface components {
          * ActivityRun
          * @description One job, with its first problems.
          *
+         *     ``outcome`` is ``running``, ``done``, ``failed``, ``stopped`` or
+         *     ``interrupted``. A newer version may have stored another word in it, in
+         *     ``kind`` or in ``trigger``, so none is a closed list.
+         *
          *     ``counts`` is how many items ended in each status, plus totals of what the job
          *     only counted; those are added when it ends. ``unlisted`` is how many items the
          *     history holds no line for, because the job had too many. ``problem_total`` is
@@ -2524,16 +2524,10 @@ export interface components {
         ActivityRun: {
             /** Id */
             id: number;
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "import" | "sweep" | "inbox" | "review" | "lyrics" | "artist_art" | "reorganize" | "disk_sync" | "plex_sync" | "connection";
-            /**
-             * Trigger
-             * @enum {string}
-             */
-            trigger: "manual" | "automatic";
+            /** Kind */
+            kind: string;
+            /** Trigger */
+            trigger: string;
             /** Subject */
             subject: string;
             /**
@@ -2544,7 +2538,7 @@ export interface components {
             /** Finished At */
             finished_at: string | null;
             /** Outcome */
-            outcome: "running" | ("done" | "failed" | "stopped" | "interrupted");
+            outcome: string;
             /** Error */
             error: string | null;
             /** Counts */
@@ -2572,8 +2566,9 @@ export interface components {
          * ActivitySummary
          * @description The figures above the history.
          *
-         *     ``failed_24h`` is how many items failed in the last 24 hours, and
-         *     ``connection_problems_24h`` how many lines say a service did not answer in
+         *     ``failed_24h`` is how many items failed in the last 24 hours, plus one for
+         *     each job that ended as failed in that time without listing a failed item.
+         *     ``connection_problems_24h`` is how many lines say a service did not answer in
          *     that time; no line is in both. ``waiting_for_review`` is the Review page's
          *     "Waiting for review" count as it is now. ``available`` is false when the
          *     history cannot be read, and the two 24-hour figures are then 0.

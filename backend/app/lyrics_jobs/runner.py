@@ -24,6 +24,7 @@ from app.beets.lyrics import (
     fetch_item_lyrics,
     make_lyrics_plugin,
 )
+from app.import_jobs.history import PendingRun
 from app.lyrics_jobs.registry import LyricsBackfillRegistry
 from app.models.lyrics import ItemLyricsOutcome
 
@@ -141,27 +142,26 @@ def start_backfill(
     album_id: int | None = None,
     recheck_misses: bool = False,
     on_complete: Callable[[], None] | None = None,
-    run: RunHandle = NULL_RUN,
+    run: PendingRun,
 ) -> None:
     """Spawn the (library- or album-scoped) sweep on a daemon thread.
 
     Via ``reg.spawn_worker`` so a refused ``Thread.start()`` frees the slot
-    instead of wedging every library mutation (see SingleSlotRegistry)."""
-    try:
-        reg.spawn_worker(
-            lambda: sweep(
-                reg,
-                handle,
-                delay=delay,
-                write=write,
-                album_id=album_id,
-                recheck_misses=recheck_misses,
-                on_complete=on_complete,
-                run=run,
-            ),
-            name="musicdrop-lyrics-backfill",
-        )
-    except Exception:
-        # No worker, so nothing else will close it.
-        run.close("failed", error=reg.state().error)
-        raise
+    instead of wedging every library mutation (see SingleSlotRegistry).
+
+    ``run`` is opened by the worker, since this runs on the event loop and opening
+    it writes. So does ending it: when the thread is refused this raises, and that
+    is left to the caller."""
+    reg.spawn_worker(
+        lambda: sweep(
+            reg,
+            handle,
+            delay=delay,
+            write=write,
+            album_id=album_id,
+            recheck_misses=recheck_misses,
+            on_complete=on_complete,
+            run=run.begin(),
+        ),
+        name="musicdrop-lyrics-backfill",
+    )

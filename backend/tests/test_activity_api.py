@@ -538,6 +538,76 @@ def test_summary_counts_the_last_24_hours(client: TestClient, bank_dir: Path) ->
     }
 
 
+def _failed(client: TestClient) -> int:
+    failed: int = _get(client, _SUMMARY)["failed_24h"]
+    return failed
+
+
+def test_a_run_that_crashed_without_a_failed_line_counts_as_one_failure(
+    client: TestClient,
+) -> None:
+    _item(_open("another run"), "its failure", "failed")
+    run = _open("crashed")
+    _item(run, "fine")
+    _item(run, "sent to review", "attention")
+    assert _failed(client) == 1
+
+    run.close("failed", error="It broke")
+
+    assert _failed(client) == 2
+
+
+def test_a_failed_run_with_failed_lines_counts_only_its_lines(client: TestClient) -> None:
+    run = _open("crashed after two failures")
+    _item(run, "one", "failed")
+    _item(run, "two", "failed")
+    run.close("failed", error="It broke")
+    assert _failed(client) == 2
+
+    # Also once those lines are older than a day.
+    _sql("UPDATE item SET at = ?", _ago(hours=25))
+    assert _failed(client) == 0
+
+
+def test_a_failed_runs_connection_line_is_no_failed_line_of_its_own(client: TestClient) -> None:
+    """A Plex sync that could not reach Plex: the job failed, and the service did not answer."""
+    run = _open("A playlist", kind="plex_sync")
+    run.connection("Plex", "ConnectTimeout")
+    run.close("failed", error="Plex sync failed.")
+
+    summary = _get(client, _SUMMARY)
+
+    assert (summary["failed_24h"], summary["connection_problems_24h"]) == (1, 1)
+
+
+def test_a_by_hand_action_is_a_connection_problem_and_no_failed_job(client: TestClient) -> None:
+    get_recorder().note_connection("slskd", "Soulseek search", "ConnectError")
+
+    summary = _get(client, _SUMMARY)
+
+    assert (summary["failed_24h"], summary["connection_problems_24h"]) == (0, 1)
+
+
+def test_a_failed_run_counts_by_when_it_ended(client: TestClient) -> None:
+    for subject in ("long", "old"):
+        _open(subject).close("failed")
+    _sql("UPDATE run SET started_at = ?", _ago(days=3))
+    _sql("UPDATE run SET finished_at = ? WHERE subject = 'long'", _ago(hours=23, minutes=59))
+    _sql("UPDATE run SET finished_at = ? WHERE subject = 'old'", _ago(hours=24, minutes=1))
+
+    assert _failed(client) == 1
+
+
+@pytest.mark.parametrize("outcome", ["done", "stopped", "interrupted"])
+def test_only_a_run_that_failed_counts_as_a_failure(
+    outcome: RunOutcome, client: TestClient
+) -> None:
+    _open().close(outcome)
+    _open("still running")
+
+    assert _failed(client) == 0
+
+
 def test_an_empty_history_is_available(client: TestClient) -> None:
     assert _get(client, _SUMMARY) == {
         "available": True,
@@ -546,6 +616,26 @@ def test_an_empty_history_is_available(client: TestClient) -> None:
         "waiting_for_review": 0,
     }
     assert _get(client, _RUNS) == {"total": 0, "runs": []}
+
+
+# --- what a newer version stored -----------------------------------------------
+
+
+def test_words_this_version_does_not_know_are_read_as_they_are(client: TestClient) -> None:
+    """After going back to an older version, the newer one's rows stay for up to 90 days."""
+    new: Any = "from_a_newer_version"  # Any: not one of this version's words, on purpose
+    run = get_recorder().open_run(new, trigger=new, subject="A new job")
+    run.item("one", kind=new, label="Known result", result="failed", status=new)
+    run.item("two", kind=new, label="New result", result=new, status=new)
+    run.close(new)
+
+    (shown,) = _get(client, _RUNS)["runs"]
+    assert (shown["kind"], shown["trigger"], shown["outcome"]) == (new, new, new)
+    assert [(item["kind"], item["result"]) for item in shown["problems"]] == [(new, "failed")]
+    # Not one of the two problem words, so it is listed with the rest.
+    (other,) = _get(client, f"{_RUNS}/1/items", result="ok")["items"]
+    assert (other["kind"], other["result"]) == (new, new)
+    assert _get(client, _SUMMARY)["failed_24h"] == 1
 
 
 # --- when the history cannot be read ------------------------------------------

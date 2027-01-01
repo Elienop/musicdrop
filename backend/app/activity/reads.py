@@ -117,16 +117,24 @@ def item_page(
 
 
 def figures(conn: sqlite3.Connection, *, since: datetime) -> Figures:
-    """The lines since then that failed, and apart from them the connection lines.
+    """What failed since then, and apart from that the connection lines.
+
+    ``failed`` is every failed line that is no connection line, plus one for each
+    job that ended as failed since then and lists no such line at all, however
+    old: a crash writes none. A ``connection`` run is no job but one action by
+    hand, and its connection line already says it failed.
 
     A connection line counts by when it LAST failed. Its first time can be older.
     """
     return Figures(
         *conn.execute(
-            "SELECT count(*) FILTER (WHERE kind <> 'connection'),"
+            "SELECT count(*) FILTER (WHERE kind <> 'connection')"
+            " + (SELECT count(*) FROM run WHERE outcome = 'failed' AND finished_at >= :since"
+            " AND kind <> 'connection' AND NOT EXISTS (SELECT 1 FROM item"
+            " WHERE run_id = run.id AND result = 'failed' AND kind <> 'connection')),"
             " count(*) FILTER (WHERE kind = 'connection')"
-            " FROM item WHERE result = 'failed' AND ifnull(last_at, at) >= ?",
-            (micros(since),),
+            " FROM item WHERE result = 'failed' AND ifnull(last_at, at) >= :since",
+            {"since": micros(since)},
         ).fetchone()
     )
 

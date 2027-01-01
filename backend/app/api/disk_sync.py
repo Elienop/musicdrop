@@ -10,7 +10,6 @@ from typing import Annotated, Final
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.concurrency import run_in_threadpool
 
-from app.activity.recorder import get_recorder
 from app.api.albums import get_library
 from app.beets.disk_sync import plan_disk_sync
 from app.beets.library import LibraryHandle, LibraryRootUnavailableError
@@ -20,6 +19,7 @@ from app.disk_sync_jobs.registry import (
 )
 from app.disk_sync_jobs.runner import start_backfill
 from app.events.emit import emit_library_changed
+from app.import_jobs.history import PendingRun
 from app.library_busy import raise_if_library_busy
 from app.models.disk_sync import DiskSyncPlan, DiskSyncStatus
 from app.models.errors import ErrorDetail
@@ -85,13 +85,20 @@ async def start_disk_sync(
         raise HTTPException(status.HTTP_409_CONFLICT, "A disk sync is already running") from None
     app = request.app
     handle = app.state.beets_library
-    start_backfill(
-        reg,
-        handle,
-        playlists_dir=playlists_dir,
-        on_complete=lambda: emit_library_changed(app),
-        run=get_recorder().open_run("disk_sync", trigger="manual", subject="Whole library"),
-    )
+    # Opened by the worker: opening it here would write on the event loop.
+    run = PendingRun("disk_sync", trigger="manual", subject="Whole library")
+    try:
+        start_backfill(
+            reg,
+            handle,
+            playlists_dir=playlists_dir,
+            on_complete=lambda: emit_library_changed(app),
+            run=run,
+        )
+    except Exception:
+        # No worker, so nothing else will end it. In the threadpool: it writes.
+        await run_in_threadpool(run.close, "failed", error=reg.state().error)
+        raise
     return reg.state()
 
 

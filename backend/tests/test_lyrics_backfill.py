@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import threading
@@ -17,11 +18,12 @@ from beets.util.lyrics import INSTRUMENTAL_LYRICS, Lyrics
 from app.activity import masking
 from app.activity.recorder import RunHandle, get_recorder
 from app.beets.library import LibraryHandle, _require_id, library_paths_context
+from app.import_jobs.history import PendingRun
 from app.lyrics_jobs import runner
 from app.lyrics_jobs.registry import LyricsBackfillRegistry
 from app.lyrics_jobs.runner import sweep
 from app.models.lyrics import ItemLyricsOutcome, ItemLyricsStatus
-from tests._activity_rows import item_rows, the_run
+from tests._activity_rows import item_rows, run_count, the_run
 from tests.conftest import beets_dir_for, make_test_handle
 
 
@@ -360,7 +362,7 @@ def test_per_album_fetch_409_during_backfill(
 
     req = _Req()
     with pytest.raises(HTTPException) as ei:
-        start_album_lyrics_op(req, 1)
+        asyncio.run(start_album_lyrics_op(req, 1))
     assert ei.value.status_code == 409
     reset_lyrics_backfill()
 
@@ -658,6 +660,11 @@ def _plugin_answering(answers: dict[str, Lyrics | Exception]) -> Callable[..., _
     return lambda **_: _Plugin(_LrclibByTitle(answers))
 
 
+def _pending_run() -> PendingRun:
+    """A run as a route hands it over: the worker opens it."""
+    return PendingRun("lyrics", trigger="manual", subject="Whole library")
+
+
 def _open_run() -> RunHandle:
     return get_recorder().open_run("lyrics", trigger="manual", subject="Whole library")
 
@@ -935,7 +942,7 @@ def _raises_on_exit(handle: LibraryHandle) -> Iterator[None]:
     raise RuntimeError("exit failed")
 
 
-def test_the_run_fails_when_the_worker_thread_does_not_start(
+def test_a_worker_thread_that_does_not_start_leaves_the_run_to_the_caller(
     edit_lib: Library, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def refuse(self: threading.Thread) -> None:
@@ -946,11 +953,11 @@ def test_the_run_fails_when_the_worker_thread_does_not_start(
 
     with pytest.raises(RuntimeError, match="can't start new thread"):
         runner.start_backfill(
-            reg, _handle(edit_lib, tmp_path), delay=0.0, write=False, run=_open_run()
+            reg, _handle(edit_lib, tmp_path), delay=0.0, write=False, run=_pending_run()
         )
 
     assert "can't start new thread" in (reg.state().error or "")
-    assert (the_run().outcome, the_run().error) == ("failed", reg.state().error)
+    assert run_count() == 0  # the route writes it, off the event loop
 
 
 def test_the_worker_thread_gets_the_run(
@@ -967,7 +974,7 @@ def test_the_worker_thread_gets_the_run(
         delay=0.0,
         write=False,
         album_id=999,
-        run=_open_run(),
+        run=_pending_run(),
     )
 
     assert the_run().outcome == "done"

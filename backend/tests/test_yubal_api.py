@@ -187,7 +187,7 @@ def _the_line() -> tuple[str, str, str | None, int]:
     return run.subject, line.label, line.detail, line.hits
 
 
-@pytest.mark.parametrize("status", [409, 422, 500])
+@pytest.mark.parametrize("status", [409, 500])
 def test_a_failed_yubal_send_writes_one_connection_run(
     status: int, client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -197,6 +197,20 @@ def test_a_failed_yubal_send_writes_one_connection_run(
     assert client.post("/api/yubal/jobs", json={"url": _LINK}).status_code == 502
 
     assert _the_line() == ("YouTube Music download", "yubal", f"HTTP {status}", 1)
+
+
+def test_a_link_yubal_refuses_is_not_a_connection_problem(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 422 is yubal working: it read the link and cannot download it."""
+    _configure(client)
+    seen = _serve(monkeypatch, lambda request: httpx.Response(422))
+
+    r = client.post("/api/yubal/jobs", json={"url": _LINK})
+
+    assert (r.status_code, r.json()) == (502, {"detail": "yubal can’t download this link."})
+    assert len(seen) == 1
+    assert run_count() == 0
 
 
 @pytest.mark.parametrize(

@@ -59,7 +59,8 @@ RunOutcome = Literal["done", "failed", "stopped", "interrupted"]
 RETENTION_DAYS: Final = 90
 #: Items kept over all runs. Past it the oldest finished runs go, each whole.
 MAX_ITEMS: Final = 200_000
-#: Items one run may list, so one huge job cannot fill the store by itself.
+#: Items one run may list, so one huge job cannot fill the store by itself. Its
+#: connection rows are listed past it: there is one per service at most.
 MAX_ITEMS_PER_RUN: Final = 20_000
 MAX_TEXT_LENGTH: Final = 500
 
@@ -157,6 +158,9 @@ class RunHandle(Protocol):
 
     def connection(self, service: str, detail: str) -> None:
         """Record that ``service`` did not answer: one row per service, counting.
+
+        Listed past :data:`MAX_ITEMS_PER_RUN` too, or a service that goes down
+        late in a huge run would show nowhere.
 
         ``detail`` is the failure's class or HTTP status (see the class docstring).
         """
@@ -294,7 +298,7 @@ class _Run:
     def _upsert(self, conn: sqlite3.Connection, row: _Row, update: str) -> None:
         if not _is_open(conn, self._id) or conn.execute(update, row).rowcount:
             return
-        if self._listed >= MAX_ITEMS_PER_RUN:
+        if self._listed >= MAX_ITEMS_PER_RUN and row["kind"] != "connection":
             conn.execute("UPDATE run SET unlisted = unlisted + 1 WHERE id = ?", (self._id,))
             # Not listed, but still part of the run's totals.
             self._tallies[str(row["status"])] += 1

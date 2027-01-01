@@ -14,7 +14,6 @@ from typing import Annotated, Final
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.concurrency import run_in_threadpool
 
-from app.activity.recorder import get_recorder
 from app.api.albums import get_library
 from app.beets.config_editor import _settings
 from app.beets.library import LibraryHandle, album_exists
@@ -26,6 +25,7 @@ from app.beets.store_layout import (
     lib_music_and_library,
 )
 from app.events.emit import emit_library_changed
+from app.import_jobs.history import PendingRun
 from app.library_busy import raise_if_library_busy
 from app.models.errors import ErrorDetail
 from app.models.reorganize import ReorganizeBackfillStatus, ReorganizePlan, ReorganizeScope
@@ -213,24 +213,31 @@ async def start_reorganize(
         reg.start(scope=scope, artist=artist, album_id=None, scope_label=label)
     except RuntimeError:
         raise HTTPException(status.HTTP_409_CONFLICT, "A reorganize is already running") from None
-    start_backfill(
-        reg,
-        handle,
-        scope=scope,
-        artist=artist,
-        album_id=None,
-        trash_dir=trash_dir,
-        trash_origins_dir=origins_dir,
-        ignore_dirs=ignore_dirs,
-        playlists_dir=playlists_dir,
-        settings=_settings(app),
-        on_complete=lambda: emit_library_changed(app),
-        run=get_recorder().open_run(
-            "reorganize",
-            trigger="manual",
-            subject=artist if artist is not None else "Whole library",
-        ),
+    # Opened by the worker: opening it here would write on the event loop.
+    run = PendingRun(
+        "reorganize",
+        trigger="manual",
+        subject=artist if artist is not None else "Whole library",
     )
+    try:
+        start_backfill(
+            reg,
+            handle,
+            scope=scope,
+            artist=artist,
+            album_id=None,
+            trash_dir=trash_dir,
+            trash_origins_dir=origins_dir,
+            ignore_dirs=ignore_dirs,
+            playlists_dir=playlists_dir,
+            settings=_settings(app),
+            on_complete=lambda: emit_library_changed(app),
+            run=run,
+        )
+    except Exception:
+        # No worker, so nothing else will end it. In the threadpool: it writes.
+        await run_in_threadpool(run.close, "failed", error=reg.state().error)
+        raise
     return reg.state()
 
 
@@ -263,20 +270,27 @@ async def start_album_reorganize(
         reg.start(scope="album", artist=None, album_id=album_id, scope_label=label)
     except RuntimeError:
         raise HTTPException(status.HTTP_409_CONFLICT, "A reorganize is already running") from None
-    start_backfill(
-        reg,
-        handle,
-        scope="album",
-        artist=None,
-        album_id=album_id,
-        trash_dir=trash_dir,
-        trash_origins_dir=origins_dir,
-        ignore_dirs=ignore_dirs,
-        playlists_dir=playlists_dir,
-        settings=_settings(app),
-        on_complete=lambda: emit_library_changed(app),
-        run=get_recorder().open_run("reorganize", trigger="manual", subject=label),
-    )
+    # Opened by the worker: opening it here would write on the event loop.
+    run = PendingRun("reorganize", trigger="manual", subject=label)
+    try:
+        start_backfill(
+            reg,
+            handle,
+            scope="album",
+            artist=None,
+            album_id=album_id,
+            trash_dir=trash_dir,
+            trash_origins_dir=origins_dir,
+            ignore_dirs=ignore_dirs,
+            playlists_dir=playlists_dir,
+            settings=_settings(app),
+            on_complete=lambda: emit_library_changed(app),
+            run=run,
+        )
+    except Exception:
+        # No worker, so nothing else will end it. In the threadpool: it writes.
+        await run_in_threadpool(run.close, "failed", error=reg.state().error)
+        raise
     return reg.state()
 
 

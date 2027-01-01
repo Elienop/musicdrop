@@ -17,8 +17,9 @@ from app.beets.library import LibraryHandle, library_paths_context
 from app.disk_sync_jobs import runner
 from app.disk_sync_jobs.registry import DiskSyncRegistry
 from app.disk_sync_jobs.runner import sweep
+from app.import_jobs.history import PendingRun
 from app.models.disk_sync import DiskSyncOutcome
-from tests._activity_rows import item_rows, the_run
+from tests._activity_rows import item_rows, run_count, the_run
 from tests.conftest import beets_dir_for, make_test_handle
 
 
@@ -130,6 +131,11 @@ def test_stop_yields_stopped_phase(edit_lib: Library, tmp_path: Path) -> None:
     assert reg.state().phase == "stopped"
 
 
+def _pending_run() -> PendingRun:
+    """A run as a route hands it over: the worker opens it."""
+    return PendingRun("disk_sync", trigger="manual", subject="Whole library")
+
+
 def _open_run() -> RunHandle:
     return get_recorder().open_run("disk_sync", trigger="manual", subject="Whole library")
 
@@ -236,7 +242,7 @@ def _raises_on_exit(handle: LibraryHandle) -> Iterator[None]:
     raise RuntimeError("exit failed")
 
 
-def test_the_run_fails_when_the_worker_thread_does_not_start(
+def test_a_worker_thread_that_does_not_start_leaves_the_run_to_the_caller(
     edit_lib: Library, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def refuse(self: threading.Thread) -> None:
@@ -247,11 +253,11 @@ def test_the_run_fails_when_the_worker_thread_does_not_start(
 
     with pytest.raises(RuntimeError, match="can't start new thread"):
         runner.start_backfill(
-            reg, make_test_handle(edit_lib, beets_dir_for(tmp_path)), run=_open_run()
+            reg, make_test_handle(edit_lib, beets_dir_for(tmp_path)), run=_pending_run()
         )
 
     assert "can't start new thread" in (reg.state().error or "")
-    assert (the_run().outcome, the_run().error) == ("failed", reg.state().error)
+    assert run_count() == 0  # the route writes it, off the event loop
 
 
 def test_the_worker_thread_gets_the_run(
@@ -260,7 +266,7 @@ def test_the_worker_thread_gets_the_run(
     monkeypatch.setattr(DiskSyncRegistry, "spawn_worker", lambda _reg, target, *, name: target())
 
     runner.start_backfill(
-        _started(), make_test_handle(edit_lib, beets_dir_for(tmp_path)), run=_open_run()
+        _started(), make_test_handle(edit_lib, beets_dir_for(tmp_path)), run=_pending_run()
     )
 
     assert the_run().outcome == "done"

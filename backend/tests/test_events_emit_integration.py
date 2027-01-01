@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -167,7 +168,7 @@ def test_artist_art_backfill_completion_stays_unscoped(
     monkeypatch.setattr(artists_mod, "start_art_backfill", _fake_start)
     broker = _RecordingBroker()
     stub_app = SimpleNamespace(state=SimpleNamespace(event_broker=broker))
-    artists_mod._start(stub_app, cast(Any, None), None, force=False, artist=None)
+    asyncio.run(artists_mod._start(stub_app, cast(Any, None), None, force=False, artist=None))
 
     on_complete = captured["on_complete"]
     assert callable(on_complete)

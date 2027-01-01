@@ -5,9 +5,10 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
+from plexapi.exceptions import BadRequest, NotFound, Unauthorized
 from requests import Response
 from requests.exceptions import ConnectionError as ReqConnectionError
-from requests.exceptions import HTTPError
+from requests.exceptions import HTTPError, ReadTimeout
 
 from app.activity import store as activity_store
 from app.activity.recorder import get_recorder
@@ -892,7 +893,7 @@ class _SwitchFailsServer(FakeServer):
     """Every connection as a user hits a transient network failure."""
 
     def switchUser(self, uid: str) -> FakeServer:
-        raise RuntimeError("transient network blip")
+        raise ReqConnectionError("transient network blip")
 
 
 class _FlakySwitchServer(FakeServer):
@@ -903,7 +904,7 @@ class _FlakySwitchServer(FakeServer):
 
     def switchUser(self, uid: str) -> FakeServer:
         if self.broken:
-            raise RuntimeError("transient network blip")
+            raise ReqConnectionError("transient network blip")
         if self.stand_in is None:
             return super().switchUser(uid)
         return self.stand_in
@@ -2626,7 +2627,66 @@ def test_our_own_sentence_for_a_failed_account_is_stored_whole(
     _recorded_fan_out([_p("/m/10")])
 
     sentence = "Plex gave no access token for this account."
-    assert _sql("SELECT detail FROM item") == [(sentence,), (sentence,)]
+    assert _sql("SELECT kind, detail FROM item") == [("account", sentence)]
+
+
+@pytest.mark.parametrize(
+    ("error", "connection"),
+    [
+        (ReqConnectionError("down"), True),
+        (ReadTimeout("slow"), True),
+        # plexapi raises these itself, for an error status (``server.py:749-758``).
+        (BadRequest("(500) internal_server_error; http://plex/"), True),
+        (Unauthorized("(401) unauthorized; http://plex/"), True),
+        (NotFound("(404) not_found; http://plex/"), False),
+        (PlexConnectionError("Plex did not apply the playlist changes."), False),
+        (KeyError("a bug of ours"), False),
+    ],
+    ids=lambda value: type(value).__name__ if isinstance(value, Exception) else "",
+)
+def test_only_a_failed_request_is_a_connection_problem(
+    error: Exception, connection: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The account failed either way; "Connection problems" must not report an outage."""
+    server = _library(10)
+
+    def _connect(base_url: str, token: str) -> object:
+        if token == "t":
+            return server
+        raise error
+
+    monkeypatch.setattr(sync.client, "connect", _connect)
+
+    _recorded_fan_out([_p("/m/10")])
+
+    expected = ["connection", "account"] if connection else ["account"]
+    assert _sql("SELECT kind FROM item ORDER BY id") == [(kind,) for kind in expected]
+
+
+def test_an_account_plex_does_not_list_is_no_connection_problem(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch(monkeypatch, _library(10))
+
+    _recorded_fan_out([_p("/m/10")], users=("404",))
+
+    assert _sql("SELECT key, detail FROM item") == [("account:404", "NotFound")]
+
+
+def test_changes_plex_did_not_apply_are_no_connection_problem(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Through the reconcile itself: Plex answered every request and kept its own rows."""
+    server = _library(10, 20)
+    _patch(monkeypatch, server)
+    monkeypatch.setattr(FakePlaylist, "addItems", lambda _self, _items: None)
+    server._playlists.append(_marked(FakePlaylist("Mix", [FakeTrack(20, ["/m/20"])], 999)))
+
+    states, _ = _recorded_fan_out(_specs(10, 20), users=())
+
+    sentence = "Plex did not apply the playlist changes."
+    assert states["admin"].error == sentence
+    assert _sql("SELECT kind, detail FROM item") == [("account", sentence)]
 
 
 def test_two_failed_accounts_are_two_items_and_one_connection_row(

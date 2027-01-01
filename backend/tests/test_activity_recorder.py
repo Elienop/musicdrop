@@ -245,7 +245,7 @@ def test_a_handle_closed_as_interrupted_stays_interrupted() -> None:
     assert _sql("SELECT * FROM item") == []
 
 
-def test_past_the_per_run_cap_new_keys_are_counted_not_stored(
+def test_past_the_per_run_cap_only_connection_rows_are_still_stored(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     assert recorder.MAX_ITEMS_PER_RUN == 20_000
@@ -263,8 +263,9 @@ def test_past_the_per_run_cap_new_keys_are_counted_not_stored(
         ("conn:Plex", "connection_failed", 2),
         ("album:0", "no_match", 1),
         ("album:1", "imported", 1),
+        ("conn:LRCLib", "connection_failed", 1),
     ]
-    assert _sql("SELECT unlisted FROM run ORDER BY id") == [(3,), (0,)]
+    assert _sql("SELECT unlisted FROM run ORDER BY id") == [(2,), (0,)]
 
     run.close("done")
     assert _counts() == {"connection_failed": 2, "no_match": 1, "imported": 3}

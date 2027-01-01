@@ -31,6 +31,7 @@ from app.beets.trash import trash_folder
 from app.beets.trash_origins import TrashOriginsStoreUnusableError, require_usable_store
 from app.config import Settings
 from app.config import settings as module_settings
+from app.import_jobs.history import PendingRun
 from app.models.reorganize import ReorganizeOutcome, ReorganizeScope
 from app.playlists.reexport import reexport_playlists_containing_sync
 from app.reorganize_jobs.registry import ReorganizeRegistry
@@ -344,31 +345,30 @@ def start_backfill(
     playlists_dir: Path | None = None,
     settings: Settings | None = None,
     on_complete: Callable[[], None] | None = None,
-    run: RunHandle = NULL_RUN,
+    run: PendingRun,
 ) -> None:
     """Spawn the scoped sweep on a daemon thread (non-blocking).
 
     Via ``reg.spawn_worker`` so a refused ``Thread.start()`` frees the slot
-    instead of wedging every library mutation (see SingleSlotRegistry)."""
-    try:
-        reg.spawn_worker(
-            lambda: sweep(
-                reg,
-                handle,
-                scope=scope,
-                artist=artist,
-                album_id=album_id,
-                trash_dir=trash_dir,
-                trash_origins_dir=trash_origins_dir,
-                ignore_dirs=ignore_dirs,
-                playlists_dir=playlists_dir,
-                settings=settings,
-                on_complete=on_complete,
-                run=run,
-            ),
-            name="musicdrop-reorganize",
-        )
-    except Exception:
-        # No worker, so nothing else will close it.
-        run.close("failed", error=reg.state().error)
-        raise
+    instead of wedging every library mutation (see SingleSlotRegistry).
+
+    ``run`` is opened by the worker, since this runs on the event loop and opening
+    it writes. So does ending it: when the thread is refused this raises, and that
+    is left to the caller."""
+    reg.spawn_worker(
+        lambda: sweep(
+            reg,
+            handle,
+            scope=scope,
+            artist=artist,
+            album_id=album_id,
+            trash_dir=trash_dir,
+            trash_origins_dir=trash_origins_dir,
+            ignore_dirs=ignore_dirs,
+            playlists_dir=playlists_dir,
+            settings=settings,
+            on_complete=on_complete,
+            run=run.begin(),
+        ),
+        name="musicdrop-reorganize",
+    )

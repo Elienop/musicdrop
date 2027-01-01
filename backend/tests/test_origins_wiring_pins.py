@@ -336,6 +336,7 @@ def test_the_reorganize_worker_THREAD_is_handed_the_origin_store(
     ``sweep``'s ``finally``, after the job is finished, so a pass cannot read a
     half-swept Trash dir.
     """
+    from app.import_jobs.history import PendingRun
     from app.reorganize_jobs.registry import ReorganizeRegistry
     from app.reorganize_jobs.runner import start_backfill
 
@@ -356,6 +357,7 @@ def test_the_reorganize_worker_THREAD_is_handed_the_origin_store(
         trash_dir=trash,
         trash_origins_dir=origins,
         on_complete=done.set,
+        run=PendingRun("reorganize", trigger="manual", subject="Whole library"),
     )
 
     assert done.wait(timeout=30), "the reorganize worker never finished"

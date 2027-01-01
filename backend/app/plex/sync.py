@@ -65,7 +65,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from plexapi.exceptions import NotFound
+from plexapi.exceptions import BadRequest, NotFound
 
 from app.activity.reasons import failure_reason
 from app.activity.recorder import NULL_RUN, RunHandle
@@ -967,6 +967,19 @@ def _reason(exc: Exception) -> str:
     return str(exc) if isinstance(exc, PlexConnectionError) else failure_reason(exc)
 
 
+def _request_failed(exc: Exception) -> bool:
+    """Whether Plex did not answer, or answered a request with an error status.
+
+    No answer is an ``OSError``: plexapi lets the errors of ``requests`` through,
+    and ``RequestException`` is one. An error status is plexapi's ``BadRequest``
+    (its ``Unauthorized`` too; ``server.py:749-758``). A 404 is ``NotFound``,
+    which also says "no such account" or "no such row": Plex answered. So it had
+    for every :class:`PlexConnectionError` a reconcile raises. Anything else is an
+    answer that could not be read, or a bug of ours.
+    """
+    return isinstance(exc, (OSError, BadRequest))
+
+
 def _account_label(key: str) -> str:
     """An account by its state-map key: no name is known here without asking Plex."""
     return "Owner's account" if key == "admin" else f"Account {key}"
@@ -1031,7 +1044,8 @@ def _safe_reconcile(
         state = reconcile()
     except Exception as exc:
         reason = _reason(exc)
-        run.connection(_SERVICE, reason)
+        if _request_failed(exc):
+            run.connection(_SERVICE, reason)
         _record_failed_account(run, account, reason)
         # PlexConnectionError is OUR type, raised with text already written for
         # the user (``_NOT_APPLIED_ERROR``), so it rides through: this catch is

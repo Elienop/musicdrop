@@ -21,6 +21,7 @@ from app.artwork.service import ImageMiss
 from app.artwork.source import ResolvedImage, TransientSourceError
 from app.beets.artist_art import get_artist_dirs
 from app.config import settings
+from app.import_jobs.history import PendingRun
 from app.models.artist_art import ArtistArtBackfillStatus, ArtistArtOutcome
 
 
@@ -372,6 +373,11 @@ def _run_row() -> tuple[str | None, str | None, dict[str, int]]:
     return outcome, error, json.loads(counts) if counts else {}
 
 
+def _pending_run() -> PendingRun:
+    """A run as a route hands it over: the worker opens it."""
+    return PendingRun("artist_art", trigger="manual", subject="All artists")
+
+
 def _open_run() -> RunHandle:
     return get_recorder().open_run("artist_art", trigger="manual", subject="All artists")
 
@@ -715,7 +721,7 @@ async def test_the_run_is_closed_before_open_tabs_are_told() -> None:
     assert seen == ["done"]
 
 
-def test_a_worker_that_cannot_start_closes_the_run_as_failed(
+def test_a_worker_that_cannot_start_leaves_the_run_to_the_caller(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def refuse(self: threading.Thread) -> None:
@@ -723,7 +729,7 @@ def test_a_worker_that_cannot_start_closes_the_run_as_failed(
 
     reg = ArtistArtBackfillRegistry()
     reg.start(force=False)
-    run = _open_run()
+    run = _pending_run()
     monkeypatch.setattr(threading.Thread, "start", refuse)
 
     with pytest.raises(RuntimeError, match="can't start new thread"):
@@ -740,7 +746,7 @@ def test_a_worker_that_cannot_start_closes_the_run_as_failed(
     error = reg.state().error
     assert error is not None
     assert "can't start new thread" in error
-    assert _run_row()[:2] == ("failed", error)
+    assert _sql("SELECT * FROM run") == []  # the route writes it, off the event loop
 
 
 def test_the_started_worker_writes_into_the_run_it_was_given(
@@ -764,7 +770,7 @@ def test_the_started_worker_writes_into_the_run_it_was_given(
         force=False,
         artist="No Folder",
         on_complete=finished.set,
-        run=_open_run(),
+        run=_pending_run(),
     )
 
     assert finished.wait(10)

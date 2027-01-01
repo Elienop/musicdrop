@@ -11,6 +11,7 @@ from beets.library import Library
 
 from app.activity.recorder import RunHandle, get_recorder
 from app.beets.library import LibraryHandle, library_paths_context
+from app.import_jobs.history import PendingRun
 from app.models.reorganize import ReorganizeOutcome
 from app.reorganize_jobs import runner
 from app.reorganize_jobs.registry import (
@@ -19,7 +20,7 @@ from app.reorganize_jobs.registry import (
     reset_reorganize_backfill,
 )
 from app.reorganize_jobs.runner import start_backfill, sweep
-from tests._activity_rows import item_rows, the_run
+from tests._activity_rows import item_rows, run_count, the_run
 from tests.conftest import beets_dir_for, make_test_handle
 
 
@@ -42,7 +43,7 @@ def test_start_backfill_frees_the_slot_if_the_worker_thread_refuses(
     monkeypatch.setattr("app.jobs.base.threading.Thread", _BoomThread)
     with pytest.raises(RuntimeError, match="can't start new thread"):
         # handle is only captured by the (never-run) worker lambda, so None is safe.
-        start_backfill(reg, None, scope="library")  # type: ignore[arg-type]  # handle unused pre-spawn
+        start_backfill(reg, None, scope="library", run=_pending_run())  # type: ignore[arg-type]  # handle unused pre-spawn
 
     assert reg.is_running() is False  # slot released
     assert reg.state().phase == "failed"
@@ -300,6 +301,11 @@ def test_sweep_crash_is_logged_once_with_its_traceback(
     assert record.exc_info[1] is crash  # the traceback of THIS crash
 
 
+def _pending_run() -> PendingRun:
+    """A run as a route hands it over: the worker opens it."""
+    return PendingRun("reorganize", trigger="manual", subject="Whole library")
+
+
 def _open_run() -> RunHandle:
     return get_recorder().open_run("reorganize", trigger="manual", subject="Whole library")
 
@@ -402,7 +408,7 @@ def _raises_on_exit(handle: LibraryHandle) -> Iterator[None]:
     raise RuntimeError("exit failed")
 
 
-def test_the_run_fails_when_the_worker_thread_does_not_start(
+def test_a_worker_thread_that_does_not_start_leaves_the_run_to_the_caller(
     reorganize_lib: Library, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def refuse(self: threading.Thread) -> None:
@@ -416,11 +422,11 @@ def test_the_run_fails_when_the_worker_thread_does_not_start(
             reg,
             make_test_handle(reorganize_lib, beets_dir_for(tmp_path)),
             scope="library",
-            run=_open_run(),
+            run=_pending_run(),
         )
 
     assert "can't start new thread" in (reg.state().error or "")
-    assert (the_run().outcome, the_run().error) == ("failed", reg.state().error)
+    assert run_count() == 0  # the route writes it, off the event loop
 
 
 def test_the_worker_thread_gets_the_run(
@@ -432,7 +438,7 @@ def test_the_worker_thread_gets_the_run(
         _started(),
         make_test_handle(reorganize_lib, beets_dir_for(tmp_path)),
         scope="library",
-        run=_open_run(),
+        run=_pending_run(),
     )
 
     assert the_run().outcome == "done"

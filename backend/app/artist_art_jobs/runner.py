@@ -29,6 +29,7 @@ from app.artwork.source import TransientSourceError
 from app.beets.artist_art import ArtTrashStore, has_background, write_artist_art
 from app.beets.library import get_artist_mbid, list_artists
 from app.config import Settings
+from app.import_jobs.history import PendingRun
 from app.models.artist_art import ArtistArtOutcome
 
 _log = logging.getLogger(__name__)
@@ -241,7 +242,7 @@ def start_backfill(
     resolve_trash: Callable[[], ArtTrashStore | None] | None = None,
     artist: str | None = None,
     on_complete: Callable[[], None] | None = None,
-    run: RunHandle = NULL_RUN,
+    run: PendingRun,
 ) -> None:
     """Spawn the sweep on a daemon thread that owns its event loop.
 
@@ -249,26 +250,25 @@ def start_backfill(
     instead of wedging every library mutation (see SingleSlotRegistry).
     ``resolve_trash`` — see :func:`sweep_async`; the caller supplies it
     (``api/artists._art_trash_store``) because this thread has no
-    ``Settings``/handle pair of its own. ``run`` is closed even when the thread
-    is refused."""
-    try:
-        reg.spawn_worker(
-            lambda: asyncio.run(
-                sweep_async(
-                    reg,
-                    lib,
-                    cache_dir=cache_dir,
-                    settings=settings,
-                    delay=delay,
-                    force=force,
-                    resolve_trash=resolve_trash,
-                    artist=artist,
-                    on_complete=on_complete,
-                    run=run,
-                )
-            ),
-            name="musicdrop-artist-art-backfill",
-        )
-    except Exception as exc:
-        run.close("failed", error=reg.state().error or str(exc))
-        raise
+    ``Settings``/handle pair of its own.
+
+    ``run`` is opened by the worker, since this runs on the event loop and opening
+    it writes. So does ending it: when the thread is refused this raises, and that
+    is left to the caller."""
+    reg.spawn_worker(
+        lambda: asyncio.run(
+            sweep_async(
+                reg,
+                lib,
+                cache_dir=cache_dir,
+                settings=settings,
+                delay=delay,
+                force=force,
+                resolve_trash=resolve_trash,
+                artist=artist,
+                on_complete=on_complete,
+                run=run.begin(),
+            )
+        ),
+        name="musicdrop-artist-art-backfill",
+    )

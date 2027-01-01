@@ -13,13 +13,14 @@ import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Annotated, Final, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 
-from app.activity.recorder import NULL_RUN, RunHandle, get_recorder
+from app.activity.recorder import NULL_RUN, RunHandle
 from app.api.albums import get_library
 from app.api.http_cache import revalidating_image_response
 from app.api.plex import get_plex_store
@@ -32,6 +33,7 @@ from app.beets.playlists import (
     resolve_entries,
     track_match_refs,
 )
+from app.import_jobs.history import PendingRun
 from app.models.errors import ErrorDetail, validation_or_detail_422
 from app.models.playlist import (
     Playlist,
@@ -424,29 +426,35 @@ async def sync_playlist_endpoint(
         if candidate.is_file():
             artwork = PlexArtwork(file=candidate, hash=record.artwork.hash)
 
-    # A sync that only removes copies matches no track, so it writes no history.
-    run = (
-        get_recorder().open_run("plex_sync", trigger="manual", subject=record.name)
-        if wanted
-        else NULL_RUN
+    sync = partial(
+        _sync_and_save,
+        record,
+        playlist_id,
+        wanted=wanted,
+        removed=removed,
+        playlists_dir=playlists_dir,
+        handle=handle,
+        config=config,
+        artwork=artwork,
     )
+    if not wanted:
+        # It only removes copies, so it matches no track and writes no history.
+        return await sync(run=NULL_RUN)
+    run = PendingRun("plex_sync", trigger="manual", subject=record.name)
     with _closing(run):
-        return await _sync_and_save(
-            record,
-            playlist_id,
-            wanted=wanted,
-            removed=removed,
-            playlists_dir=playlists_dir,
-            handle=handle,
-            config=config,
-            artwork=artwork,
-            run=run,
-        )
+        # Inside the block: a request cancelled here leaves the thread opening it.
+        await run_in_threadpool(run.begin)
+        return await sync(run=run)
 
 
 @contextmanager
 def _closing(run: RunHandle) -> Iterator[None]:
-    """Close ``run`` on every way out of the block, with the error that ended it."""
+    """Close ``run`` on every way out of the block, with the error that ended it.
+
+    The one history write left on the event loop. A cancelled request leaves
+    through here too, and the next ``await`` of a cancelled task can be cancelled
+    as well, which would leave the run reading as running until the next boot.
+    """
     try:
         yield
     except BaseException as exc:

@@ -16,6 +16,7 @@ from app.beets.library import (
     library_paths_context,
 )
 from app.disk_sync_jobs.registry import DiskSyncRegistry
+from app.import_jobs.history import PendingRun
 from app.models.disk_sync import DiskSyncOutcome
 from app.playlists.reexport import reexport_playlists_containing_sync
 
@@ -128,20 +129,19 @@ def start_backfill(
     *,
     playlists_dir: Path | None = None,
     on_complete: Callable[[], None] | None = None,
-    run: RunHandle = NULL_RUN,
+    run: PendingRun,
 ) -> None:
     """Spawn the sync on a daemon thread (non-blocking).
 
     Via ``reg.spawn_worker`` so a refused ``Thread.start()`` frees the slot
-    instead of wedging every library mutation (see SingleSlotRegistry)."""
-    try:
-        reg.spawn_worker(
-            lambda: sweep(
-                reg, handle, playlists_dir=playlists_dir, on_complete=on_complete, run=run
-            ),
-            name="musicdrop-disk-sync",
-        )
-    except Exception:
-        # No worker, so nothing else will close it.
-        run.close("failed", error=reg.state().error)
-        raise
+    instead of wedging every library mutation (see SingleSlotRegistry).
+
+    ``run`` is opened by the worker, since this runs on the event loop and opening
+    it writes. So does ending it: when the thread is refused this raises, and that
+    is left to the caller."""
+    reg.spawn_worker(
+        lambda: sweep(
+            reg, handle, playlists_dir=playlists_dir, on_complete=on_complete, run=run.begin()
+        ),
+        name="musicdrop-disk-sync",
+    )

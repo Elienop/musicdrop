@@ -42,7 +42,6 @@ from beets.util.lyrics import INSTRUMENTAL_LYRICS, Lyrics
 from beetsplug._utils.requests import HTTPNotFoundError
 
 from app.activity.reasons import failure_reason
-from app.activity.recorder import get_recorder
 from app.beets.edit import ForeignTrackError, _validate_track_ids
 from app.beets.library import (
     LibraryHandle,
@@ -874,7 +873,7 @@ def _album_scope_label(lib: Library, album_id: int) -> str:
         return label or f"album {album_id}"
 
 
-def start_album_lyrics_op(
+async def start_album_lyrics_op(
     request_obj: Any, album_id: int, on_complete: Callable[[], None] | None = None
 ) -> LyricsBackfillStatus:
     """Start an album-scoped lyrics fetch JOB (marching progress); returns its status.
@@ -890,7 +889,9 @@ def start_album_lyrics_op(
     """
     from fastapi import HTTPException
     from fastapi import status as http_status
+    from fastapi.concurrency import run_in_threadpool
 
+    from app.import_jobs.history import PendingRun
     from app.library_busy import raise_if_library_busy
     from app.lyrics_jobs.registry import get_lyrics_backfill
     from app.lyrics_jobs.runner import start_backfill
@@ -915,16 +916,23 @@ def start_album_lyrics_op(
         ) from None
     app_settings = getattr(app.state, "settings", None)
     delay = float(getattr(app_settings, "lyrics_backfill_delay_seconds", 0.2))
-    start_backfill(
-        reg,
-        handle,
-        delay=delay,
-        write=write,
-        album_id=album_id,
-        recheck_misses=True,
-        on_complete=on_complete,
-        run=get_recorder().open_run("lyrics", trigger="manual", subject=label),
-    )
+    # Opened by the worker: opening it here would write on the event loop.
+    run = PendingRun("lyrics", trigger="manual", subject=label)
+    try:
+        start_backfill(
+            reg,
+            handle,
+            delay=delay,
+            write=write,
+            album_id=album_id,
+            recheck_misses=True,
+            on_complete=on_complete,
+            run=run,
+        )
+    except Exception:
+        # No worker, so nothing else will end it. In the threadpool: it writes.
+        await run_in_threadpool(run.close, "failed", error=reg.state().error)
+        raise
     return reg.state()
 
 

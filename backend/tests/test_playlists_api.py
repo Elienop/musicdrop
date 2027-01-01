@@ -1,6 +1,9 @@
+import asyncio
 import json
 import os
+import threading
 from pathlib import Path
+from typing import Any
 
 import pytest
 from beets.library import Item
@@ -8,7 +11,9 @@ from fastapi.testclient import TestClient
 from requests.exceptions import ConnectionError as ReqConnectionError
 
 from app.activity import store as activity_store
+from app.activity.recorder import Recorder, RunHandle
 from app.api import playlists as playlists_api
+from app.api.plex import get_plex_store
 from app.beets.library import LibraryHandle, _require_id
 from app.config import settings
 from app.models.playlist import PendingTrack, Playlist, PlaylistDetail
@@ -1662,3 +1667,100 @@ def test_a_sync_that_syncs_to_no_account_writes_no_run(
     assert client.post(f"/api/playlists/{pid}/sync").status_code == 409
 
     assert len(_runs()) == 1  # the first sync, to the owner
+
+
+@pytest.mark.parametrize("library_readable", [True, False])
+def test_the_run_of_a_sync_is_opened_off_the_event_loop(
+    library_readable: bool,
+    client: TestClient,
+    beets_library: LibraryHandle,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Opening it waits for the store's lock, which a job or a slow disk can hold.
+
+    Also for a sync that fails before it writes a line: closing would open it then.
+    """
+    pid, _ = _synced_to_owner(client, beets_library, monkeypatch)
+    on_loop: list[bool] = []
+    open_run = Recorder.open_run
+
+    def watched(recorder: Recorder, *args: Any, **kwargs: Any) -> RunHandle:
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            on_loop.append(False)
+        else:
+            on_loop.append(True)
+        return open_run(recorder, *args, **kwargs)
+
+    monkeypatch.setattr(Recorder, "open_run", watched)
+    if not library_readable:
+
+        def _unreadable(*args: object) -> object:
+            raise OSError("stale file handle")
+
+        monkeypatch.setattr(playlists_api, "_plex_specs_for", _unreadable)
+
+    answer = client.post(f"/api/playlists/{pid}/sync")
+    assert answer.status_code == (200 if library_readable else 502)
+
+    assert on_loop == [False]
+
+
+class _Held:
+    """Holds a sync's thread at one step until its request is cancelled."""
+
+    def __init__(self) -> None:
+        self._reached = threading.Event()
+        self._cancelled = threading.Event()
+
+    def wait(self) -> None:
+        self._reached.set()
+        assert self._cancelled.wait(10)
+
+    def sync(self, playlist_id: str, handle: LibraryHandle) -> None:
+        async def request() -> None:
+            sync = asyncio.create_task(
+                playlists_api.sync_playlist_endpoint(playlist_id, _dir(), handle, get_plex_store())
+            )
+            assert await asyncio.to_thread(self._reached.wait, 10)
+            sync.cancel()
+            self._cancelled.set()
+            with pytest.raises(asyncio.CancelledError):
+                await sync
+
+        asyncio.run(request())
+
+
+def test_a_cancelled_sync_closes_its_run(
+    client: TestClient, beets_library: LibraryHandle, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pid, _ = _synced_to_owner(client, beets_library, monkeypatch)
+    held = _Held()
+
+    def syncing(*_args: object, **_kwargs: object) -> dict[str, PlexTargetState]:
+        held.wait()
+        return {}
+
+    monkeypatch.setattr(plex_sync, "sync_playlist_to_targets", syncing)
+    held.sync(pid, beets_library)
+
+    assert _runs()[1:] == [("plex_sync", "manual", "Mix", "failed", "CancelledError")]
+
+
+def test_a_sync_cancelled_while_its_run_is_being_opened_still_closes_it(
+    client: TestClient, beets_library: LibraryHandle, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The thread opens the run after the request has gone, and nobody else knows of it."""
+    pid, _ = _synced_to_owner(client, beets_library, monkeypatch)
+    held = _Held()
+    open_run = Recorder.open_run
+
+    def opening(recorder: Recorder, *args: Any, **kwargs: Any) -> RunHandle:
+        held.wait()
+        return open_run(recorder, *args, **kwargs)
+
+    monkeypatch.setattr(Recorder, "open_run", opening)
+    held.sync(pid, beets_library)
+
+    assert _runs()[1:] == [("plex_sync", "manual", "Mix", "failed", "CancelledError")]
