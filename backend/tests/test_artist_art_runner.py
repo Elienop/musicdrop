@@ -493,6 +493,50 @@ async def test_a_background_error_is_never_no_image(sweep: Any) -> None:
     ]
 
 
+_SECRET_URL = "http://someuser:fakepass@host/v3?api_key=fake-unknown-token"
+
+
+def _refused() -> httpx.HTTPStatusError:
+    """Nothing tells the masker these values, so masking cannot be what hides them."""
+    request = httpx.Request("GET", _SECRET_URL)
+    return httpx.HTTPStatusError(
+        f"Client error '401 Unauthorized' for url '{_SECRET_URL}'",
+        request=request,
+        response=httpx.Response(401, request=request),
+    )
+
+
+def _source_error(text: str, cause: Exception) -> TransientSourceError:
+    """As a source raises it: its own words, the client's text, and the cause."""
+    error = TransientSourceError(f"{text}: {cause}")
+    error.__cause__ = cause
+    return error
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("cause", "reason"),
+    [
+        (_refused(), "HTTP 401"),
+        (httpx.ConnectTimeout(f"timed out: {_SECRET_URL}"), "ConnectTimeout"),
+        # Not a client's text: this one is ours and says what happened.
+        (ValueError("not a public address"), "fanart.tv error: not a public address"),
+    ],
+    ids=["status", "no-answer", "our-own-refusal"],
+)
+async def test_a_background_failure_is_stored_without_the_clients_text(
+    sweep: Any, cause: Exception, reason: str
+) -> None:
+    down = _source_error("fanart.tv error", cause)
+
+    await sweep(["Fayrouz"], _Posters(), _Backgrounds(down))
+
+    assert [(i[4], i[5]) for i in _items()] == [
+        ("connection_failed", reason),
+        ("source_failed", reason),
+    ]
+
+
 @pytest.mark.anyio
 async def test_an_artist_whose_two_lookups_failed_is_one_hit_with_both_reasons(
     sweep: Any,
@@ -602,6 +646,27 @@ async def test_a_crashed_job_closes_its_run_with_the_jobs_own_error(message: str
 
     assert reg.state().error == (message or "RuntimeError")
     assert _run_row()[:2] == ("failed", reg.state().error)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("crash", "reason"),
+    [(_refused(), "HTTP 401"), (httpx.InvalidURL(f"bad: {_SECRET_URL}"), "InvalidURL")],
+    ids=["status", "bad-address"],
+)
+async def test_a_job_a_request_crashed_is_stored_without_the_clients_text(
+    crash: Exception, reason: str
+) -> None:
+    """The page keeps the text it has always shown."""
+    reg = ArtistArtBackfillRegistry()
+
+    async def boom(name: str) -> ArtistArtOutcome:
+        raise crash
+
+    await _sweep_closing(reg, names=["A"], fetch_one=boom)
+
+    assert reg.state().error == str(crash)
+    assert _run_row()[:2] == ("failed", reason)
 
 
 @pytest.mark.anyio

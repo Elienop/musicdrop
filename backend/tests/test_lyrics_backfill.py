@@ -720,12 +720,12 @@ def test_the_history_lists_each_search_and_only_counts_the_skips(
         "In Rainbows - Bodysnatchers": ("plain", "ok", "lrclib"),
         "Extras - Silence": ("instrumental", "ok", "lrclib"),
         "Extras - Nowhere": ("not_found", "ok", None),
-        "Extras - Down": ("fetch_failed", "failed", "lrclib: ReadTimeout: read timed out"),
+        "Extras - Down": ("fetch_failed", "failed", "lrclib: ReadTimeout"),
     }
     [outage] = [row for row in rows if row.kind == "connection"]
     assert (outage.label, outage.detail, outage.hits) == (
         "lrclib",
-        "ReadTimeout: read timed out",
+        "ReadTimeout",
         1,
     )
     step = next(iter(edit_lib.items("title:15")))
@@ -795,7 +795,7 @@ def test_an_outage_shows_even_when_another_source_had_the_lyrics(
     )
 
     rows = {row.key: row for row in item_rows()}
-    assert rows["conn:lrclib"].detail == "ConnectionError: refused"
+    assert rows["conn:lrclib"].detail == "ConnectionError"
     [nude] = [row for row in rows.values() if row.label.endswith("Nude")]
     assert (nude.status, nude.detail) == ("plain", "genius")
 
@@ -803,7 +803,10 @@ def test_an_outage_shows_even_when_another_source_had_the_lyrics(
 def test_a_google_failure_is_stored_without_its_key(
     edit_lib: Library, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """beets' own Google backend: its key is in the address the error quotes."""
+    """beets' own Google backend: its key is in the address the error quotes.
+
+    The address itself is not stored either.
+    """
 
     def refuse(
         _adapter: requests.adapters.HTTPAdapter, request: requests.PreparedRequest, **_: Any
@@ -832,11 +835,45 @@ def test_a_google_failure_is_stored_without_its_key(
 
     rows = item_rows()
     assert [row.status for row in rows if row.kind == "track"] == ["fetch_failed"] * 3
-    for row in rows:
-        assert row.detail is not None
-        assert "HTTPError: 500 Server Error" in row.detail
-        assert "key=***&" in row.detail
-        assert "AIza" not in row.detail
+    assert {row.detail for row in rows if row.kind == "track"} == {"google: HTTP 500"}
+    assert [row.detail for row in rows if row.kind == "connection"] == ["HTTP 500"]
+
+
+_SECRET_URL = "http://someuser:fakepass@host/api?key=fake-unknown-token"
+
+
+def _refused() -> requests.HTTPError:
+    response = requests.Response()
+    response.status_code = 503
+    return requests.HTTPError(f"503 Server Error for url: {_SECRET_URL}", response=response)
+
+
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [
+        (_refused(), "HTTP 503"),
+        (
+            requests.ConnectionError(f"Max retries exceeded with url: {_SECRET_URL}"),
+            "ConnectionError",
+        ),
+    ],
+    ids=["status", "no-answer"],
+)
+def test_a_failed_source_is_stored_as_its_status_or_class(
+    edit_lib: Library, tmp_path: Path, failure: requests.RequestException, reason: str
+) -> None:
+    """Nothing told the masker about these values, so masking cannot be what hides them."""
+    sweep(
+        _started(),
+        _handle(edit_lib, tmp_path),
+        delay=0.0,
+        write=False,
+        make_plugin=_plugin_answering({"Nude": failure}),
+        run=_open_run(),
+    )
+
+    failed = {row.kind: row.detail for row in item_rows() if row.result == "failed"}
+    assert failed == {"connection": reason, "track": f"lrclib: {reason}"}
 
 
 def test_the_run_closes_as_done(edit_lib: Library, tmp_path: Path) -> None:

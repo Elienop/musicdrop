@@ -8,7 +8,6 @@ from fastapi.testclient import TestClient
 from requests.exceptions import ConnectionError as ReqConnectionError
 
 from app.activity import store as activity_store
-from app.activity.masking import MASK
 from app.api import playlists as playlists_api
 from app.beets.library import LibraryHandle, _require_id
 from app.config import settings
@@ -1595,9 +1594,7 @@ def test_an_unreachable_plex_is_a_failed_run_with_no_token_in_it(
     assert client.post(f"/api/playlists/{pid}/sync").status_code == 502
 
     assert _runs() == [("plex_sync", "manual", "Mix", "failed", "Plex sync failed.")]
-    assert _history("SELECT key, detail FROM item") == [
-        ("conn:Plex", f"no route to /?X-Plex-Token={MASK}")
-    ]
+    assert _history("SELECT key, detail FROM item") == [("conn:Plex", "ConnectionError")]
 
 
 def test_unreadable_library_files_are_a_failed_run(

@@ -74,22 +74,21 @@ _SCHEMA: Final = (
 
 
 def _create_schema(conn: sqlite3.Connection) -> None:
-    """Create the tables and mark them created, in one transaction."""
+    """Create the tables and mark them created, in one transaction.
+
+    A failure is undone by :func:`_open`, which closes the connection.
+    """
     conn.execute("BEGIN IMMEDIATE")
-    try:
-        for statement in _SCHEMA:
-            conn.execute(statement)
-        conn.execute("PRAGMA user_version = 1")
-        conn.execute("COMMIT")
-    except BaseException:
-        # A failure SQLite already rolled back leaves no transaction to end.
-        if conn.in_transaction:
-            conn.execute("ROLLBACK")
-        raise
+    for statement in _SCHEMA:
+        conn.execute(statement)
+    conn.execute("PRAGMA user_version = 1")
+    conn.execute("COMMIT")
 
 
 def _open(activity_dir: Path) -> sqlite3.Connection:
-    activity_dir.mkdir(parents=True, exist_ok=True)
+    # For the owner only, like the settings files that hold credentials. The mode
+    # is this folder's, not its parents', and an existing folder keeps its own.
+    activity_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     # ``isolation_level=None``: each statement commits by itself.
     conn = sqlite3.connect(activity_dir / DB_NAME, isolation_level=None, check_same_thread=False)
     try:
@@ -124,9 +123,10 @@ def open_store(activity_dir: Path) -> sqlite3.Connection | None:
             if conn is None:
                 conn = _CONNECTIONS[key] = _open(activity_dir)
             return conn
-    except (OSError, RuntimeError, sqlite3.Error) as exc:
-        # ``RuntimeError`` is ``Path.resolve`` on a symlink loop. ``%r`` keeps a
-        # newline in the setting from forging a second log line.
+    except (OSError, RuntimeError, ValueError, sqlite3.Error) as exc:
+        # ``Path.resolve`` raises ``RuntimeError`` on a symlink loop and ``ValueError``
+        # on a NUL. ``%r`` keeps a newline in the setting from forging a second log
+        # line.
         operator_logger.warning(
             "the activity history at %r could not be opened (%r), so none is kept."
             " Set MUSICDROP_ACTIVITY_DIR to a folder MusicDrop can read and write,"

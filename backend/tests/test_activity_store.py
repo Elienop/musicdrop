@@ -3,6 +3,7 @@
 import logging
 import os
 import sqlite3
+import stat
 from pathlib import Path
 
 import pytest
@@ -46,6 +47,27 @@ def test_open_creates_the_file_and_schema(tmp_path: Path) -> None:
     assert conn.execute("PRAGMA user_version").fetchone() == (1,)
     tables = conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
     assert {name for (name,) in tables} == {"run", "item"}
+
+
+def _mode(path: Path) -> int:
+    return stat.S_IMODE(path.stat().st_mode)
+
+
+def test_only_the_folder_it_creates_is_private(tmp_path: Path) -> None:
+    parent = tmp_path / "data"
+    before = os.umask(0o022)
+    try:
+        _open(parent / "activity")
+    finally:
+        os.umask(before)
+
+    assert (_mode(parent), _mode(parent / "activity")) == (0o755, 0o700)
+
+
+def test_an_existing_folder_keeps_its_mode(tmp_path: Path) -> None:
+    tmp_path.chmod(0o750)
+    _open(tmp_path)
+    assert _mode(tmp_path) == 0o750
 
 
 def test_a_reopened_store_keeps_its_rows(tmp_path: Path) -> None:
@@ -152,6 +174,28 @@ def test_a_symlink_loop_returns_none(tmp_path: Path, caplog: pytest.LogCaptureFi
         assert store.open_store(loop) is None
 
     assert len(_operator_warnings(caplog)) == 1
+
+
+def test_a_folder_name_no_path_can_hold_returns_none(caplog: pytest.LogCaptureFixture) -> None:
+    """``Path.resolve`` raises a plain ``ValueError`` on a NUL."""
+    with caplog.at_level(logging.WARNING):
+        assert store.open_store(Path("/activity\0")) is None
+
+    assert len(_operator_warnings(caplog)) == 1
+
+
+def test_a_schema_that_fails_part_way_leaves_no_tables(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Closing the connection is what undoes the half-made schema."""
+    with monkeypatch.context() as patched:
+        patched.setattr(store, "_SCHEMA", (*store._SCHEMA, "CREATE nonsense"))
+        assert store.open_store(tmp_path) is None
+
+    conn = _open(tmp_path)
+
+    _add_run_with_item(conn, run_id=1)
+    assert conn.execute("SELECT run_id FROM item").fetchall() == [(1,)]
 
 
 def test_deleting_a_run_deletes_its_items(tmp_path: Path) -> None:

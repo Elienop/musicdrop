@@ -516,8 +516,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         live: LibraryHandle = app.state.beets_library
         close_library(live.lib)
         # After the import drain above, so an import that finished in it is
-        # recorded. Reset first: a worker still running must find no recorder
-        # rather than a closed file, which it would report as a failed write.
+        # recorded. Reset first: a worker still running then records nothing
+        # through the run it holds, where a closed file would read as a failed
+        # write. One that asks for a NEW run from here on builds a recorder again,
+        # which can reopen the file; the next boot closes that run if it is open.
         reset_recorder()
         close_connections()
         # Remove the broker before the event loop is torn down so that any

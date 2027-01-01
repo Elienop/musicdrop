@@ -7,8 +7,13 @@ value. plexapi's ``SecretsFilter`` (``plexapi/utils.py:111``) does this for the
 
 Two limits, both deliberate: a credential under :data:`MIN_SECRET_LENGTH`
 characters and a user name are left alone, because blanking ``kodi`` or
-``admin`` would eat ordinary words. And only the value AS CONFIGURED is known:
-mask a text before cutting, wrapping or encoding it.
+``admin`` would eat ordinary words. And a value is only known as configured and
+fully percent-encoded: mask a text before cutting, wrapping or encoding it.
+
+The password of a URL is the one thing blanked by its place, known or not. An
+HTTP client encodes only some of its characters, and quotes the result: httpx
+hides it in ``repr(URL)`` alone (``httpx/_urls.py:382``), not in its error text
+(``httpx/_models.py:816``), and requests quotes it too (``requests/models.py:1158``).
 """
 
 from __future__ import annotations
@@ -19,6 +24,7 @@ import threading
 from collections import deque
 from collections.abc import Callable
 from typing import Final
+from urllib.parse import quote
 
 from app.config import settings
 
@@ -26,6 +32,10 @@ logger = logging.getLogger(__name__)
 
 MASK: Final = "***"
 MIN_SECRET_LENGTH: Final = 6
+#: The password in ``scheme://user:password@``. It runs to the LAST ``@`` before
+#: the path, since one typed by hand can hold an ``@``, as can a user name that is
+#: a mail address.
+_URL_PASSWORD: Final = re.compile(r"(?<=://)([^\s/?#:]*):[^\s/?#]+@")
 #: How many values learned at runtime or since replaced are kept; the oldest is
 #: forgotten first. The configured ones are held apart and never pushed out.
 MAX_NOTED: Final = 256
@@ -41,10 +51,10 @@ _longest_first: tuple[str, ...] = ()
 
 
 def mask(text: str) -> str:
-    """``text`` with every known credential value replaced by :data:`MASK`."""
+    """``text`` with every known credential and every URL password replaced by :data:`MASK`."""
     for secret in _longest_first:
         text = text.replace(secret, MASK)
-    return text
+    return _URL_PASSWORD.sub(rf"\1:{MASK}@", text)
 
 
 def note(secret: str) -> None:
@@ -105,7 +115,10 @@ def _remember(value: str) -> None:
 def _publish() -> None:
     """Rebuild what :func:`mask` reads. The caller holds the lock."""
     global _longest_first
-    _longest_first = tuple(sorted(_configured.union(_noted), key=len, reverse=True))
+    known = _configured.union(_noted)
+    # ``replace``: a value that is not UTF-8 must not stop the others from loading.
+    encoded = {quote(value, safe="", errors="replace") for value in known}
+    _longest_first = tuple(sorted(known | encoded, key=len, reverse=True))
 
 
 # The imports below are local because these modules call ``refresh`` themselves.

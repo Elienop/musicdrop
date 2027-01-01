@@ -7,10 +7,12 @@ from __future__ import annotations
 
 import logging
 import threading
+from collections.abc import Callable
 from pathlib import Path
 
 import httpx
 import pytest
+import requests
 import respx
 from fastapi.testclient import TestClient
 
@@ -202,6 +204,104 @@ def test_a_url_without_a_password_blanks_nothing(client: TestClient, url: str) -
     client.put("/api/slskd/settings", json={"base_url": url})
     text = f"cannot reach {url}"
     assert mask(text) == text
+
+
+def _httpx_error(url: str) -> Exception:
+    transport = httpx.MockTransport(lambda _request: httpx.Response(401))
+    with httpx.Client(transport=transport) as client, pytest.raises(httpx.HTTPError) as caught:
+        client.get(url).raise_for_status()
+    return caught.value
+
+
+def _requests_error(url: str) -> Exception:
+    response = requests.Response()
+    response.status_code = 401
+    response.url = str(requests.Request("GET", url).prepare().url)
+    with pytest.raises(requests.HTTPError) as caught:
+        response.raise_for_status()
+    return caught.value
+
+
+@pytest.mark.parametrize("fail", [_httpx_error, _requests_error], ids=["httpx", "requests"])
+@pytest.mark.parametrize(
+    "password",
+    ["fakepass", "fake@pass", "fake:pass", "fake pass", "fake<pass", 'fake"pass', "fake%40pass"],
+    ids=["plain", "at-sign", "colon", "space", "angle", "quote", "already-encoded"],
+)
+def test_a_url_password_nothing_configured_is_masked(
+    fail: Callable[[str], Exception], password: str
+) -> None:
+    """beets' own service addresses are no source, and a client encodes what it quotes."""
+    masked = mask(str(fail(f"http://someuser:{password}@host:81/x")))
+
+    assert f"http://someuser:{MASK}@host:81/x" in masked
+    assert "fake" not in masked
+    assert "pass" not in masked
+
+
+@pytest.mark.parametrize(
+    ("text", "masked"),
+    [
+        ("http://u:fake@pass@host/a", "http://u:***@host/a"),
+        ("http://me@mail.test:fakepass@host/a", "http://me@mail.test:***@host/a"),
+        ("http://:fakepass@host/a", "http://:***@host/a"),
+        ("http://a:1 and https://u:fakepass@b", "http://a:1 and https://u:***@b"),
+        ("http://u:***@host", "http://u:***@host"),
+    ],
+    ids=["at-sign-not-encoded", "mail-address-as-user", "no-user", "second-url", "masked-already"],
+)
+def test_the_password_ends_at_the_last_at_sign_before_the_path(text: str, masked: str) -> None:
+    assert mask(text) == masked
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "http://someuser@host:5030/a",
+        "http://host:32400/@music/",
+        "http://host/some:folder-name@music",
+        "http://host:80?next=a@b",
+        "http://host:80#a@b",
+        "http://host:80 wrote to a@b",
+        "/music/some:folder-name@home/",
+        "C:/music/@home/",
+    ],
+)
+def test_a_url_with_no_password_is_left_whole(text: str) -> None:
+    assert mask(text) == text
+
+
+def test_a_known_value_is_masked_as_a_request_encodes_it() -> None:
+    """A Google engine id holds a ``:``, which a request's address spells ``%3A``."""
+    masking.note("fake:engine/id")
+
+    url = requests.Request("GET", "http://host", params={"cx": "fake:engine/id"}).prepare().url
+
+    assert mask(f"500 for url: {url}") == "500 for url: http://host/?cx=***"
+    assert is_masked("fake:engine/id")
+
+
+def test_a_configured_value_is_masked_as_a_request_encodes_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "plex_token", "fake:plex/token")
+    masking.refresh()
+    assert is_masked("fake%3Aplex%2Ftoken")
+
+
+def test_a_value_that_cannot_be_encoded_does_not_stop_a_refresh(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An environment variable that is not UTF-8 arrives as lone surrogates."""
+    monkeypatch.setattr(settings, "plex_token", "fake-\udcf6-token")
+    monkeypatch.setattr(settings, "slskd_token", "fake-slskd-key")
+
+    masking.refresh()
+    masking.note("fake-\udcf7-noted")
+
+    assert is_masked("fake-\udcf6-token")
+    assert is_masked("fake-\udcf7-noted")
+    assert is_masked("fake-slskd-key")
 
 
 def test_a_new_password_hash_is_masked_as_soon_as_it_is_written() -> None:

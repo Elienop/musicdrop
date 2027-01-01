@@ -5,10 +5,11 @@ from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
+from requests import Response
 from requests.exceptions import ConnectionError as ReqConnectionError
+from requests.exceptions import HTTPError
 
 from app.activity import store as activity_store
-from app.activity.masking import MASK
 from app.activity.recorder import get_recorder
 from app.config import settings
 from app.models.plex import MISSING_TRACKS_CAP, PlexTargetState
@@ -2555,10 +2556,10 @@ def test_an_account_error_is_a_connection_row_with_no_token_in_it(
 
     states, counts = _recorded_fan_out([_p("/m/10"), _named(5, "/m/gone", "A", "T")])
 
-    masked = f"Max retries exceeded with url: /?X-Plex-Token={MASK}"
+    reason = "ConnectionError"
     assert _history_items() == [
-        ("conn:Plex", "connection", "Plex", "failed", "connection_failed", masked, None),
-        ("account:7", "connection", "Account 7", "failed", "account_failed", masked, None),
+        ("conn:Plex", "connection", "Plex", "failed", "connection_failed", reason, None),
+        ("account:7", "account", "Account 7", "failed", "account_failed", reason, None),
         ("track:5", "track", "A · T", "attention", "not_matched", "Owner's account", 5),
     ]
     assert counts == {"connection_failed": 1, "account_failed": 1, "matched": 1, "not_matched": 1}
@@ -2567,8 +2568,65 @@ def test_an_account_error_is_a_connection_row_with_no_token_in_it(
         path.read_bytes() for path in Path(settings.activity_dir).iterdir() if "wal" in path.name
     ]
     assert len(stored) == 1
-    assert b"Max retries" in stored[0]  # the control: the text itself did arrive
+    assert reason.encode() in stored[0]  # the control: the rows are in these bytes
     assert token.encode() not in stored[0]
+
+
+def _refused_by_plex() -> HTTPError:
+    """Nothing tells the masker these values, so masking cannot be what hides them."""
+    response = Response()
+    response.status_code = 503
+    url = "http://someuser:fakepass@plex/?X-Plex-Token=fake-unknown-token"
+    return HTTPError(f"503 Server Error for url: {url}", response=response)
+
+
+def test_a_failed_account_is_stored_as_the_status(monkeypatch: pytest.MonkeyPatch) -> None:
+    server = _library(10)
+
+    def _connect(base_url: str, token: str) -> object:
+        if token == "t":
+            return server
+        raise _refused_by_plex()
+
+    monkeypatch.setattr(sync.client, "connect", _connect)
+
+    _recorded_fan_out([_p("/m/10")])
+
+    assert _sql("SELECT kind, detail FROM item ORDER BY id") == [
+        ("connection", "HTTP 503"),
+        ("account", "HTTP 503"),
+    ]
+
+
+def test_a_plex_that_refuses_the_owner_is_stored_as_the_status(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _connect(base_url: str, token: str) -> object:
+        raise _refused_by_plex()
+
+    monkeypatch.setattr(sync.client, "connect", _connect)
+
+    with pytest.raises(PlexConnectionError, match=r"^Plex sync failed\.$"):
+        _recorded_fan_out([_p("/m/10")])
+
+    assert _sql("SELECT kind, detail FROM item") == [("connection", "HTTP 503")]
+
+
+def test_our_own_sentence_for_a_failed_account_is_stored_whole(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _no_token(base_url: str, token: str) -> object:
+        if token == "t":
+            return server
+        raise PlexConnectionError("Plex gave no access token for this account.")
+
+    server = _library(10)
+    monkeypatch.setattr(sync.client, "connect", _no_token)
+
+    _recorded_fan_out([_p("/m/10")])
+
+    sentence = "Plex gave no access token for this account."
+    assert _sql("SELECT detail FROM item") == [(sentence,), (sentence,)]
 
 
 def test_two_failed_accounts_are_two_items_and_one_connection_row(
@@ -2626,7 +2684,7 @@ def test_a_smart_playlist_is_a_failed_account_but_not_a_connection_problem(
     assert _history_items() == [
         (
             "account:admin",
-            "connection",
+            "account",
             "Owner's account",
             "failed",
             "account_failed",

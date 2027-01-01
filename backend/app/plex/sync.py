@@ -67,6 +67,7 @@ from typing import Any
 
 from plexapi.exceptions import NotFound
 
+from app.activity.reasons import failure_reason
 from app.activity.recorder import NULL_RUN, RunHandle
 from app.models.plex import (
     MISSING_TRACKS_CAP,
@@ -961,8 +962,9 @@ def sync_playlist_to_targets(
 
 
 def _reason(exc: Exception) -> str:
-    """Why, for the history, which masks credentials. Never for the UI: see ``_safe_reconcile``."""
-    return str(exc) or type(exc).__name__
+    """Why, for the history: our own sentence, else the failure's class or status.
+    Never for the UI: see ``_safe_reconcile``."""
+    return str(exc) if isinstance(exc, PlexConnectionError) else failure_reason(exc)
 
 
 def _account_label(key: str) -> str:
@@ -973,7 +975,7 @@ def _account_label(key: str) -> str:
 def _record_failed_account(run: RunHandle, account: str, reason: str) -> None:
     run.item(
         f"account:{account}",
-        kind="connection",
+        kind="account",
         label=_account_label(account),
         result="failed",
         status="account_failed",

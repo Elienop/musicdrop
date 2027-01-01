@@ -651,10 +651,10 @@ def test_a_failed_outcome_names_every_backend_that_raised_once(edit_lib: Library
 
     assert (out.status, out.synced) == ("fetch_failed", None)
     assert out.backend_errors == {
-        "lrclib": "ReadTimeout: read timed out",
-        "genius": "KeyError: 'meta'",
+        "lrclib": "ReadTimeout",
+        "genius": "KeyError",
     }
-    assert out.error == "lrclib: ReadTimeout: read timed out; genius: KeyError: 'meta'"
+    assert out.error == "lrclib: ReadTimeout; genius: KeyError"
 
 
 def test_an_error_without_a_text_is_named_by_its_type(edit_lib: Library) -> None:
@@ -678,4 +678,4 @@ def test_lyrics_found_after_another_backend_raised_still_report_that_backend(
     out = fetch_item_lyrics(plugin, _first_item(edit_lib), force=False, write=False)
 
     assert (out.status, out.source, out.error) == ("found", "genius", None)
-    assert out.backend_errors == {"lrclib": "ConnectionError: refused"}
+    assert out.backend_errors == {"lrclib": "ConnectionError"}

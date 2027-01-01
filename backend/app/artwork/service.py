@@ -19,8 +19,10 @@ from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 
+import httpx
 from fastapi.concurrency import run_in_threadpool
 
+from app.activity.reasons import failure_reason
 from app.artwork.cache import NEGATIVE, ArtistImageCache, CachedImage
 from app.artwork.rate_limit import TokenBucketLimiter
 from app.artwork.source import ArtistImageSource, TransientSourceError
@@ -109,7 +111,11 @@ class ArtistImageService:
                 resolved = await self._source.resolve(name, mbid=mbid)
         except TransientSourceError as exc:
             self._cache.store_negative(name, ttl_seconds=self._transient_ttl_seconds)
-            return ImageMiss(error=str(exc))
+            # Our own words, unless a request failed: then ``exc`` quotes the client's.
+            cause = exc.__cause__
+            return ImageMiss(
+                error=failure_reason(cause) if isinstance(cause, httpx.HTTPError) else str(exc)
+            )
 
         if resolved is None:
             self._cache.store_negative(name, ttl_seconds=self._negative_ttl_seconds)

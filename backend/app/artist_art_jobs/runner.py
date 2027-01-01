@@ -18,6 +18,7 @@ from typing import Any, Literal
 
 import httpx
 
+from app.activity.reasons import failure_reason
 from app.activity.recorder import NULL_RUN, RunHandle
 from app.artist_art_jobs.registry import ArtistArtBackfillRegistry
 from app.artwork.cache import ArtistImageCache
@@ -96,7 +97,9 @@ async def _default_fetch_one(
             bg = await bg_source.resolve_background(mbid)
         except TransientSourceError as exc:
             bg = None
-            errors.append(str(exc))
+            # Our own words, unless a request failed: then ``exc`` quotes the client's.
+            cause = exc.__cause__
+            errors.append(failure_reason(cause) if isinstance(cause, httpx.HTTPError) else str(exc))
         if bg is not None:
             background = (bg.data, bg.content_type)
     # Asked here, per artist, and not once when the job started: the Trash dir's
@@ -197,7 +200,9 @@ async def sweep_async(
         _log.exception("artist art backfill crashed")
         error = str(exc) or exc.__class__.__name__
         reg.fail(error)
-        run.close("failed", error=error)
+        # ``InvalidURL`` is no ``HTTPError``, and no source catches it.
+        failed_request = isinstance(exc, (httpx.HTTPError, httpx.InvalidURL))
+        run.close("failed", error=failure_reason(exc) if failed_request else error)
     finally:
         # Fire once on termination (done/stopped/fail) so open tabs repaint the
         # just-written artist art — same contract as the reorganize sweep.

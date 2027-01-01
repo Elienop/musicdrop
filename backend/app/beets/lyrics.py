@@ -41,6 +41,7 @@ from beets.library import Library
 from beets.util.lyrics import INSTRUMENTAL_LYRICS, Lyrics
 from beetsplug._utils.requests import HTTPNotFoundError
 
+from app.activity.reasons import failure_reason
 from app.activity.recorder import get_recorder
 from app.beets.edit import ForeignTrackError, _validate_track_ids
 from app.beets.library import (
@@ -688,12 +689,6 @@ def _apply_fetched_result(
     return None
 
 
-def _short_error(exc: Exception) -> str:
-    """The error's type and text. Not masked here, and not to be cut here either:
-    the masker knows whole credentials only, and a request's text quotes its URL."""
-    return f"{type(exc).__name__}: {exc}".removesuffix(": ")
-
-
 def _try_backend(
     backend: Any,
     item: Any,
@@ -733,7 +728,7 @@ def _try_backend(
             _backend_name(backend),
             exc,
         )
-        return None, _short_error(exc)
+        return None, failure_reason(exc)
     if result is None:
         return None, None
     return _apply_fetched_result(item_id, item, result, write=write), None

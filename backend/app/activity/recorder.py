@@ -47,7 +47,8 @@ RunKind = Literal[
     "connection",
 ]
 Trigger = Literal["manual", "automatic"]
-ItemKind = Literal["album", "track", "artist", "folder", "connection"]
+#: ``connection`` is for the rows :meth:`RunHandle.connection` writes, nothing else.
+ItemKind = Literal["album", "track", "artist", "folder", "account", "connection"]
 ResultClass = Literal["ok", "attention", "failed"]
 RunOutcome = Literal["done", "failed", "stopped", "interrupted"]
 
@@ -112,8 +113,18 @@ class RunHandle(Protocol):
     """One run, as the job doing the work sees it.
 
     No method raises, whatever it is given: a call with a wrong argument records
-    nothing. So pass ``str(exc)``, not ``exc``; a dropped ``close`` leaves the run
+    nothing. So pass text, never ``exc`` itself; a dropped ``close`` leaves the run
     reading as running until the next boot.
+
+    The text of a failure, in ``detail`` and ``error``:
+
+    - a NETWORK failure is ``failure_reason(exc)`` (``app/activity/reasons.py``),
+      because an HTTP client's own text quotes the address it called, with any
+      credential in it;
+    - ``str(exc)`` is for everything else.
+
+    Both are masked as well. The other fields are stored as given, so never put
+    an exception's text in one.
 
     A run the app restarts under is closed as interrupted. It keeps the counts
     of its items and loses its :meth:`count` totals, which are only in memory.
@@ -141,7 +152,10 @@ class RunHandle(Protocol):
         """
 
     def connection(self, service: str, detail: str) -> None:
-        """Record that ``service`` did not answer: one row per service, counting."""
+        """Record that ``service`` did not answer: one row per service, counting.
+
+        ``detail`` is the failure's class or HTTP status (see the class docstring).
+        """
 
     def count(self, name: str, n: int = 1) -> None:
         """Add to a total for things the run does not list."""
@@ -213,7 +227,7 @@ class _Run:
             "label": _text(label),
             "result": _text(result),
             "status": _text(status),
-            "detail": None if detail is None else _text(detail),
+            "detail": None if detail is None else _reason(detail),
             "album_id": None if album_id is None else operator.index(album_id),
             "item_id": None if item_id is None else operator.index(item_id),
             "last_at": None,
@@ -239,7 +253,7 @@ class _Run:
             "label": _text(service),
             "result": "failed",
             "status": "connection_failed",
-            "detail": _text(detail),
+            "detail": _reason(detail),
             "album_id": None,
             "item_id": None,
             "last_at": now,
@@ -261,7 +275,7 @@ class _Run:
 
     @_never_raises(None)
     def close(self, outcome: RunOutcome, *, error: str | None = None) -> None:
-        ended, reason = _text(outcome), None if error is None else _text(error)
+        ended, reason = _text(outcome), None if error is None else _reason(error)
 
         def write(conn: sqlite3.Connection) -> bool:
             if not _is_open(conn, self._id):
@@ -420,21 +434,29 @@ def _close(
 
 
 def _text(value: str) -> str:
-    """``value`` as it is stored. In this order: the masker knows whole values only.
+    """A name or a fixed word as it is stored. Not masked: blanking a name that
+    matches a credential would say what the credential is.
 
     Raises on anything but a ``str``, which is why the fixed words go through it
     too: SQLite refuses other types with an error that looks like a failed write.
     """
-    return _storable(mask(value), "replace")[:MAX_TEXT_LENGTH]
+    return _storable(value, "replace")[:MAX_TEXT_LENGTH]
+
+
+def _reason(value: str) -> str:
+    """The text of a failure as it is stored. Masked first: the masker knows whole
+    values only, and storing replaces characters and cuts."""
+    return _text(mask(value))
 
 
 def _key(value: str) -> str:
-    """Like :func:`_text`, but two different keys stay different.
+    """Like :func:`_text`, but two undecodable folder names stay two keys.
 
-    A key can hold a folder's path: ``replace`` would spell two undecodable
-    names alike, and a cut would join two that share a long beginning.
+    Two keys are still one row when they share their first
+    :data:`MAX_TEXT_LENGTH` characters, or when one is spelled as the other's
+    escape (a lone surrogate and its backslash form).
     """
-    return _storable(mask(value), "backslashreplace")
+    return _storable(value, "backslashreplace")[:MAX_TEXT_LENGTH]
 
 
 def _storable(value: str, errors: Literal["replace", "backslashreplace"]) -> str:

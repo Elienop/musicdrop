@@ -343,15 +343,25 @@ def test_two_folders_sqlite_cannot_spell_stay_two_items() -> None:
 def test_long_text_is_cut_to_500_characters() -> None:
     run = _open("s" * 501)
     run.item("k" * 600, kind="album", label="l" * 501, result="ok", status="x", detail="d" * 501)
+    assert _sql("SELECT key, label, detail FROM item") == [("k" * 500, "l" * 500, "d" * 500)]
     run.item("k" * 601, kind="album", label="other", result="ok", status="x")
     run.close("failed", error="e" * 501)
 
     assert _sql("SELECT subject, error FROM run") == [("s" * 500, "e" * 500)]
-    # The key is whole: two long paths often share their first 500 characters.
-    assert _sql("SELECT label, detail FROM item") == [("l" * 500, "d" * 500), ("other", None)]
+    # Two keys that share their first 500 characters are one row.
+    assert _sql("SELECT key, label, detail FROM item") == [("k" * 500, "other", None)]
 
 
-def test_a_noted_token_never_reaches_the_file() -> None:
+def test_a_key_is_cut_after_an_undecodable_name_is_spelled_out() -> None:
+    run = _open()
+    _album(run, "\udcf6" * 500)
+
+    assert _sql("SELECT length(key) FROM item") == [(500,)]
+
+
+def test_a_noted_token_is_masked_in_a_reason_and_nowhere_else() -> None:
+    """Only a reason quotes an exception. A name blanked elsewhere would give the
+    credential away: what is missing from ``*** · OK Computer`` is no secret."""
     token = "fake-plex-token"
     masking.note(token)
     url = f"GET http://plex/photo?X-Plex-Token={token} failed"
@@ -370,11 +380,48 @@ def test_a_noted_token_never_reaches_the_file() -> None:
     run.close("failed", error=f"error {url}")
     _restart()
 
-    folder = Path(settings.activity_dir)
-    files = [folder / store.DB_NAME, folder / f"{store.DB_NAME}-wal"]
-    content = b"".join(f.read_bytes() for f in files if f.exists())
-    assert b"X-Plex-Token=***" in content  # the control: the rows are in these bytes
-    assert token[:10].encode() not in content
+    masked = "GET http://plex/photo?X-Plex-Token=*** failed"
+    assert _sql("SELECT subject, error FROM run") == [(f"subject {url}", f"error {masked}")]
+    assert _sql("SELECT key, label, status, detail FROM item ORDER BY id") == [
+        (f"track:{url}", f"label {url}", f"status {token}", "x" * 490 + "***"),
+        (
+            f"conn:service {token}",
+            f"service {token}",
+            "connection_failed",
+            f"detail {masked}",
+        ),
+    ]
+    assert _counts() == {f"status {token}": 1, "connection_failed": 1, f"tally {token}": 1}
+
+
+def test_a_secret_spelled_like_our_own_words_does_not_blank_them() -> None:
+    for word in ("import", "manual", "imported", "failed", "connection", "skipped"):
+        masking.note(word)
+    run = _open()
+    run.item("album:1", kind="album", label="A", result="failed", status="imported")
+    run.connection("LRCLib", "x")
+    run.count("skipped")
+    run.close("failed")
+
+    assert _sql("SELECT kind, trigger, outcome FROM run") == [("import", "manual", "failed")]
+    assert _sql("SELECT kind, result, status FROM item ORDER BY id") == [
+        ("album", "failed", "imported"),
+        ("connection", "failed", "connection_failed"),
+    ]
+    assert _counts() == {"imported": 1, "connection_failed": 1, "skipped": 1}
+
+
+def test_a_reason_is_masked_before_it_is_made_storable() -> None:
+    """Once its odd character is replaced, the value is no longer the known one."""
+    secret = "fake-\udcf6-token"
+    masking.note(secret)
+    run = _open()
+    run.item("album:1", kind="album", label="A", result="failed", status="x", detail=secret)
+    run.connection("Plex", secret)
+    run.close("failed", error=secret)
+
+    assert _sql("SELECT detail FROM item") == [("***",), ("***",)]
+    assert _sql("SELECT error FROM run") == [("***",)]
 
 
 @pytest.mark.parametrize(
@@ -763,6 +810,39 @@ def test_boot_closes_interrupted_runs_then_prunes() -> None:
     # Shutdown released the file, so the next start can take it.
     assert not served.available
     assert store._CONNECTIONS == {}
+
+
+@pytest.mark.usefixtures("bootable")
+def test_boot_closes_interrupted_runs_before_the_size_limit_is_applied(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The limit never drops an open run, so pruning first would keep this one."""
+    monkeypatch.setattr(recorder, "MAX_ITEMS", 1)
+    for subject in ("Older", "Newer"):
+        _album(_open(subject), "album:1")
+    _restart()
+
+    with TestClient(app):
+        assert _sql("SELECT subject, outcome FROM run") == [("Newer", "interrupted")]
+
+
+@pytest.mark.usefixtures("bootable")
+def test_shutdown_drops_the_recorder_before_it_closes_the_file(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A worker still running then records nothing. On a closed file it would warn."""
+    runs: list[RunHandle] = []
+
+    def close_while_a_worker_records() -> None:
+        store.close_connections()
+        _album(runs[0], "album:late")
+
+    monkeypatch.setattr("app.main.close_connections", close_while_a_worker_records)
+    with TestClient(app):
+        runs.append(_open())
+
+    assert [w for w in _warnings(caplog) if "activity history" in w] == []
+    assert _sql("SELECT * FROM item") == []
 
 
 @pytest.mark.usefixtures("bootable")
