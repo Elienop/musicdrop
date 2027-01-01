@@ -96,6 +96,11 @@ const SettingsAccountPage = lazy(() =>
     default: m.SettingsAccountPage,
   })),
 );
+const SettingsActivityPage = lazy(() =>
+  import("@/pages/settings/SettingsActivityPage").then((m) => ({
+    default: m.SettingsActivityPage,
+  })),
+);
 const SettingsBeetsPage = lazy(() =>
   import("@/pages/settings/SettingsBeetsPage").then((m) => ({
     default: m.SettingsBeetsPage,
@@ -144,8 +149,8 @@ const queryClient = createAppQueryClient();
 // IA: the sidebar (shell/Sidebar NAV_SECTIONS) groups the sections —
 // Library (/ Overview dashboard, /artists roster, /browse facets),
 // Acquire (/find, /review, /import), Manage (/playlists, /duplicates, /settings/* —
-// beets · naming · metadata · sources · integrations · trash · account; /settings
-// redirects to /settings/beets).
+// beets · naming · metadata · sources · integrations · trash · activity · account;
+// /settings redirects to /settings/beets).
 // Detail routes hang off the artist spine:
 //   /artists/:name  that artist's albums
 //   /albums/:id     album tracklist (back link is contextual — Artists,
@@ -204,6 +209,7 @@ const router = createBrowserRouter([
           { path: "sources", element: <SettingsSourcesPage /> },
           { path: "integrations", element: <SettingsIntegrationsPage /> },
           { path: "trash", element: <SettingsTrashPage /> },
+          { path: "activity", element: <SettingsActivityPage /> },
           { path: "account", element: <SettingsAccountPage /> },
         ],
       },

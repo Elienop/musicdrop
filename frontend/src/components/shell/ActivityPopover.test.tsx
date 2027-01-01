@@ -129,6 +129,24 @@ describe("ActivityButton", () => {
     ).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["with nothing to list", []],
+    ["under the jobs", [runningLyrics]],
+  ])("links to the history %s, and closes behind it", async (_, listed) => {
+    rows = listed;
+    const user = userEvent.setup();
+    renderWithProviders(
+      <>
+        <ActivityButton />
+        <Where />
+      </>,
+    );
+    await user.click(screen.getByRole("button", { name: /^Activity/ }));
+    await user.click(await screen.findByRole("link", { name: "See all activity" }));
+    expect(screen.getByTestId("where")).toHaveTextContent(/^\/settings\/activity$/);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
   it("sizes the dismiss glyph on the inline step, not the icon-xs 12px", async () => {
     rows = [runningLyrics, failedReorganize];
     renderWithProviders(<ActivityButton />);
@@ -232,7 +250,7 @@ describe("ActivityButton", () => {
 
     // The last row, by keyboard.
     await user.keyboard("{Enter}");
-    expect(popover).toHaveTextContent(/^Nothing running\.$/);
+    expect(popover).toHaveTextContent(/^Nothing running\.See all$/);
     expect(popover).toHaveFocus();
 
     await user.keyboard("{Escape}");
@@ -355,13 +373,13 @@ describe("ActivityButton", () => {
     expect(popover).toHaveClass("w-96", "max-w-(--radix-popover-content-available-width)");
   });
 
-  it("shows the empty state and nothing under it", async () => {
+  it("shows the empty state and only the history link under it", async () => {
     renderWithProviders(<ActivityButton />);
 
     await userEvent.click(screen.getByRole("button", { name: /^Activity/ }));
 
     const popover = await screen.findByRole("dialog");
-    expect(popover).toHaveTextContent(/^Nothing running\.$/);
-    expect(popover.children).toHaveLength(1);
+    expect(popover).toHaveTextContent(/^Nothing running\.See all$/);
+    expect(popover.children).toHaveLength(2);
   });
 });

@@ -102,7 +102,7 @@ export function useRecentFolders(): {
 }
 
 /** Calendar days from `at` to `now`, in this browser's time zone. */
-function daysAgo(at: number, now: Date): number {
+export function daysAgo(at: number, now: Date): number {
   const day = (d: Date) =>
     Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86_400_000;
   return day(now) - day(new Date(at));

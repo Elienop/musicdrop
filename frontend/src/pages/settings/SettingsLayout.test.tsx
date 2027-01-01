@@ -21,6 +21,7 @@ function renderAt(path: string) {
           { path: "sources", element: <p>sources section body</p> },
           { path: "integrations", element: <p>integrations section body</p> },
           { path: "trash", element: <p>trash section body</p> },
+          { path: "activity", element: <p>activity section body</p> },
           { path: "account", element: <p>account section body</p> },
         ],
       },
@@ -37,7 +38,7 @@ describe("SettingsLayout", () => {
     expect(h1).toHaveAttribute("tabindex", "-1");
   });
 
-  test("renders the seven section links in the sub-nav, in order", () => {
+  test("renders the eight section links in the sub-nav, in order", () => {
     renderAt("/settings/beets");
     const nav = screen.getByRole("navigation", { name: "Settings sections" });
     const links = within(nav).getAllByRole("link");
@@ -51,6 +52,7 @@ describe("SettingsLayout", () => {
       "/settings/sources",
       "/settings/integrations",
       "/settings/trash",
+      "/settings/activity",
       "/settings/account",
     ]);
   });
@@ -62,6 +64,7 @@ describe("SettingsLayout", () => {
     ["/settings/sources", "Sources"],
     ["/settings/integrations", "Integrations"],
     ["/settings/trash", "Trash"],
+    ["/settings/activity", "Activity"],
     ["/settings/account", "Account"],
   ])("marks exactly one active section with aria-current at %s", (path, label) => {
     renderAt(path);

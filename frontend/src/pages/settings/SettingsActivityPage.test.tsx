@@ -1,0 +1,677 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+import { createMemoryRouter, RouterProvider } from "react-router";
+import { afterEach, describe, expect, test, vi } from "vitest";
+
+import type {
+  ActivityItem,
+  ActivityRun,
+  ActivitySummary,
+} from "@/api/useActivityHistory";
+import { SEGMENT_SEP } from "@/lib/format";
+import { SettingsActivityPage } from "@/pages/settings/SettingsActivityPage";
+import { clockTime } from "@/pages/settings/activity/activityTime";
+import { server } from "@/test/msw-server";
+
+const SUMMARY_URL = `${window.location.origin}/api/activity/summary`;
+const RUNS_URL = `${window.location.origin}/api/activity/runs`;
+const ITEMS_URL = `${window.location.origin}/api/activity/runs/:runId/items`;
+
+const quiet: ActivitySummary = {
+  available: true,
+  failed_24h: 0,
+  connection_problems_24h: 0,
+  waiting_for_review: 0,
+};
+
+/** Today at 14:02 by this browser's clock, `offset` seconds on. */
+function today(offset = 0): string {
+  const at = new Date();
+  at.setHours(14, 2, offset, 0);
+  return at.toISOString();
+}
+
+/** 14:02 as the page prints it, with the plain spaces `toHaveTextContent`
+ * compares by (some locales put a narrow one before "PM"). */
+const CLOCK = clockTime(today()).replaceAll(/\s/g, " ");
+
+let nextId = 1;
+
+function makeItem(over: Partial<ActivityItem> = {}): ActivityItem {
+  return {
+    id: nextId++,
+    at: today(),
+    kind: "album",
+    label: "Kamelot · Epica",
+    result: "ok",
+    status: "imported",
+    detail: null,
+    hits: 1,
+    last_at: null,
+    album_id: null,
+    item_id: null,
+    ...over,
+  };
+}
+
+function makeRun(over: Partial<ActivityRun> = {}): ActivityRun {
+  const problems = over.problems ?? [];
+  return {
+    id: nextId++,
+    kind: "import",
+    trigger: "manual",
+    subject: "New music",
+    started_at: today(),
+    finished_at: today(192),
+    outcome: "done",
+    error: null,
+    counts: {},
+    unlisted: 0,
+    problem_total: problems.length,
+    ...over,
+    problems,
+  };
+}
+
+/** A word this version's types do not know, as a newer server can send. */
+function newer<T extends object>(row: T, over: Record<string, string>): T {
+  return Object.assign(row, over);
+}
+
+/** Serves the three endpoints and keeps each query it was asked. */
+function serve({
+  summary = quiet,
+  runs = [],
+  items = () => [],
+}: {
+  summary?: ActivitySummary;
+  runs?: ActivityRun[];
+  items?: (result: string) => ActivityItem[];
+}) {
+  const asked = { runs: [] as string[], items: [] as string[] };
+  const page = <T,>(rows: T[], query: URLSearchParams) => {
+    const offset = Number(query.get("offset"));
+    return rows.slice(offset, offset + Number(query.get("limit")));
+  };
+  server.use(
+    http.get(SUMMARY_URL, () => HttpResponse.json(summary)),
+    http.get(RUNS_URL, ({ request }) => {
+      const query = new URL(request.url).searchParams;
+      asked.runs.push(
+        `${query.get("offset")}+${query.get("limit")} problems=${query.get("problems_only")}`,
+      );
+      return HttpResponse.json({ total: runs.length, runs: page(runs, query) });
+    }),
+    http.get(ITEMS_URL, ({ request, params }) => {
+      const query = new URL(request.url).searchParams;
+      const result = query.get("result") ?? "";
+      asked.items.push(
+        `${String(params.runId)} ${result} ${query.get("offset")}+${query.get("limit")}`,
+      );
+      const rows = items(result);
+      return HttpResponse.json({ total: rows.length, items: page(rows, query) });
+    }),
+  );
+  return asked;
+}
+
+function renderPage(entry = "/settings/activity") {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const router = createMemoryRouter(
+    [
+      { path: "/settings/activity", element: <SettingsActivityPage /> },
+      { path: "/elsewhere", element: <p>elsewhere</p> },
+      { path: "/review", element: <p>review page</p> },
+    ],
+    { initialEntries: ["/elsewhere", entry], initialIndex: 1 },
+  );
+  render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  return router;
+}
+
+/** The list entry of one job, found by its heading. */
+async function findRun(heading: string | RegExp): Promise<HTMLElement> {
+  // The separator's second space does not break, and a name keeps it as it is.
+  const name =
+    typeof heading === "string"
+      ? heading.replaceAll(" · ", SEGMENT_SEP)
+      : heading;
+  const title = await screen.findByRole("heading", { level: 3, name });
+  return title.closest("li")!;
+}
+
+describe("the jobs", () => {
+  test("shows problems open and folds successes into one line", async () => {
+    serve({
+      runs: [
+        makeRun({
+          counts: {
+            already_imported: 4012,
+            connection_failed: 1,
+            failed: 1,
+            imported: 12,
+            sent_to_review: 1,
+          },
+          problems: [
+            makeItem({
+              kind: "connection",
+              label: "MusicBrainz",
+              result: "failed",
+              status: "connection_failed",
+              detail: "HTTP 503",
+              hits: 2,
+            }),
+            makeItem({
+              label: "Savatage · Edge of Thorns",
+              result: "failed",
+              status: "replace_refused",
+              detail: "The old copy is still in use",
+            }),
+            makeItem({ result: "attention", status: "sent_to_review" }),
+          ],
+        }),
+      ],
+    });
+    renderPage();
+
+    const run = await findRun("Import · New music");
+    const problems = within(run).getAllByRole("listitem");
+    expect(problems).toHaveLength(3);
+    expect(problems[0]).toHaveTextContent(
+      `MusicBrainz did not answer · HTTP 503 · 2 times${CLOCK}`,
+    );
+    expect(problems[1]).toHaveTextContent(
+      "Savatage · Edge of ThornsNot replacedThe old copy is still in use",
+    );
+    expect(problems[2]).toHaveTextContent("Kamelot · EpicaSent to review");
+    // The full count, the local time and how long it took.
+    expect(run).toHaveTextContent(
+      `3 problems · Today ${CLOCK} · 3 min 12 s`,
+    );
+    // Only what is not already open above it.
+    expect(
+      within(run).getByText(/albums imported/),
+    ).toHaveTextContent(/^12 albums imported · 4,012 already imported$/);
+    expect(
+      within(run).getByRole("button", { name: "Show 12 imported albums" }),
+    ).toHaveAttribute("aria-expanded", "false");
+  });
+
+  test("opens the folded line to fifty items and Show more asks for the next fifty", async () => {
+    const albums = Array.from({ length: 120 }, (_, i) =>
+      makeItem({ label: `Album ${i + 1}`, detail: "9 tracks · 97% match" }),
+    );
+    const run = makeRun({ id: 7, counts: { imported: 120 } });
+    const asked = serve({ runs: [run], items: () => albums });
+    const user = userEvent.setup();
+    renderPage();
+
+    const section = await findRun(/^Import/);
+    expect(asked.items).toEqual([]); // nothing is read until it is opened
+    await user.click(
+      within(section).getByRole("button", { name: "Show 120 imported albums" }),
+    );
+    expect(await within(section).findByText("Album 50")).toBeInTheDocument();
+    expect(within(section).queryByText("Album 51")).not.toBeInTheDocument();
+    expect(within(section).getAllByRole("listitem")[0]).toHaveTextContent(
+      "Album 1Imported · 9 tracks · 97% match",
+    );
+
+    await user.click(
+      within(section).getByRole("button", { name: "Show more albums (70 left)" }),
+    );
+    expect(await within(section).findByText("Album 100")).toBeInTheDocument();
+    expect(asked.items).toEqual(["7 ok 0+50", "7 ok 0+100"]);
+    // Focus goes on to the first new line, so Tab does not start over.
+    expect(within(section).getByText("Album 51").closest("li")).toHaveFocus();
+
+    await user.click(
+      within(section).getByRole("button", { name: "Hide 120 imported albums" }),
+    );
+    expect(within(section).queryByText("Album 1")).not.toBeInTheDocument();
+  });
+
+  test("the fifty-first problem is one Show more away", async () => {
+    const problems = Array.from({ length: 51 }, (_, i) =>
+      makeItem({
+        label: `Problem ${i + 1}`,
+        result: "attention",
+        status: "sent_to_review",
+      }),
+    );
+    const asked = serve({
+      runs: [
+        makeRun({
+          id: 9,
+          counts: { sent_to_review: 51 },
+          problems: problems.slice(0, 50),
+          problem_total: 51,
+        }),
+      ],
+      items: () => problems,
+    });
+    const user = userEvent.setup();
+    renderPage();
+
+    const section = await findRun(/^Import/);
+    expect(section).toHaveTextContent("51 problems");
+    await user.click(
+      within(section).getByRole("button", { name: "Show more problems (1 left)" }),
+    );
+    expect(await within(section).findByText("Problem 51")).toBeInTheDocument();
+    expect(asked.items).toEqual(["9 problem 0+100"]);
+    expect(
+      within(section).queryByRole("button", { name: /Show more/ }),
+    ).not.toBeInTheDocument();
+    expect(within(section).getByText("Problem 51").closest("li")).toHaveFocus();
+  });
+
+  test("problems that cannot be read leave the first fifty and offer a retry", async () => {
+    const problems = Array.from({ length: 50 }, (_, i) =>
+      makeItem({ label: `Problem ${i + 1}`, result: "failed", status: "failed" }),
+    );
+    serve({ runs: [makeRun({ problems, problem_total: 60 })] });
+    server.use(http.get(ITEMS_URL, () => new HttpResponse(null, { status: 500 })));
+    const user = userEvent.setup();
+    renderPage();
+
+    const section = await findRun(/^Import/);
+    await user.click(
+      within(section).getByRole("button", { name: "Show more problems (10 left)" }),
+    );
+    expect(await within(section).findByRole("alert")).toHaveTextContent(
+      "Couldn’t load the list.",
+    );
+    expect(within(section).getByText("Problem 50")).toBeInTheDocument();
+    expect(
+      within(section).getByRole("button", { name: "Retry" }),
+    ).toBeInTheDocument();
+  });
+
+  test("a job that only counted has nothing to open", async () => {
+    serve({
+      runs: [
+        makeRun({
+          kind: "disk_sync",
+          subject: "Whole library",
+          counts: { unchanged: 4012 },
+        }),
+      ],
+    });
+    renderPage();
+    const run = await findRun("Disk sync · Whole library");
+    expect(within(run).getByText("4,012 unchanged")).toBeInTheDocument();
+    expect(within(run).queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  test("a failed job shows its error under the header", async () => {
+    serve({
+      runs: [
+        makeRun({
+          outcome: "failed",
+          error: "The library folder is not there",
+          finished_at: today(1),
+        }),
+      ],
+    });
+    renderPage();
+    const run = await findRun(/^Import/);
+    expect(run).toHaveTextContent(
+      `Import · New musicFailed · Today ${CLOCK} · 1 sThe library folder is not there`,
+    );
+  });
+
+  test("an automatic job says so", async () => {
+    serve({
+      runs: [
+        makeRun({ kind: "inbox", trigger: "automatic", subject: "Epica (2003)" }),
+      ],
+    });
+    renderPage();
+    const run = await findRun("Inbox · Epica (2003)");
+    expect(run).toHaveTextContent("Automatic · Today");
+  });
+
+  test("a run past its cap says how many are not listed", async () => {
+    serve({ runs: [makeRun({ counts: { imported: 21_500 }, unlisted: 1_500 })] });
+    renderPage();
+    const run = await findRun(/^Import/);
+    expect(within(run).getByText("1,500 more not listed")).toBeInTheDocument();
+  });
+
+  test("a by-hand connection problem is one line", async () => {
+    serve({
+      runs: [
+        makeRun({
+          kind: "connection",
+          subject: "Soulseek search",
+          outcome: "failed",
+          counts: { connection_failed: 1 },
+          problems: [
+            makeItem({
+              kind: "connection",
+              label: "slskd",
+              result: "failed",
+              status: "connection_failed",
+              detail: "HTTP 502",
+            }),
+          ],
+        }),
+      ],
+    });
+    renderPage();
+    const run = await findRun(
+      "Soulseek search · slskd did not answer · HTTP 502",
+    );
+    expect(run).toHaveTextContent(
+      `Soulseek search · slskd did not answer · HTTP 502Today ${CLOCK}`,
+    );
+    expect(run.textContent).toHaveLength(
+      `Soulseek search · slskd did not answer · HTTP 502Today ${CLOCK}`.length,
+    );
+    expect(within(run).queryByRole("button")).not.toBeInTheDocument();
+    expect(within(run).queryByRole("list")).not.toBeInTheDocument();
+  });
+
+  test("an item with album_id links to the album and one without does not", async () => {
+    serve({
+      runs: [
+        makeRun({
+          problems: [
+            makeItem({
+              label: "Here",
+              album_id: 42,
+              result: "failed",
+              status: "failed",
+            }),
+            // A track's id is not checked against the library: never a link.
+            makeItem({
+              label: "Gone",
+              item_id: 42,
+              result: "failed",
+              status: "failed",
+            }),
+          ],
+        }),
+      ],
+    });
+    renderPage();
+    const run = await findRun(/^Import/);
+    expect(
+      within(run)
+        .getAllByRole("link")
+        .map((link) => [link.textContent, link.getAttribute("href")]),
+    ).toEqual([["Here", "/albums/42"]]);
+    expect(within(run).getByText("Gone")).toBeInTheDocument();
+  });
+
+  test("an unknown status shows its raw word", async () => {
+    serve({
+      runs: [
+        newer(
+          makeRun({
+            subject: "Something",
+            counts: { never_answered: 1, still_importing: 1 },
+            problems: [
+              newer(makeItem({ result: "attention", status: "never_answered" }), {
+                kind: "box_set",
+              }),
+              newer(makeItem({ label: "Other" }), { result: "on_hold" }),
+            ],
+          }),
+          { kind: "tag_rewrite", trigger: "on_a_timer", outcome: "timed_out" },
+        ),
+      ],
+    });
+    renderPage();
+    const run = await findRun("tag rewrite · Something");
+    expect(run).toHaveTextContent("timed out · 2 problems · on a timer · Today");
+    const [first, second] = within(run).getAllByRole("listitem");
+    expect(first).toHaveTextContent("Kamelot · Epicanever answered");
+    expect(second).toHaveTextContent("OtherImported");
+    expect(within(run).getByText("1 still importing")).toBeInTheDocument();
+  });
+
+  test("a 2,000-character unbroken label does not widen the page", async () => {
+    const long = "x".repeat(2_000);
+    serve({
+      runs: [
+        makeRun({
+          subject: long,
+          error: long,
+          outcome: "failed",
+          problems: [
+            makeItem({
+              label: long,
+              detail: long,
+              album_id: 1,
+              result: "failed",
+              status: "failed",
+            }),
+            makeItem({
+              kind: "connection",
+              label: long,
+              detail: long,
+              result: "failed",
+              status: "connection_failed",
+            }),
+          ],
+        }),
+      ],
+    });
+    renderPage();
+    const run = await findRun(/^Import/);
+    // jsdom has no layout, so this pins the classes: every element that holds
+    // the text wraps it anywhere, which also lowers its min-content width.
+    const holders = Array.from(run.querySelectorAll<HTMLElement>("*")).filter(
+      (el) =>
+        Array.from(el.childNodes).some(
+          (node) =>
+            node.nodeType === Node.TEXT_NODE && node.textContent?.includes(long),
+        ),
+    );
+    expect(holders).toHaveLength(6);
+    for (const holder of holders) {
+      expect(holder.closest(".wrap-anywhere")).not.toBeNull();
+      expect(holder.closest(".truncate, .whitespace-nowrap")).toBeNull();
+    }
+  });
+});
+
+describe("the figures", () => {
+  test("say how much failed, waits and did not answer", async () => {
+    serve({
+      summary: {
+        available: true,
+        failed_24h: 1_203,
+        connection_problems_24h: 1,
+        waiting_for_review: 2,
+      },
+      runs: [makeRun()],
+    });
+    renderPage();
+    expect(
+      await screen.findByRole("button", {
+        name: "1,203 Failed Last 24 hours Show problems only",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", {
+        name: "1 Connection problems Last 24 hours Show problems only",
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "2 Waiting for review Now" }),
+    ).toHaveAttribute("href", "/review");
+  });
+
+  test.each([/Failed/, /Connection problems/])(
+    "%s turns on Problems only",
+    async (name) => {
+      const asked = serve({ runs: [makeRun()] });
+      const user = userEvent.setup();
+      const router = renderPage();
+      await user.click(await screen.findByRole("button", { name }));
+      expect(screen.getByRole("switch", { name: "Problems only" })).toBeChecked();
+      expect(router.state.location.search).toBe("?problems=1");
+      await waitFor(() =>
+        expect(asked.runs).toEqual(["0+30 problems=false", "0+30 problems=true"]),
+      );
+    },
+  );
+});
+
+describe("the list", () => {
+  const many = () =>
+    Array.from({ length: 75 }, (_, i) => makeRun({ subject: `Job ${i + 1}` }));
+
+  test("Show more asks for thirty more runs", async () => {
+    const asked = serve({ runs: many() });
+    const user = userEvent.setup();
+    const router = renderPage();
+
+    await user.click(
+      await screen.findByRole("button", { name: "Show more jobs (45 left)" }),
+    );
+    // The first page stays on screen while the longer one is read.
+    expect(screen.getByText(/Job 30$/)).toBeInTheDocument();
+    expect(await screen.findByText(/Job 60$/)).toBeInTheDocument();
+    expect(asked.runs).toEqual(["0+30 problems=false", "0+60 problems=false"]);
+    expect(router.state.location.search).toBe("?shown=60");
+    expect(
+      screen.getByRole("heading", { level: 3, name: /Job 31$/ }),
+    ).toHaveFocus();
+
+    await user.click(
+      screen.getByRole("button", { name: "Show more jobs (15 left)" }),
+    );
+    expect(await screen.findByText(/Job 75$/)).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Show more/ }),
+    ).not.toBeInTheDocument();
+
+    // One step back leaves the page, however often the view changed.
+    await act(() => router.navigate(-1));
+    expect(screen.getByText("elsewhere")).toBeInTheDocument();
+  });
+
+  test("Problems only is sent to the server and kept in the URL", async () => {
+    const asked = serve({ runs: many() });
+    const user = userEvent.setup();
+    const router = renderPage("/settings/activity?problems=1&shown=60");
+
+    const toggle = await screen.findByRole("switch", { name: "Problems only" });
+    expect(toggle).toBeChecked();
+    expect(asked.runs).toEqual(["0+60 problems=true"]);
+
+    // Another view starts at the top again.
+    await user.click(toggle);
+    expect(toggle).not.toBeChecked();
+    expect(router.state.location.search).toBe("");
+    await waitFor(() =>
+      expect(asked.runs).toEqual(["0+60 problems=true", "0+30 problems=false"]),
+    );
+  });
+
+  test.each([
+    ["-3", "0+30"],
+    ["abc", "0+30"],
+    ["31", "0+60"],
+    ["Infinity", "0+30"],
+  ])("?shown=%s asks for %s", async (shown, range) => {
+    const asked = serve({ runs: [makeRun()] });
+    renderPage(`/settings/activity?shown=${shown}`);
+    await findRun(/^Import/);
+    expect(asked.runs).toEqual([`${range} problems=false`]);
+  });
+});
+
+describe("a running job", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test("a running job reads Running and is polled", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const run = makeRun({
+      outcome: "running",
+      finished_at: null,
+      counts: { imported: 1 },
+    });
+    const runs = [run];
+    const asked = serve({ runs });
+    renderPage();
+
+    const section = await findRun(/^Import/);
+    expect(section).toHaveTextContent(
+      `Import · New musicRunning · Today ${CLOCK}1 album imported`,
+    );
+
+    runs[0] = { ...run, outcome: "done", finished_at: today(48), counts: { imported: 2 } };
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    await waitFor(() => expect(section).toHaveTextContent("2 albums imported"));
+    expect(section).not.toHaveTextContent("Running");
+    const reads = asked.runs.length;
+
+    // Nothing runs now, so the fast reads stop.
+    await act(() => vi.advanceTimersByTimeAsync(9_000));
+    expect(asked.runs).toHaveLength(reads);
+    await act(() => vi.advanceTimersByTimeAsync(21_000));
+    await waitFor(() => expect(asked.runs).toHaveLength(reads + 1));
+  });
+});
+
+describe("nothing to list", () => {
+  test("the empty state is one sentence", async () => {
+    serve({});
+    renderPage();
+    const line = await screen.findByText("Jobs show up here once they run.");
+    expect(line.closest("[data-slot=empty-state]")).toHaveTextContent(
+      /^Jobs show up here once they run\.$/,
+    );
+    expect(screen.queryByRole("switch")).not.toBeInTheDocument();
+  });
+
+  test("no problems says so, and the switch is there to go back", async () => {
+    serve({});
+    renderPage("/settings/activity?problems=1");
+    expect(await screen.findByText("No problems.")).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "Problems only" })).toBeChecked();
+  });
+
+  test("an unavailable store shows one line naming MUSICDROP_ACTIVITY_DIR", async () => {
+    serve({ summary: { ...quiet, available: false, waiting_for_review: 2 } });
+    renderPage();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /^History is unavailable\. Check MUSICDROP_ACTIVITY_DIR\.$/,
+    );
+    // Its zeros would read as "nothing failed".
+    expect(screen.queryByText("Failed")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Jobs show up here/)).not.toBeInTheDocument();
+  });
+
+  test("says it is loading, then offers a retry when the list cannot be read", async () => {
+    serve({ runs: [makeRun()] });
+    server.use(
+      http.get(RUNS_URL, () => new HttpResponse(null, { status: 500 }), {
+        once: true,
+      }),
+    );
+    const user = userEvent.setup();
+    renderPage();
+    expect(screen.getByText("Loading activity…")).toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Couldn’t load activity.",
+    );
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await findRun(/^Import/)).toBeInTheDocument();
+  });
+});

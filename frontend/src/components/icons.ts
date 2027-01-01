@@ -38,6 +38,8 @@ export {
   WarningIcon as Warning,
   XCircleIcon as Error,
   InfoIcon as Info,
+  // A service that did not answer. Not `Error`, which is work that failed.
+  PlugsIcon as Disconnected,
   CheckCircleIcon as Online,
   // Domain
   MusicNotesIcon as MusicFallback,
