@@ -143,7 +143,7 @@ const STATUS: ReadonlyMap<string, StatusEntry> = new Map<string, StatusEntry>([
 const UNCONFIRMED: StatusEntry = {
   words: "Not confirmed",
   group: "ok",
-  counted: () => "not confirmed",
+  counted: (n) => `${plural(n, "album")} not confirmed`,
 };
 
 interface JobState {

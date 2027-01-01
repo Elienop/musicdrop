@@ -625,6 +625,21 @@ describe("FindMusicPage", () => {
     expect(sent).toEqual(["linger", "zombie", "linger"]);
   });
 
+  test("a search that was answered comes from the cache when it is searched for again, after another", async () => {
+    const calls = serve();
+    const user = userEvent.setup();
+    renderPage("/find?q=linger");
+    await screen.findByRole("region", { name: "Songs" });
+    const box = screen.getByRole("searchbox", { name: "Search YouTube Music" });
+    for (const q of ["zombie", "linger"]) {
+      await user.clear(box);
+      await user.type(box, `${q}{Enter}`);
+      await screen.findByRole("region", { name: "Songs" });
+    }
+    await delay(20);
+    expect(calls.search).toEqual(["linger", "zombie"]);
+  });
+
   // U+0085 survives JavaScript's trim, and pydantic strips it, so the route
   // answers with FastAPI's own validation array (measured 2026-12-08). Its
   // `msg` is machine copy; the page shows its own line.

@@ -7,10 +7,12 @@ import { expect, test, vi } from "vitest";
 import {
   type ActivityItem,
   activityPollMs,
+  useReadLonger,
   useRunItems,
 } from "@/api/useActivityHistory";
 import { server } from "@/test/msw-server";
 
+const RUNS_URL = `${window.location.origin}/api/activity/runs`;
 const ITEMS_URL = `${window.location.origin}/api/activity/runs/:runId/items`;
 
 function wrapper({ children }: Readonly<{ children: ReactNode }>) {
@@ -122,6 +124,22 @@ test("a huge count from the address bar asks for no more than there is", async (
   const { result } = renderItems(1_000_000_000);
   await waitFor(() => expect(result.current.data?.rows).toHaveLength(3));
   expect(asked).toEqual(["0+200"]);
+});
+
+test.each<
+  [string, (read: ReturnType<typeof useReadLonger>) => Promise<{ total: number }>]
+>([
+  ["jobs", (read) => read.runs({ limit: 60, problemsOnly: false })],
+  ["a job's lines", (read) => read.items(7, { result: "ok", limit: 100, running: true })],
+])("a longer list of %s is read from the server however fresh the last one", async (_, read) => {
+  let total = 0;
+  server.use(
+    http.get(RUNS_URL, () => HttpResponse.json({ total: ++total, runs: [] })),
+    http.get(ITEMS_URL, () => HttpResponse.json({ total: ++total, items: [] })),
+  );
+  const { result } = renderHook(() => useReadLonger(), { wrapper });
+  expect((await read(result.current)).total).toBe(1);
+  expect((await read(result.current)).total).toBe(2);
 });
 
 test.each([

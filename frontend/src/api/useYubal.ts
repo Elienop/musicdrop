@@ -109,9 +109,12 @@ function youtubeMusicSearchQuery(q: string) {
         "Couldn’t search YouTube Music. Try again.",
       ),
     retry: false,
-    // Results for a query don't move while you read them; a refocus should not
-    // spend another two seconds re-running the same search.
-    staleTime: 5 * 60_000,
+    // An answer is kept for the session and never goes stale with time, so a
+    // refocus, a reconnect or opening the page again sends nothing. Infinity,
+    // not "static": deleting an album or an artist invalidates every query, and
+    // that one still sends the search again, for its library badges.
+    staleTime: Infinity,
+    gcTime: Infinity,
   });
 }
 
@@ -132,16 +135,15 @@ export function useYoutubeMusicSearch(q: string) {
   });
 }
 
-/** Send a search the user submitted that failed before, which
- * {@link useYoutubeMusicSearch} would only show the error of. One that was
- * answered, or never sent, is left to that hook. */
+/** Send a search the user submitted, also one that failed before, which
+ * {@link useYoutubeMusicSearch} would only show the error of (TanStack counts a
+ * failed query as stale). One that was answered comes from the cache, and that
+ * hook joins one that is under way. */
 export function useRepeatYoutubeMusicSearch() {
   const qc = useQueryClient();
   return (q: string) => {
-    const search = youtubeMusicSearchQuery(q);
-    if (qc.getQueryState(search.queryKey)?.status !== "error") return;
     // The failure is the query's own error, which the page shows.
-    void qc.query({ ...search, staleTime: 0 }).catch(() => undefined);
+    void qc.query(youtubeMusicSearchQuery(q)).catch(() => undefined);
   };
 }
 

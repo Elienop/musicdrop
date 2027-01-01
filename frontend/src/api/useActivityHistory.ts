@@ -19,8 +19,9 @@ export type ActivitySummary = components["schemas"]["ActivitySummary"];
 const RUNNING_POLL_MS = 3_000;
 const IDLE_POLL_MS = 30_000;
 
-/** A list read by {@link useReadLonger} is the list the page then shows, not a
- * reason to read it twice. */
+/** How long the page's hooks leave a list alone: one read by
+ * {@link useReadLonger} is the list the page then shows, not a reason to read
+ * it twice. Opening the page reads whatever this says (`refetchOnMount`). */
 const LIST_STALE_MS = 30_000;
 
 /** The most rows one request may ask for; the server answers 422 past it. */
@@ -78,6 +79,7 @@ export function useActivitySummary({ running }: { running: boolean }) {
         await client.GET("/api/activity/summary"),
         "Failed to load the activity figures",
       ),
+    refetchOnMount: "always",
     refetchInterval: running ? RUNNING_POLL_MS : IDLE_POLL_MS,
   });
 }
@@ -138,6 +140,8 @@ function itemsQuery(runId: number, { result, limit, running }: ItemsView) {
 export function useActivityRuns(view: RunsView) {
   return useQuery({
     ...runsQuery(view),
+    // A job can have started since the page was last open.
+    refetchOnMount: "always",
     placeholderData: keepPreviousData,
     refetchInterval: (query) => activityPollMs(query.state.data?.rows),
   });
@@ -160,6 +164,9 @@ export function useRunItems(
  * Reads a longer list into the cache, for a "Show more" that moves the page on
  * to it only once it is there. The promise rejects when the read fails.
  *
+ * Always from the server (`staleTime: 0`): a longer list still in the cache can
+ * be older than the shorter one on screen.
+ *
  * Not by raising the limit first: `keepPreviousData` holds the shorter list
  * while the longer one is pending and drops it when that read fails
  * (`query-core/src/queryObserver.ts`, `createResult`: `status === 'pending'`).
@@ -167,8 +174,9 @@ export function useRunItems(
 export function useReadLonger() {
   const queryClient = useQueryClient();
   return {
-    runs: (view: RunsView) => queryClient.query(runsQuery(view)),
+    runs: (view: RunsView) =>
+      queryClient.query({ ...runsQuery(view), staleTime: 0 }),
     items: (runId: number, view: ItemsView) =>
-      queryClient.query(itemsQuery(runId, view)),
+      queryClient.query({ ...itemsQuery(runId, view), staleTime: 0 }),
   };
 }

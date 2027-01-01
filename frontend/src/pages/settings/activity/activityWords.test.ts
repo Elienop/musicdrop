@@ -151,11 +151,16 @@ describe("foldedLine", () => {
 
   test("counts an album the job never confirmed apart from the imported ones", () => {
     const counts = { importing: 1, imported: 12 };
-    expect(foldedLine(counts)).toBe("12 albums imported ·\u00a01 not confirmed");
+    expect(foldedLine(counts)).toBe(
+      "12 albums imported ·\u00a01 album not confirmed",
+    );
+    expect(foldedLine({ importing: 3 })).toBe("3 albums not confirmed");
     expect(foldedLine(counts, new Set(), { running: true })).toBe(
       "12 albums imported ·\u00a01 importing",
     );
-    expect(foldedName(counts)).toBe("12 imported albums, 1 not confirmed");
+    expect(foldedName(counts)).toBe(
+      "12 imported albums, 1 album not confirmed",
+    );
   });
 
   test("an unknown word is counted raw, unless the run lists it as a problem", () => {

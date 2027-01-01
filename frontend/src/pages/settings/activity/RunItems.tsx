@@ -231,8 +231,11 @@ function ItemList({
  *
  * It reads the longer list first and only then calls `onRead`, so a read that
  * fails changes nothing on screen: the rows, this button and the focus on it
- * stay, and a line beside it says so. Pressing again is the retry. While it
- * reads, a press does nothing and the button stays focusable.
+ * stay, and a line says so. Pressing again is the retry. While it reads, a
+ * press does nothing and the button stays focusable.
+ *
+ * The line never moves the button: the page's own (`default`) is centred, so
+ * the line goes under it; a job's (`sm`) is at the left, so it goes beside it.
  *
  * Give it another `key` when the list it belongs to becomes another view:
  * TanStack drops `onRead` once this is unmounted, and a late answer must not
@@ -249,6 +252,7 @@ export function ShowMore({
   noun: string;
   left: number;
   size: "default" | "sm";
+  /** The rows on screen are still another view's, and so is `left`. */
   disabled?: boolean;
   read: () => Promise<unknown>;
   onRead: (button: HTMLElement) => void;
@@ -258,7 +262,12 @@ export function ShowMore({
   });
   const busy = disabled || reading.isPending;
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+    <div
+      className={cn(
+        "flex items-center gap-x-3 gap-y-2",
+        size === "default" ? "flex-col" : "flex-wrap",
+      )}
+    >
       <Button
         variant="outline"
         size={size}
@@ -351,8 +360,8 @@ function unconfirmedCount(run: ActivityRun): number {
   return run.outcome === "running" ? 0 : (run.counts.importing ?? 0);
 }
 
-/** What "Problems only" keeps of the successes line: "1 not confirmed". An
- * interrupted import may have nothing else to show. */
+/** What "Problems only" keeps of the successes line: "1 album not confirmed".
+ * An interrupted import may have nothing else to show. */
 export function RunUnconfirmed({ run }: Readonly<{ run: ActivityRun }>) {
   const importing = unconfirmedCount(run);
   if (importing === 0) return null;
@@ -410,7 +419,7 @@ export function RunSuccesses({ run }: Readonly<{ run: ActivityRun }>) {
     }
     if (items.length === 0) {
       return (
-        <GlyphRow className="text-muted-foreground">Nothing listed.</GlyphRow>
+        <GlyphRow className="text-muted-foreground">Nothing listed</GlyphRow>
       );
     }
     const left = query.data.total - items.length;

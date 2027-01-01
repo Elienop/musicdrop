@@ -90,7 +90,11 @@ function RunHeader({
 
 function StartTime({ run }: Readonly<{ run: ActivityRun }>) {
   return (
-    <time dateTime={run.started_at} title={formatTimestamp(run.started_at)}>
+    <time
+      dateTime={run.started_at}
+      title={formatTimestamp(run.started_at)}
+      className="whitespace-nowrap"
+    >
       {startedLabel(run.started_at)}
     </time>
   );
@@ -118,12 +122,14 @@ function RunFacts({ run }: Readonly<{ run: ActivityRun }>) {
   );
 }
 
-/** Whether a job that ended has nothing under its header. "Failed" in the header
- * is a report, so a failed one never has nothing to say. */
+/** Whether a job that ended has nothing to report. "Failed" in the header is a
+ * report, and an interrupted job may have left work half done without one line
+ * saying so: both show their header only. */
 function isBlank(run: ActivityRun): boolean {
   return (
     run.outcome !== "running" &&
     run.outcome !== "failed" &&
+    run.outcome !== "interrupted" &&
     run.error === null &&
     run.problem_total === 0 &&
     run.unlisted === 0 &&

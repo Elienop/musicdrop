@@ -112,9 +112,22 @@ describe("useYoutubeMusicSearch", () => {
     return sent;
   }
 
-  // Each failure is a line in the activity history, so nothing but the owner
-  // may send one again.
-  test.each<[string, (search: ReturnType<typeof open>) => void]>([
+  /** The same, with a server that answers every search. */
+  function answering() {
+    client = new QueryClient();
+    const sent: string[] = [];
+    server.use(
+      http.post(SEARCH, async ({ request }) => {
+        sent.push(((await request.json()) as { q: string }).q);
+        return HttpResponse.json({ songs: [], albums: [], library_checked: true });
+      }),
+    );
+    return sent;
+  }
+
+  // Each send is two calls to YouTube Music, and each failure is a line in the
+  // activity history, so nothing but the owner may send one again.
+  const HAPPENINGS: [string, (search: ReturnType<typeof open>) => void][] = [
     [
       "the window gets focus back",
       () => {
@@ -143,7 +156,42 @@ describe("useYoutubeMusicSearch", () => {
         search.rerender("linger");
       },
     ],
-  ])("a failed search is not sent again when %s", async (_, happens) => {
+  ];
+
+  test.each(HAPPENINGS)("an answered search is not sent again when %s, an hour on", async (_, happens) => {
+    const sent = answering();
+    const search = open("linger");
+    await waitFor(() => expect(search.result.current.isSuccess).toBe(true));
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() + 60 * 60_000);
+    happens(search);
+    await delay(30);
+    expect(sent).toEqual(["linger"]);
+  });
+
+  test("an answer is still there when the page is opened again after TanStack's five minutes", async () => {
+    const sent = answering();
+    const search = open("linger");
+    await waitFor(() => expect(search.result.current.isSuccess).toBe(true));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    search.unmount();
+    vi.advanceTimersByTime(5 * 60_000 + 1_000);
+    vi.useRealTimers();
+    expect(open("linger").result.current.isSuccess).toBe(true);
+    await delay(30);
+    expect(sent).toEqual(["linger"]);
+  });
+
+  test("deleting an album sends the search on screen again, for its library badges", async () => {
+    const sent = answering();
+    const search = open("linger");
+    await waitFor(() => expect(search.result.current.isSuccess).toBe(true));
+    // What `useDeleteAlbum` does.
+    await client.invalidateQueries();
+    expect(sent).toEqual(["linger", "linger"]);
+  });
+
+  test.each(HAPPENINGS)("a failed search is not sent again when %s", async (_, happens) => {
     const sent = failing();
     const search = open("linger");
     await waitFor(() => expect(search.result.current.isError).toBe(true));

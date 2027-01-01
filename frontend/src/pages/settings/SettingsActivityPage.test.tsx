@@ -5,6 +5,7 @@ import { http, HttpResponse } from "msw";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
+import { createAppQueryClient } from "@/api/queryClient";
 import type {
   ActivityItem,
   ActivityRun,
@@ -117,10 +118,10 @@ function serve({
   return asked;
 }
 
-function renderPage(entry = "/settings/activity") {
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
+function renderPage(
+  entry = "/settings/activity",
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
   const router = createMemoryRouter(
     [
       { path: "/settings/activity", element: <SettingsActivityPage /> },
@@ -291,9 +292,13 @@ describe("the jobs", () => {
       "Couldn’t load more.",
     );
     expect(within(section).getByText("Problem 50")).toBeInTheDocument();
-    expect(
-      within(section).getByRole("button", { name: "Show more problems (10 left)" }),
-    ).toHaveFocus();
+    const more = within(section).getByRole("button", {
+      name: "Show more problems (10 left)",
+    });
+    expect(more).toHaveFocus();
+    // At the left edge, so the message beside it moves nothing.
+    expect(more.parentElement).toHaveClass("flex-wrap");
+    expect(more.parentElement).not.toHaveClass("flex-col");
   });
 
   test("a failed Show more keeps the opened successes, and another press adds the rest", async () => {
@@ -389,12 +394,15 @@ describe("the jobs", () => {
   });
 
   test.each([
-    ["done", true],
-    ["interrupted", true],
-    ["running", false],
+    ["done", "", true],
+    ["stopped", "", true],
+    ["running", "", false],
     // Its header says "Failed": that is a report.
-    ["failed", false],
-  ])("an empty %s job says Nothing to report: %s", async (outcome, says) => {
+    ["failed", "", false],
+    // Cut off by a restart: it may have left work half done without a line.
+    ["interrupted", "", false],
+    ["interrupted", "?problems=1", false],
+  ])("an empty %s job%s says Nothing to report: %s", async (outcome, view, says) => {
     serve({
       runs: [
         makeRun({
@@ -403,10 +411,33 @@ describe("the jobs", () => {
         }),
       ],
     });
-    renderPage();
+    renderPage(`/settings/activity${view}`);
     const run = await findRun(/^Import/);
     expect(within(run).queryAllByText("Nothing to report")).toHaveLength(
       says ? 1 : 0,
+    );
+    // Its header only, or the header and that line.
+    expect(run.children).toHaveLength(says ? 2 : 1);
+  });
+
+  test("the start time never breaks inside itself", async () => {
+    serve({ runs: [makeRun()] });
+    renderPage();
+    const run = await findRun(/^Import/);
+    // jsdom has no layout, so this pins the class.
+    expect(within(run).getByText(/^Today/)).toHaveClass("whitespace-nowrap");
+  });
+
+  test("a job that lists none of what it counted says so", async () => {
+    serve({ runs: [makeRun({ counts: { imported: 1 } })] });
+    const user = userEvent.setup();
+    renderPage();
+    const run = await findRun(/^Import/);
+    await user.click(
+      within(run).getByRole("button", { name: "Show 1 imported album" }),
+    );
+    expect(await within(run).findByText(/^Nothing listed/)).toHaveTextContent(
+      /^Nothing listed$/,
     );
   });
 
@@ -427,8 +458,8 @@ describe("the jobs", () => {
 
   test.each([
     ["running", "Importing", "1 importing"],
-    ["interrupted", "Not confirmed", "1 not confirmed"],
-    ["done", "Not confirmed", "1 not confirmed"],
+    ["interrupted", "Not confirmed", "1 album not confirmed"],
+    ["done", "Not confirmed", "1 album not confirmed"],
   ])(
     "an album still being filed in a %s job reads %s",
     async (outcome, status, counted) => {
@@ -827,6 +858,10 @@ describe("the list", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       /^Couldn’t load more\.$/,
     );
+    // jsdom has no layout, so this pins the classes: under a centred button the
+    // message cannot push it sideways.
+    expect(more.parentElement).toContainElement(screen.getByRole("alert"));
+    expect(more.parentElement).toHaveClass("flex-col", "items-center");
     expect(screen.getByText(/Job 30$/)).toBeInTheDocument();
     expect(more).toBeInTheDocument();
     expect(more).toHaveFocus();
@@ -869,6 +904,36 @@ describe("the list", () => {
     expect(router.state.location.search).toBe("?problems=1");
   });
 
+  test("until the other view arrives, its Show more does nothing and keeps the focus", async () => {
+    const all = many();
+    serve({ runs: all });
+    const user = userEvent.setup();
+    const router = renderPage("/settings/activity?shown=60");
+    await screen.findByText(/Job 60$/);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      http.get(RUNS_URL, async ({ request }) => {
+        await held;
+        const limit = Number(new URL(request.url).searchParams.get("limit"));
+        return HttpResponse.json({ total: 50, runs: all.slice(0, limit) });
+      }),
+    );
+    await user.click(screen.getByRole("switch", { name: "Problems only" }));
+    // Still the other view's count. Sixty of these fifty would take the button
+    // away with the focus on it, and no row would be new.
+    await user.click(
+      screen.getByRole("button", { name: "Show more jobs (15 left)" }),
+    );
+    release();
+    expect(
+      await screen.findByRole("button", { name: "Show more jobs (20 left)" }),
+    ).toHaveFocus();
+    expect(router.state.location.search).toBe("?problems=1");
+  });
+
   test("Problems only hides the successes and keeps what is not listed", async () => {
     serve({
       runs: [
@@ -888,7 +953,7 @@ describe("the list", () => {
   });
 
   test.each([
-    ["interrupted", ["1 not confirmed"]],
+    ["interrupted", ["1 album not confirmed"]],
     // Still being filed: nothing to say about it yet.
     ["running", []],
   ])("Problems only, with an album an %s job never confirmed, says %j", async (outcome, says) => {
@@ -938,9 +1003,114 @@ describe("the list", () => {
   });
 });
 
+describe("what is read, and when", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test("coming back reads the figures and the jobs at once, however fresh the last read", async () => {
+    const summary = { ...quiet };
+    const runs = [makeRun({ subject: "Before" })];
+    const asked = serve({ summary, runs });
+    // The app's own client: it calls every read fresh for 30 seconds.
+    const router = renderPage(undefined, createAppQueryClient());
+    await findRun("Import · Before");
+
+    await act(() => router.navigate("/elsewhere"));
+    runs.unshift(
+      makeRun({ subject: "Since", outcome: "running", finished_at: null }),
+    );
+    summary.failed_24h = 2;
+    await act(() => router.navigate("/settings/activity"));
+    expect(await findRun("Import · Since")).toBeInTheDocument();
+    expect(
+      await screen.findByRole("button", { name: /^2 Failed/ }),
+    ).toBeInTheDocument();
+    expect(asked.runs).toEqual(["0+30 problems=false", "0+30 problems=false"]);
+  });
+
+  test("Show more never brings back a longer list read before the one on screen", async () => {
+    // The clock only: each step below is a wait, and no poll comes in between.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const start = Date.now();
+    const runs = Array.from({ length: 75 }, (_, i) =>
+      makeRun({ subject: `Job ${i + 1}` }),
+    );
+    const asked = serve({ runs });
+    const user = userEvent.setup();
+    renderPage();
+    const more = { name: /^Show more jobs/ };
+    const toggle = { name: "Problems only" };
+
+    await screen.findByRole("button", more);
+    vi.setSystemTime(start + 20_000);
+    await user.click(screen.getByRole("button", more));
+    await screen.findByText(/Job 60$/);
+
+    await user.click(screen.getByRole("switch", toggle));
+    await waitFor(() => expect(asked.runs).toHaveLength(3));
+    runs.unshift(makeRun({ subject: "Since", outcome: "running", finished_at: null }));
+    vi.setSystemTime(start + 35_000);
+    await user.click(screen.getByRole("switch", toggle));
+    await findRun("Import · Since");
+
+    await user.click(await screen.findByRole("button", more));
+    await screen.findByText(/Job 59$/);
+    expect(await findRun("Import · Since")).toBeInTheDocument();
+    // Read for the press, and not again for the page that shows it.
+    expect(asked.runs.slice(3)).toEqual([
+      "0+30 problems=false",
+      "0+60 problems=false",
+    ]);
+  });
+});
+
 describe("a running job", () => {
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  test("an opened list is read once more when its job ends", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const run = makeRun({
+      id: 7,
+      outcome: "running",
+      finished_at: null,
+      counts: { importing: 1 },
+    });
+    const runs = [run];
+    let status = "importing";
+    const asked = serve({ runs, items: () => [makeItem({ id: 1, status })] });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    renderPage();
+    const section = await findRun(/^Import/);
+    // A second behind the jobs' own poll, so the end is seen before the list's.
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    await user.click(
+      within(section).getByRole("button", { name: "Show 1 importing" }),
+    );
+    expect(await within(section).findByRole("listitem")).toHaveTextContent(
+      "Kamelot · EpicaImporting",
+    );
+    const reads = asked.items.length;
+
+    runs[0] = {
+      ...run,
+      outcome: "done",
+      finished_at: today(48),
+      counts: { imported: 1 },
+    };
+    status = "imported";
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    await waitFor(() =>
+      expect(within(section).getByRole("listitem")).toHaveTextContent(
+        "Kamelot · EpicaImported",
+      ),
+    );
+    expect(asked.items).toHaveLength(reads + 1);
+    // Once: its lines cannot change any more.
+    await act(() => vi.advanceTimersByTimeAsync(9_000));
+    expect(asked.items).toHaveLength(reads + 1);
   });
 
   test("a running job reads Running and is polled", async () => {
