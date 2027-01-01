@@ -13,6 +13,7 @@ from typing import Literal
 import pytest
 
 from app.activity import store as activity_store
+from app.activity.recorder import RunHandle, RunKind, Trigger, get_recorder
 from app.beets.import_session import (
     ImportAbortError,
     ImportBridge,
@@ -23,7 +24,7 @@ from app.beets.library import LibraryHandle
 from app.config import Settings
 from app.config import settings as app_settings
 from app.import_jobs.fakes import FakeImportRunner
-from app.import_jobs.history import _RESULT, JobHistory
+from app.import_jobs.history import _RESULT, JobHistory, PendingRun
 from app.import_jobs.registry import ImportJob, ImportJobRegistry, _FeedAlbum
 from app.import_jobs.runner import BeetsImportRunner
 from app.models.bank import BankApplyDirective
@@ -2852,6 +2853,53 @@ def test_a_caller_supplied_run_is_used_and_not_closed_twice() -> None:
 
     assert run.closed == []
     assert _runs() == []  # and none of its own beside it
+
+
+def test_a_pending_run_takes_everything_the_import_reports() -> None:
+    def script(bridge: ImportBridge) -> None:
+        bridge.note_known_skip()
+        assert bridge.on_source_failure is not None
+        bridge.on_source_failure("MusicBrainz", "timed out")
+        bridge.note_outcome(
+            _applied_outcome(0).model_copy(update={"track_count": 12, "album_id": 7})
+        )
+
+    run = PendingRun("review", trigger="manual", subject="Radiohead · OK Computer")
+    assert _runs() == []
+    registry = ImportJobRegistry(runner=_ScriptedRunner(script))
+    _run_to_end(registry, registry.start("/music/incoming", run=run))
+    run.close("failed", error="boom")
+
+    assert _runs() == [("review", "manual", "Radiohead · OK Computer", "failed", "boom")]
+    assert _history() == {
+        "conn:MusicBrainz": ("MusicBrainz", "failed", "connection_failed", "timed out", None),
+        "album:0": ("Radiohead · OK Computer", "ok", "imported", "12 tracks · 99% match", 7),
+    }
+    ((counts,),) = _activity("SELECT counts_json FROM run")
+    assert json.loads(str(counts)) == {"already_imported": 1, "connection_failed": 1, "imported": 1}
+
+
+def test_a_pending_run_is_opened_once_by_two_threads(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The worker can write its first line while the caller is still opening the run."""
+    recorder = get_recorder()
+    real_open_run = recorder.open_run
+    opening = threading.Event()
+
+    def slow_open_run(kind: RunKind, *, trigger: Trigger, subject: str) -> RunHandle:
+        opening.set()
+        time.sleep(0.1)
+        return real_open_run(kind, trigger=trigger, subject=subject)
+
+    monkeypatch.setattr(recorder, "open_run", slow_open_run)
+    run = PendingRun("inbox", trigger="automatic", subject="Album")
+    worker = threading.Thread(target=lambda: run.count("already_imported"))
+    worker.start()
+    assert opening.wait(5)
+    run.begin()
+    worker.join(timeout=5)
+    assert not worker.is_alive()
+
+    assert len(_runs()) == 1
 
 
 def test_the_history_is_complete_before_the_job_reads_finished() -> None:

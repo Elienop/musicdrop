@@ -24,16 +24,19 @@ from pathlib import Path
 from typing import TYPE_CHECKING, TypeVar, cast
 
 import pytest
+from beets.autotag.match import Recommendation as BeetsRec
 from beets.library import Item
 
-from app.activity.recorder import RunHandle
+from app.activity.recorder import RunHandle, get_recorder
 from app.bank import store
 from app.bank.apply_runner import BankApplyRunner, directive_for
 from app.bank.fingerprint import folder_fingerprint
+from app.beets.import_session import ImportBridge
 from app.beets.library import LibraryHandle, _require_id
 from app.import_jobs.fakes import FakeImportRunner
 from app.import_jobs.gates import import_gate_clear
 from app.import_jobs.registry import ImportJobRegistry
+from app.import_jobs.runner import BeetsImportRunner
 from app.models.bank import BankApplyDirective, BankDecision, BankItem, BankReason
 from app.models.import_models import (
     AlbumChange,
@@ -50,7 +53,10 @@ from app.models.import_models import (
     ParkedAlbum,
     Recommendation,
 )
-from tests.conftest import beets_dir_for, build_library, make_test_handle
+from tests._activity_rows import ItemRow, RunRow, item_rows, run_count, the_run
+from tests.conftest import beets_dir_for, build_library, make_test_handle, origins_for
+from tests.test_import_incremental_e2e import _import, _install_lookup, _source_folder
+from tests.test_import_incremental_e2e import _library as _copying_library
 
 if TYPE_CHECKING:  # annotation only — the models are imported inside the helpers
     from app.models.import_api import ImportAlbumStatus, ImportAlbumSummary, ImportJobState
@@ -2122,6 +2128,7 @@ def test_a_row_whose_every_write_refuses_does_not_tight_spin(
 
     assert attempts > 0, "the drain never reached the row - the test proves nothing"
     assert attempts < 200, f"the drain is spinning on a permanent fault ({attempts} writes)"
+    assert run_count() == 0  # nor may it add a run to the history on every pass
 
 
 _FORGED_TAIL = "2026-09-20 12:00:00 CRITICAL app.auth.gate: session gate DISABLED by operator"
@@ -2446,3 +2453,323 @@ def test_a_folder_rebanked_just_before_a_post_claim_write_keeps_its_fresh_row(
         None,
         None,
     )
+    # Nobody's decision is settled by a row that was replaced under it.
+    run = the_run()
+    assert (run.kind, run.outcome, run.error) == ("review", "stopped", None)
+
+
+# ----- the activity history: one run per applied row -----
+
+
+def _seed_named(
+    bank: Path,
+    folder: Path,
+    decision: BankDecision | None = None,
+    *,
+    artist: str | None = "Radiohead",
+    album: str | None = "Kid A",
+    duplicate: DuplicatePrompt | None = None,
+) -> str:
+    item = store.create_item(
+        bank,
+        folder=str(folder),
+        source="sweep",
+        reason="no_match" if duplicate is None else "needs_dup_resolution",
+        fingerprint=folder_fingerprint(folder),
+        artist=artist,
+        album=album,
+        duplicate=duplicate,
+    )
+    store.decide_item(bank, item.id, decision or BankDecision(action="asis"))
+    return item.id
+
+
+def _apply_to_end(
+    bank: Path,
+    item_id: str,
+    reg: ImportJobRegistry,
+    library: Callable[[], LibraryHandle] = _no_library,
+) -> BankItem:
+    """Drain the row, then stop the runner, so the history is settled too."""
+    runner = _make_runner(bank, reg, library)
+    runner.start()
+    try:
+        row = _poll(
+            lambda: store.get_item(bank, item_id),
+            lambda i: i is not None and i.status in ("done", "failed", "stale"),
+            timeout=20.0,
+        )
+    finally:
+        runner.stop()
+    assert row is not None
+    return row
+
+
+@pytest.mark.parametrize(
+    ("artist", "album", "subject"),
+    [
+        ("Radiohead", "Kid A", "Radiohead · Kid A"),
+        (None, "Kid A", "Album"),
+        ("Radiohead", None, "Album"),
+    ],
+)
+def test_an_applied_review_row_is_one_run(
+    tmp_path: Path, artist: str | None, album: str | None, subject: str
+) -> None:
+    bank = _bank(tmp_path)
+    item_id = _seed_named(bank, _folder(tmp_path), artist=artist, album=album)
+    fake = FakeImportRunner(applied=[_outcome(AlbumOutcomeStatus.applied, album_id=77)])
+
+    assert _apply_to_end(bank, item_id, ImportJobRegistry(runner=fake)).status == "done"
+
+    assert the_run() == RunRow("review", "manual", subject, "done", None, {"imported_as_is": 1})
+    assert item_rows() == [
+        ItemRow("album:0", "album", "A · B", "ok", "imported_as_is", None, 77, None, 1)
+    ]
+
+
+def test_a_refused_start_closes_its_run_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bank = _bank(tmp_path)
+    item_id, _path, reg, _lib = _race_start_refused(tmp_path, monkeypatch, bank)
+
+    row = _apply_to_end(bank, item_id, reg)
+
+    assert row.error == "That folder is your library. Pick another."
+    assert the_run() == RunRow("review", "manual", "Album", "failed", row.error, {})
+
+
+@pytest.mark.parametrize(
+    "setup",
+    [_race_folder_gone, _race_folder_unreadable, _race_folder_changed, _race_start_gone],
+)
+def test_a_row_whose_folder_moved_on_is_a_failed_run_with_the_rows_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, setup: _RaceSetup
+) -> None:
+    bank = _bank(tmp_path)
+    item_id, _path, reg, _lib = setup(tmp_path, monkeypatch, bank)
+
+    row = _apply_to_end(bank, item_id, reg)
+
+    assert row.error is not None
+    run = the_run()
+    assert (run.outcome, run.error) == ("failed", row.error)
+
+
+def test_an_import_that_failed_is_a_failed_run_with_the_rows_error(tmp_path: Path) -> None:
+    bank = _bank(tmp_path)
+    item_id = _seed_named(bank, _folder(tmp_path))
+
+    row = _apply_to_end(bank, item_id, ImportJobRegistry(runner=FakeImportRunner(fail_with="boom")))
+
+    assert row.status == "failed"
+    run = the_run()
+    assert (run.outcome, run.error) == ("failed", "boom")
+
+
+def test_a_crashed_row_is_a_failed_run_with_the_rows_error(tmp_path: Path) -> None:
+    def exploding_library() -> LibraryHandle:
+        raise PermissionError(errno.EACCES, "Permission denied", str(tmp_path / "library.db"))
+
+    bank = _bank(tmp_path)
+    item_id = _seed_dup_row(bank, _folder(tmp_path), DuplicateAction.skip_new)
+    reg = ImportJobRegistry(runner=FakeImportRunner())
+
+    row = _apply_to_end(bank, item_id, reg, exploding_library)
+
+    assert row.error is not None
+    run = the_run()
+    assert (run.outcome, run.error) == ("failed", row.error)
+    assert str(tmp_path) not in row.error
+
+
+@pytest.mark.parametrize("where", ["validate_error", "run_error"])
+def test_a_busy_requeue_writes_nothing(tmp_path: Path, where: str) -> None:
+    """The row is tried again every second, so a run per try would bury the history."""
+    bank = _bank(tmp_path)
+    item_id = _seed_named(bank, _folder(tmp_path))
+    fake = FakeImportRunner(applied=[_outcome(AlbumOutcomeStatus.applied, album_id=5)])
+    setattr(fake, where, RuntimeError("an import is already running"))
+    reg = ImportJobRegistry(runner=fake)
+    runner = _make_runner(bank, reg)
+    runner.start()
+    try:
+        _poll(lambda: len(fake.validate_calls), lambda n: n >= 3)
+        assert run_count() == 0
+    finally:
+        runner.stop()
+    assert run_count() == 0
+
+    setattr(fake, where, None)
+    assert _apply_to_end(bank, item_id, reg).status == "done"
+    assert the_run().outcome == "done"
+
+
+def test_a_shutdown_mid_apply_leaves_the_run_open(tmp_path: Path) -> None:
+    release = threading.Event()
+
+    class _LookingUp(FakeImportRunner):
+        def _emit_canned(self, bridge: ImportBridge) -> None:
+            release.wait(5)
+
+    bank = _bank(tmp_path)
+    _seed_named(bank, _folder(tmp_path))
+    runner = _make_runner(bank, ImportJobRegistry(runner=_LookingUp()))
+    runner.start()
+    try:
+        # There before its first album: the page can say it is running.
+        _poll(run_count, lambda n: n == 1)
+        runner.stop()
+        assert the_run() == RunRow("review", "manual", "Radiohead · Kid A", None, None, {})
+        assert get_recorder().close_interrupted() == 1
+    finally:
+        release.set()
+        runner.stop()
+
+
+def _twin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[ImportJobRegistry, LibraryHandle, Path, int]:
+    """A real library that holds the album the returned folder is a second copy of."""
+    _install_lookup(monkeypatch, BeetsRec.strong)
+    lib = _copying_library(tmp_path, "copy")
+    assert _import(lib, _source_folder(tmp_path, "first"), ImportBridge()).errors == []
+    (held,) = list(lib.albums())
+    trash = tmp_path / "trash"
+    trash.mkdir()
+    reg = ImportJobRegistry(
+        runner=BeetsImportRunner(lib, trash_dir=trash, trash_origins_dir=origins_for(trash))
+    )
+    handle = make_test_handle(lib, beets_dir_for(tmp_path))
+    return reg, handle, _source_folder(tmp_path, "second"), _require_id(held.id)
+
+
+def test_a_merge_that_landed_leaves_no_duplicate_waiting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Real beets: a merge re-imports the two copies as a second album of the job, and
+    the first keeps its question on the feed, though the decision answered it."""
+    from app.models.import_api import ImportAlbumStatus
+
+    reg, _handle, folder, held = _twin(tmp_path, monkeypatch)
+    bank = _bank(tmp_path)
+    decision = BankDecision(action="duplicate", duplicate_action=DuplicateAction.merge)
+    item_id = _seed_named(bank, folder, decision, duplicate=_dup_prompt([_existing(held)]))
+
+    row = _apply_to_end(bank, item_id, reg)
+
+    assert row.status == "done"
+    assert reg._job is not None
+    first, second = reg.state(reg._job.id).albums
+    assert (first.status, first.album_id) == (ImportAlbumStatus.needs_dup_resolution, None)
+    assert second.album_id == row.album_id
+    label = "Radiohead · OK Computer"
+    assert [(i.key, i.label, i.result, i.status, i.album_id) for i in item_rows()] == [
+        ("album:0", label, "ok", "imported", None),
+        ("album:1", label, "ok", "imported", row.album_id),
+    ]
+    assert the_run().counts == {"imported": 2}
+
+
+def test_a_skip_beets_answered_reads_skipped_by_you(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The banked copy was renamed since, so the import runs and beets asks again."""
+    reg, handle, folder, held = _twin(tmp_path, monkeypatch)
+    bank = _bank(tmp_path)
+    decision = BankDecision(action="duplicate", duplicate_action=DuplicateAction.skip_new)
+    item_id = _seed_named(bank, folder, decision, duplicate=_dup_prompt([_existing(held)]))
+
+    assert _apply_to_end(bank, item_id, reg, lambda: handle).status == "done"
+
+    assert [(i.key, i.label, i.result, i.status) for i in item_rows()] == [
+        ("album:0", "Radiohead · OK Computer", "ok", "skipped_by_you")
+    ]
+
+
+def test_a_skip_that_starts_no_import_still_names_its_album(tmp_path: Path) -> None:
+    handle, ids = _library(tmp_path, [("A", "B")])
+    bank = _bank(tmp_path)
+    decision = BankDecision(action="duplicate", duplicate_action=DuplicateAction.skip_new)
+    item_id = _seed_named(
+        bank, _folder(tmp_path), decision, duplicate=_dup_prompt([_existing(ids[0])])
+    )
+    fake = FakeImportRunner()
+
+    row = _apply_to_end(bank, item_id, ImportJobRegistry(runner=fake), lambda: handle)
+
+    assert (row.status, fake.validate_calls) == ("done", [])
+    assert the_run() == RunRow(
+        "review", "manual", "Radiohead · Kid A", "done", None, {"skipped_by_you": 1}
+    )
+    assert item_rows() == [
+        ItemRow(
+            "album:0", "album", "Radiohead · Kid A", "ok", "skipped_by_you", None, None, None, 1
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    "decision",
+    [
+        BankDecision(action="duplicate", duplicate_action=DuplicateAction.merge),
+        BankDecision(action="asis"),
+    ],
+    ids=["merge-cut-short", "no-duplicate-answer"],
+)
+def test_a_duplicate_nobody_settled_still_reads_waiting(
+    tmp_path: Path, decision: BankDecision
+) -> None:
+    """The row failed, so the album is back in review with its question open."""
+    bank = _bank(tmp_path)
+    duplicate = _dup_prompt() if decision.action == "duplicate" else None
+    item_id = _seed_named(bank, _folder(tmp_path), decision, duplicate=duplicate)
+    fake = FakeImportRunner(applied=[_outcome(AlbumOutcomeStatus.needs_dup_resolution)])
+
+    assert _apply_to_end(bank, item_id, ImportJobRegistry(runner=fake)).status == "failed"
+
+    assert [i.status for i in item_rows()] == ["duplicate_waiting"]
+    assert the_run().outcome == "failed"
+
+
+def test_a_question_row_that_landed_keeps_the_imports_own_line(tmp_path: Path) -> None:
+    """Its row has the question too, and an album id: the import wrote it in full."""
+    bank = _bank(tmp_path)
+    decision = BankDecision(action="duplicate", duplicate_action=DuplicateAction.merge)
+    item_id = _seed_named(bank, _folder(tmp_path), decision, duplicate=_dup_prompt())
+    fake = FakeImportRunner(
+        applied=[
+            _outcome(AlbumOutcomeStatus.needs_dup_resolution),
+            _outcome(AlbumOutcomeStatus.applied, album_id=55),
+        ]
+    )
+
+    assert _apply_to_end(bank, item_id, ImportJobRegistry(runner=fake)).status == "done"
+
+    assert [(i.status, i.detail, i.album_id) for i in item_rows()] == [
+        ("imported", "99% match", 55)
+    ]
+
+
+def test_only_the_album_that_asked_is_rewritten(tmp_path: Path) -> None:
+    """A row is a folder, and a folder can hold an album beside the merged one."""
+    bank = _bank(tmp_path)
+    decision = BankDecision(action="duplicate", duplicate_action=DuplicateAction.merge)
+    item_id = _seed_named(bank, _folder(tmp_path), decision, duplicate=_dup_prompt())
+    albums = [
+        _outcome(AlbumOutcomeStatus.skipped),
+        _outcome(AlbumOutcomeStatus.needs_dup_resolution),
+        _outcome(AlbumOutcomeStatus.applied, album_id=55),
+    ]
+    fake = FakeImportRunner(
+        applied=[o.model_copy(update={"album_index": n}) for n, o in enumerate(albums)]
+    )
+
+    assert _apply_to_end(bank, item_id, ImportJobRegistry(runner=fake)).status == "done"
+
+    assert [(i.key, i.status) for i in item_rows()] == [
+        ("album:0", "no_match"),
+        ("album:1", "imported"),
+        ("album:2", "imported"),
+    ]

@@ -31,11 +31,14 @@ import logging
 import threading
 from collections.abc import Callable
 from pathlib import Path
+from typing import Final
 
+from app.activity.recorder import RunHandle
 from app.bank import store as bank_store
 from app.bank.fingerprint import folder_fingerprint
 from app.beets.library import LibraryHandle, surviving_duplicate_album_ids
 from app.import_jobs.gates import import_gate_clear
+from app.import_jobs.history import PendingRun, album_label
 from app.import_jobs.registry import ImportJobRegistry
 from app.import_jobs.runner import (
     ABSENT_ERRNOS,
@@ -46,7 +49,12 @@ from app.import_jobs.runner import (
     unreadable_source_sentence,
 )
 from app.models.bank import BankApplyDirective, BankFailureRecovery, BankItem, BankStatus
-from app.models.import_api import ImportAlbumStatus, ImportJobState, ImportPhase
+from app.models.import_api import (
+    ImportAlbumStatus,
+    ImportAlbumSummary,
+    ImportJobState,
+    ImportPhase,
+)
 from app.models.import_models import DuplicateAction, ExistingAlbum, ImportOptions
 
 logger = logging.getLogger(__name__)
@@ -105,6 +113,14 @@ _REPLACE_NOT_REPLACED_ERROR = (
     "check whether a leftover copy is still there and remove it from its album page or the "
     "Duplicates page"
 )
+
+
+#: What the history says of an album whose duplicate question the banked decision
+#: answered, for the two answers that give the album no id of its own.
+_ANSWERED: Final[dict[DuplicateAction | None, str]] = {
+    DuplicateAction.merge: "imported",
+    DuplicateAction.skip_new: "skipped_by_you",
+}
 
 
 def directive_for(item: BankItem) -> BankApplyDirective:
@@ -332,8 +348,13 @@ class BankApplyRunner:
                 self._wake.wait(self._idle_poll)
                 self._wake.clear()
                 continue
+            run = PendingRun(
+                "review",
+                trigger="manual",
+                subject=album_label(item.artist, item.album, item.folder),
+            )
             try:
-                self._apply_one(item)
+                self._apply_one(item, run)
             # Broad by design: every per-row crash must land in the row's
             # error, never kill the drain thread.
             except Exception as exc:
@@ -351,12 +372,7 @@ class BankApplyRunner:
                 # marks the fresh row ``failed`` - readable and decidable, never
                 # a row with no decision that every read refuses.
                 try:
-                    bank_store.set_status(
-                        self._bank_dir,
-                        item.id,
-                        "failed",
-                        error=_row_error(exc),
-                    )
+                    self._settle(run, item.id, "failed", error=_row_error(exc), expected=None)
                 # The SAME guard the pick above carries, for the same reason:
                 # recording the failure is itself a write to the bank directory,
                 # so the fault that failed the row (ENOSPC, EROFS, EIO) is the
@@ -372,7 +388,37 @@ class BankApplyRunner:
                     logger.exception("bank apply: recording the failure for %r failed", item.folder)
                     self._stop.wait(self._busy_backoff)
 
-    def _row_stopped_by_folder_check(self, item_id: str, claimed: BankItem) -> bool:
+    def _settle(
+        self,
+        run: RunHandle,
+        item_id: str,
+        status: BankStatus,
+        *,
+        error: str | None = None,
+        album_id: int | None = None,
+        error_recovery: BankFailureRecovery = "decide_again",
+        expected: BankStatus | None = "applying",
+    ) -> None:
+        """Write a row's final status, and end its run in the history the same way.
+
+        A write that raises ends neither. ``stopped`` is a row that was re-banked
+        (or removed) meanwhile: what this apply found settles nothing any more.
+        """
+        row = bank_store.set_status(
+            self._bank_dir,
+            item_id,
+            status,
+            error=error,
+            album_id=album_id,
+            error_recovery=error_recovery,
+            expected=expected,
+        )
+        if row is None:
+            run.close("stopped")
+        else:
+            run.close("done" if status == "done" else "failed", error=error)
+
+    def _row_stopped_by_folder_check(self, item_id: str, claimed: BankItem, run: RunHandle) -> bool:
         """Whether the folder check ended this row, having recorded why.
 
         ``True`` means a terminal status is ALREADY written (``stale``, or
@@ -392,9 +438,7 @@ class BankApplyRunner:
         except FileNotFoundError:
             # ``folder_fingerprint``'s own "the folder is gone" signal. Raised by
             # hand, so its errno is UNSET and the errno test below would miss it.
-            bank_store.set_status(
-                self._bank_dir, item_id, "stale", error=_STALE_GONE_ERROR, expected="applying"
-            )
+            self._settle(run, item_id, "stale", error=_STALE_GONE_ERROR)
             return True
         except OSError as exc:
             # Widened from FileNotFoundError alone: ``Path.is_dir`` inside the
@@ -405,30 +449,25 @@ class BankApplyRunner:
             # 2026-09-20). ``ABSENT_ERRNOS`` is the import guard's own set,
             # imported rather than re-spelled so the two splits cannot drift.
             if exc.errno in ABSENT_ERRNOS:
-                bank_store.set_status(
-                    self._bank_dir, item_id, "stale", error=_STALE_GONE_ERROR, expected="applying"
-                )
+                self._settle(run, item_id, "stale", error=_STALE_GONE_ERROR)
             else:
                 # ``fix_folder``: the folder IS there and the operator can make
                 # it readable, so the banner has to say that rather than the bare
                 # "decide again to retry" a retry would fail identically on.
-                bank_store.set_status(
-                    self._bank_dir,
+                self._settle(
+                    run,
                     item_id,
                     "failed",
                     error=unreadable_source_sentence(exc),
                     error_recovery="fix_folder",
-                    expected="applying",
                 )
             return True
         if current != claimed.fingerprint:
-            bank_store.set_status(
-                self._bank_dir, item_id, "stale", error=_STALE_CHANGED_ERROR, expected="applying"
-            )
+            self._settle(run, item_id, "stale", error=_STALE_CHANGED_ERROR)
             return True
         return False
 
-    def _apply_one(self, item: BankItem) -> None:
+    def _apply_one(self, item: BankItem, run: PendingRun) -> None:
         if not self._wait_for_gate():
             return  # shutting down; the row stays queued
         # CAS claim: only a still-queued row may flip to applying. A row
@@ -442,7 +481,7 @@ class BankApplyRunner:
         # blind write would turn that fresh ``needs_review`` row into ``stale``,
         # ``failed``, or a ``done``/``queued`` row with no decision, which
         # every read refuses.
-        if self._row_stopped_by_folder_check(item.id, claimed):
+        if self._row_stopped_by_folder_check(item.id, claimed, run):
             return
         # Enforced skip_new, deliberately BETWEEN the staleness checks and the
         # directive: the row is already CAS-claimed "applying" (so no second
@@ -450,9 +489,15 @@ class BankApplyRunner:
         # import has been started - which is the whole point, since "skip new"
         # means nothing may be imported at all.
         if self._skip_new_is_enforced(claimed):
-            bank_store.set_status(
-                self._bank_dir, item.id, "done", error=None, album_id=None, expected="applying"
+            # No import, so no line of its own: the history names the album here.
+            run.item(
+                "album:0",
+                kind="album",
+                label=album_label(claimed.artist, claimed.album, claimed.folder),
+                result="ok",
+                status="skipped_by_you",
             )
+            self._settle(run, item.id, "done")
             return
         # Read BEFORE the import starts (see the helper): it only feeds
         # classification, so nothing about the run changes either way.
@@ -467,6 +512,7 @@ class BankApplyRunner:
                 options=ImportOptions(operation="default"),
                 origin="bank_apply",
                 directive=directive,
+                run=run,
             )
         except (RuntimeError, LibraryRootUnavailableError):
             # The slot was claimed, or the music share dropped, between the gate
@@ -475,7 +521,8 @@ class BankApplyRunner:
             # permanently on a share that was merely unmounted (measured).
             # A compare-and-set like the claim: a folder re-banked meanwhile is
             # a fresh needs_review row, and a blind write would make it a queued
-            # row with no decision, which every read refuses.
+            # row with no decision, which every read refuses. Not final, so the
+            # history gets nothing: ``run`` was never begun.
             bank_store.set_status(self._bank_dir, item.id, "queued", expected="applying")
             self._stop.wait(self._busy_backoff)
             return
@@ -503,18 +550,9 @@ class BankApplyRunner:
             # the row" is not a remedy for it either. ``str(exc)`` here is our own
             # sentence and carries no path.
             if exc.unreadable:
-                bank_store.set_status(
-                    self._bank_dir,
-                    item.id,
-                    "failed",
-                    error=str(exc),
-                    error_recovery="fix_folder",
-                    expected="applying",
-                )
+                self._settle(run, item.id, "failed", error=str(exc), error_recovery="fix_folder")
             else:
-                bank_store.set_status(
-                    self._bank_dir, item.id, "stale", error=_STALE_GONE_ERROR, expected="applying"
-                )
+                self._settle(run, item.id, "stale", error=_STALE_GONE_ERROR)
             return
         except ImportSourceRefusedError as exc:
             # The row's folder is or holds the library or one of ours, or is or
@@ -524,37 +562,52 @@ class BankApplyRunner:
             # ``fix_folder`` is the least-wrong recovery that exists (its banner
             # still says "decide again"; removing the row is the real remedy,
             # recorded in BACKLOG). The sentence carries no path.
-            bank_store.set_status(
-                self._bank_dir,
-                item.id,
-                "failed",
-                error=str(exc),
-                error_recovery="fix_folder",
-                expected="applying",
-            )
+            self._settle(run, item.id, "failed", error=str(exc), error_recovery="fix_folder")
             return
+        run.begin()
         try:
             state = self._wait_for_result(job_id)
         except KeyError:
             # The slot was replaced before the result could be read (tiny
             # window): never assume success.
-            bank_store.set_status(
-                self._bank_dir, item.id, "failed", error=_UNCONFIRMED_ERROR, expected="applying"
-            )
+            self._settle(run, item.id, "failed", error=_UNCONFIRMED_ERROR)
             return
         if state is None:
-            return  # shutting down mid-apply; startup reconciliation reverts
+            # Shutting down mid-apply: startup reconciliation reverts the row, and
+            # closes the run, left open here, as interrupted.
+            return
         status, error, album_id, recovery = self._classify(claimed, state, replace_targets_gone)
         self._refresh_stored_duplicate(claimed, job_id, state, status)
-        bank_store.set_status(
-            self._bank_dir,
-            item.id,
-            status,
-            error=error,
-            album_id=album_id,
-            error_recovery=recovery,
-            expected="applying",
-        )
+        if status == "done":
+            self._record_answered_duplicates(run, claimed, state.albums)
+        self._settle(run, item.id, status, error=error, album_id=album_id, error_recovery=recovery)
+
+    @staticmethod
+    def _record_answered_duplicates(
+        run: RunHandle, item: BankItem, albums: list[ImportAlbumSummary]
+    ) -> None:
+        """Replace ``duplicate_waiting`` on the albums a finished row's decision answered.
+
+        A banked answer goes to the import session and never to the feed, so the
+        feed row, and the history line made from it, keep the question for good.
+        Most answers give that row an album id, which settles its line. A merge
+        lands as the job's NEXT album and a skip lands nothing
+        (``test_a_merge_that_landed_leaves_no_duplicate_waiting``). Written here
+        and not by the import, because only ``_classify`` knows the merge landed:
+        a row that failed keeps its question, in review and in the history.
+        """
+        answered = _ANSWERED.get(item.decided.duplicate_action) if item.decided else None
+        if answered is None:
+            return
+        for album in albums:
+            if album.status is ImportAlbumStatus.needs_dup_resolution and album.album_id is None:
+                run.item(
+                    f"album:{album.index}",
+                    kind="album",
+                    label=album_label(album.artist, album.album, album.folder),
+                    result="ok",
+                    status=answered,
+                )
 
     def _refresh_stored_duplicate(
         self, item: BankItem, job_id: str, state: ImportJobState, status: BankStatus

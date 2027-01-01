@@ -23,11 +23,13 @@ import pytest
 from app.acquisition.inbox import list_inbox
 from app.acquisition.ledger import AcquisitionLedger
 from app.acquisition.queue import AcquisitionQueue
-from app.activity.recorder import RunHandle
+from app.activity.recorder import RunHandle, get_recorder
+from app.api.acquisition import _start_inbox_item
 from app.beets.import_session import ImportAbortError, ImportBridge
 from app.import_jobs.fakes import FakeImportRunner
 from app.import_jobs.registry import ImportJob, ImportJobRegistry
 from app.import_jobs.runner import (
+    ImportSourceRefusedError,
     LibraryRootUnavailableError,
     SourcePathMissingError,
     unreadable_source_error,
@@ -44,6 +46,7 @@ from app.models.import_models import (
     ParkedAlbum,
     Recommendation,
 )
+from tests._activity_rows import ItemRow, RunRow, item_rows, run_count, the_run
 
 T = TypeVar("T")
 
@@ -751,3 +754,167 @@ def test_a_refused_layout_defers_with_apply_s_sentence(tmp_path: Path) -> None:
     assert s.error == refusal
     assert (s.current, s.queued, s.processed, s.failed) == (None, 1, 0, 0)
     assert q._queue.qsize() == 1
+
+
+# ----- the activity history: one automatic run per folder -----
+
+
+def _outcome(status: AlbumOutcomeStatus, album_id: int | None = None) -> AlbumOutcome:
+    return AlbumOutcome(
+        album_index=0,
+        folder="/inbox/Album",
+        artist="Radiohead",
+        album="Kid A",
+        recommendation=Recommendation.strong,
+        confidence=99.0,
+        status=status,
+        album_id=album_id,
+    )
+
+
+def _queue_over(tmp_path: Path, fake: FakeImportRunner) -> AcquisitionQueue:
+    return AcquisitionQueue(
+        import_registry=ImportJobRegistry(runner=fake),
+        ledger=AcquisitionLedger(tmp_path / "ledger.json"),
+        poll_interval=0.01,
+        busy_backoff=0.01,
+    )
+
+
+def _inbox_folder(tmp_path: Path) -> Path:
+    folder = tmp_path / "inbox" / "Radiohead - Kid A"
+    folder.mkdir(parents=True)
+    return folder
+
+
+def test_a_drained_folder_is_one_automatic_run_with_its_album(tmp_path: Path) -> None:
+    q = _queue_over(
+        tmp_path, FakeImportRunner(applied=[_outcome(AlbumOutcomeStatus.applied, album_id=7)])
+    )
+    q.start()
+    try:
+        q.enqueue(_inbox_folder(tmp_path))
+        _poll(lambda: q.status().processed, lambda n: n >= 1)
+        # Read before the stop: the run is closed by the time the page counts it.
+        assert the_run() == RunRow(
+            "inbox", "automatic", "Radiohead - Kid A", "done", None, {"imported": 1}
+        )
+    finally:
+        q.stop()
+    assert item_rows() == [
+        ItemRow("album:0", "album", "Radiohead · Kid A", "ok", "imported", "99% match", 7, None, 1)
+    ]
+
+
+def test_a_folder_sent_to_review_is_a_finished_run(tmp_path: Path) -> None:
+    """``set_aside`` is not a fault: the import did its job, and the album says the rest."""
+    q = _queue_over(tmp_path, FakeImportRunner(applied=[_outcome(AlbumOutcomeStatus.needs_review)]))
+    q._process_one(_inbox_folder(tmp_path))
+
+    assert q.status().set_aside == 1
+    run = the_run()
+    assert (run.kind, run.outcome, run.error) == ("inbox", "done", None)
+    assert run.counts == {"sent_to_review": 1}
+
+
+@pytest.mark.parametrize(
+    "refused",
+    [
+        SourcePathMissingError("That folder doesn’t exist."),
+        ImportSourceRefusedError("That folder is your library. Pick another."),
+    ],
+    ids=["gone", "refused"],
+)
+def test_a_folder_that_fails_before_importing_is_a_failed_run_with_the_error(
+    tmp_path: Path, refused: Exception
+) -> None:
+    fake = FakeImportRunner()
+    fake.validate_error = refused
+    q = _queue_over(tmp_path, fake)
+    q._process_one(_inbox_folder(tmp_path))
+
+    assert q.status().error == str(refused)
+    assert the_run() == RunRow(
+        "inbox", "automatic", "Radiohead - Kid A", "failed", str(refused), {}
+    )
+
+
+def test_a_folder_whose_import_fails_is_a_failed_run_with_the_error(tmp_path: Path) -> None:
+    q = _queue_over(tmp_path, FakeImportRunner(fail_with="the disk is full"))
+    q._process_one(_inbox_folder(tmp_path))
+
+    assert the_run() == RunRow(
+        "inbox", "automatic", "Radiohead - Kid A", "failed", "the disk is full", {}
+    )
+
+
+def test_a_start_that_crashes_the_drain_still_leaves_a_failed_run(tmp_path: Path) -> None:
+    """Nothing in the queue names this one, so the history is the only page that can."""
+    fake = FakeImportRunner()
+    fake.run_error = ValueError("the session could not be built")
+    q = _queue_over(tmp_path, fake)
+    with pytest.raises(ValueError, match="could not be built"):
+        q._process_one(_inbox_folder(tmp_path))
+
+    run = the_run()
+    assert (run.outcome, run.error) == ("failed", "the session could not be built")
+
+
+def test_a_by_hand_inbox_import_is_manual(tmp_path: Path) -> None:
+    """The Review page's own start of an inbox folder has the drain's origin."""
+    reg = ImportJobRegistry(
+        runner=FakeImportRunner(applied=[_outcome(AlbumOutcomeStatus.applied, album_id=7)])
+    )
+    folder = _inbox_folder(tmp_path)
+    job_id = _start_inbox_item(reg, folder.parent, folder.name)
+    assert job_id is not None
+    _poll(lambda: reg.state(job_id).phase, lambda p: p in _TERMINAL)
+
+    assert reg.state(job_id).origin == "inbox"
+    run = the_run()
+    assert (run.kind, run.trigger, run.outcome) == ("import", "manual", "done")
+
+
+@pytest.mark.parametrize("where", ["validate_error", "run_error"])
+def test_a_deferred_folder_opens_no_second_run_until_it_is_picked_up_again(
+    tmp_path: Path, where: str
+) -> None:
+    """A folder waiting for the slot is tried every second, for as long as it takes.
+    A run per try would bury the history, and one left open would say an import
+    is running that never started."""
+    fake = FakeImportRunner(applied=[_outcome(AlbumOutcomeStatus.applied, album_id=7)])
+    setattr(fake, where, RuntimeError("An import is already running"))
+    q = _queue_over(tmp_path, fake)
+    folder = _inbox_folder(tmp_path)
+    for _ in range(3):
+        q._process_one(folder)
+    assert q.status().processed == 0
+    assert run_count() == 0
+
+    setattr(fake, where, None)
+    q._process_one(folder)
+
+    run = the_run()
+    assert (run.outcome, run.counts) == ("done", {"imported": 1})
+
+
+def test_a_folder_being_imported_reads_running_before_its_first_album(tmp_path: Path) -> None:
+    """And a shutdown then leaves it open, for the next boot to call interrupted."""
+    release = threading.Event()
+
+    class _LookingUp(FakeImportRunner):
+        def _emit_canned(self, bridge: ImportBridge) -> None:
+            release.wait(5)
+
+    q = _queue_over(tmp_path, _LookingUp())
+    q.start()
+    try:
+        q.enqueue(_inbox_folder(tmp_path))
+        _poll(run_count, lambda n: n == 1)
+        assert the_run() == RunRow("inbox", "automatic", "Radiohead - Kid A", None, None, {})
+        q.stop()
+        assert the_run().outcome is None
+        assert get_recorder().close_interrupted() == 1
+    finally:
+        release.set()
+        q.stop()

@@ -16,10 +16,14 @@ from typing import TYPE_CHECKING, Final, cast
 
 from app.activity.recorder import (
     NULL_RUN,
+    ItemKind,
     ResultClass,
     RunHandle,
+    RunKind,
     RunOutcome,
+    Trigger,
     _never_raises,
+    get_recorder,
 )
 from app.models.import_api import ImportAlbumStatus
 from app.models.import_models import AlbumOutcome, DuplicateAction, ImportAction
@@ -51,6 +55,65 @@ class AlbumLine:
     status: str
     detail: str | None
     album_id: int | None
+
+
+class PendingRun:
+    """A caller's own run for an import that may not be allowed to start yet.
+
+    It enters the history with :meth:`begin`, its first line or its end, whichever
+    comes first. A drain that finds the slot taken tries the same folder again
+    every second, and the recorder cannot take a run back: opened before the
+    start, each try would leave one behind.
+    """
+
+    def __init__(self, kind: RunKind, *, trigger: Trigger, subject: str) -> None:
+        self._kind: RunKind = kind
+        self._trigger: Trigger = trigger
+        self._subject = subject
+        self._run: RunHandle | None = None
+        # The worker may write its first line while the caller is in ``begin``.
+        self._lock = threading.Lock()
+
+    def begin(self) -> RunHandle:
+        """Open the run, once. For a caller whose import was accepted."""
+        with self._lock:
+            if self._run is None:
+                self._run = get_recorder().open_run(
+                    self._kind, trigger=self._trigger, subject=self._subject
+                )
+            return self._run
+
+    def item(
+        self,
+        key: str,
+        *,
+        kind: ItemKind,
+        label: str,
+        result: ResultClass,
+        status: str,
+        detail: str | None = None,
+        album_id: int | None = None,
+        item_id: int | None = None,
+    ) -> None:
+        self.begin().item(
+            key,
+            kind=kind,
+            label=label,
+            result=result,
+            status=status,
+            detail=detail,
+            album_id=album_id,
+            item_id=item_id,
+        )
+
+    def connection(self, service: str, detail: str) -> None:
+        self.begin().connection(service, detail)
+
+    def count(self, name: str, n: int = 1) -> None:
+        self.begin().count(name, n)
+
+    def close(self, outcome: RunOutcome, *, error: str | None = None) -> None:
+        self.begin().close(outcome, error=error)
 
 
 class JobHistory:
@@ -99,7 +162,7 @@ class JobHistory:
         status = self._status(row, did_not_land=did_not_land)
         return AlbumLine(
             key=f"album:{outcome.album_index}",
-            label=_label(outcome),
+            label=album_label(outcome.artist, outcome.album, outcome.folder),
             result=_RESULT[status],
             status=status,
             detail=outcome.note if status == "replace_refused" else _detail(outcome, status),
@@ -150,10 +213,10 @@ class JobHistory:
         return "sent_to_review"
 
 
-def _label(outcome: AlbumOutcome) -> str:
-    if outcome.artist and outcome.album:
-        return f"{outcome.artist} · {outcome.album}"
-    return Path(outcome.folder).name or outcome.album or outcome.artist or "Unknown album"
+def album_label(artist: str | None, album: str | None, folder: str) -> str:
+    if artist and album:
+        return f"{artist} · {album}"
+    return Path(folder).name or album or artist or "Unknown album"
 
 
 def _detail(outcome: AlbumOutcome, status: str) -> str | None:

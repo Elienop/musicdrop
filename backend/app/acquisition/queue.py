@@ -22,7 +22,9 @@ from pathlib import Path
 
 from app.acquisition.inbox import contain
 from app.acquisition.ledger import AcquisitionLedger
+from app.activity.recorder import NULL_RUN, RunHandle
 from app.import_jobs.gates import import_gate_clear
+from app.import_jobs.history import PendingRun
 from app.import_jobs.registry import ImportJobRegistry, LibraryRefusedError
 from app.import_jobs.runner import (
     ImportSourceRefusedError,
@@ -169,6 +171,7 @@ class AcquisitionQueue:
         if not self._wait_for_gate():
             return  # shutting down
 
+        run = PendingRun("inbox", trigger="automatic", subject=folder.name)
         try:
             job_id = self._import_registry.start(
                 str(folder),
@@ -179,6 +182,7 @@ class AcquisitionQueue:
                 # recorded folder would be skipped.
                 options=ImportOptions(operation="default", unattended=True, incremental=False),
                 origin="inbox",
+                run=run,
             )
         except (RuntimeError, LibraryRootUnavailableError) as exc:
             # The slot was claimed, or the music share dropped, between the gate
@@ -217,19 +221,27 @@ class AcquisitionQueue:
             # in it forged a complete log record at another severity (measured).
             fault = "cannot be read" if exc.unreadable else "is no longer there"
             logger.warning("inbox drain: %r %s; dropped (%r)", folder, fault, exc)
-            self._finish(key, "failed", str(exc))
+            self._finish(key, "failed", str(exc), run)
             return
         except ImportSourceRefusedError as exc:
             # The folder is or holds the library or one of ours: an inbox set to
             # a folder that holds them. Terminal like the arm above, and caught
             # so the refusal cannot end this thread; no ledger row, as there.
             logger.warning("inbox drain: %r refused; dropped (%s)", folder, exc)
-            self._finish(key, "failed", str(exc))
+            self._finish(key, "failed", str(exc), run)
             return
+        except Exception as exc:
+            # Not handled here: it still ends this thread. Only the history's run
+            # is closed, or nothing in the app would say why.
+            run.close("failed", error=str(exc) or exc.__class__.__name__)
+            raise
 
+        run.begin()
         result = self._wait_for_import(job_id)
         if result is None:
-            return  # shutting down before the import finished
+            # Shutting down before the import finished. The run stays open, and
+            # the next boot closes it as interrupted.
+            return
         outcome, error = result
         try:
             self._ledger.mark(folder, outcome=outcome)
@@ -237,7 +249,7 @@ class AcquisitionQueue:
             # Best-effort: an unwritable ledger, or a name that is not valid
             # UTF-8, must never end this thread. The folder is simply unrecorded.
             logger.warning("inbox drain: could not record %r; it stays listed (%r)", folder, exc)
-        self._finish(key, outcome, error)
+        self._finish(key, outcome, error, run)
 
     def _defer(self, folder: Path, *, error: str | None) -> None:
         """Back off, requeue, and stop claiming an import is in flight.
@@ -343,7 +355,11 @@ class AcquisitionQueue:
         unreliable (a move-import leaves an empty source dir), so we avoid one."""
         return ("failed", None)
 
-    def _finish(self, key: str, outcome: LedgerOutcome, error: str | None) -> None:
+    def _finish(
+        self, key: str, outcome: LedgerOutcome, error: str | None, run: RunHandle = NULL_RUN
+    ) -> None:
+        # Before the counters: whoever sees this folder counted can read how it ended.
+        run.close("failed" if outcome == "failed" else "done", error=error)
         with self._lock:
             self._dedupe.discard(key)
             self._current = None

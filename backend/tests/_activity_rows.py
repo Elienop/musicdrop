@@ -33,11 +33,11 @@ class ItemRow(NamedTuple):
 
 
 def the_run() -> RunRow:
-    """The only run in this test's store."""
+    """The only run in this test's store. One still open has no outcome and no counts."""
     [(kind, trigger, subject, outcome, error, counts)] = _query(
         "SELECT kind, trigger, subject, outcome, error, counts_json FROM run"
     )
-    return RunRow(kind, trigger, subject, outcome, error, json.loads(counts))
+    return RunRow(kind, trigger, subject, outcome, error, json.loads(counts) if counts else {})
 
 
 def run_count() -> int:
