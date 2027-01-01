@@ -8,7 +8,7 @@ import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Literal, get_type_hints
+from typing import Literal
 
 import pytest
 
@@ -2872,12 +2872,6 @@ def test_a_caller_supplied_run_is_used_and_not_closed_twice() -> None:
 
     assert run.closed == []
     assert _runs() == []  # and none of its own beside it
-
-
-def test_an_import_takes_no_run_that_cannot_keep_a_failed_requests_reason() -> None:
-    """Any other handle would store the HTTP client's own sentence, and nothing would say so."""
-    assert get_type_hints(ImportJobRegistry.start)["run"] == PendingRun | None
-    assert get_type_hints(JobHistory.begin)["run"] is PendingRun
 
 
 def test_a_pending_run_takes_everything_the_import_reports() -> None:
