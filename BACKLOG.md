@@ -898,6 +898,15 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     match). A line sent to review has no match percentage. Disk sync lines have no album link.
   - **A metadata search that fails on the Review page while an import runs is put on that
     import's job.** The watcher hears beets' log from every thread (accepted 2027-01-01).
+  - **One failed lookup marks every later "No match" in that job** as "a metadata source
+    failed during this import", not only the album it was for (code seat, measured: one
+    timeout before the first album, three ordinary no-matches after it all got the note).
+    Kept run-wide on purpose: beets looks albums up ahead of the one being decided, in pool
+    threads, so tying a failed search to one album would be a guess. The cost: a big sweep
+    does not say which albums are worth trying again.
+  - **The "Failed" figure misses a failure past a job's 20,000-line cap** (code seat,
+    measured with the cap lowered): it counts lines, and such a failure has none. The job
+    itself is listed under *Problems only*.
   - **Imports.** Past 20,000 albums a sweep's totals count an album under both "importing" and
     "imported" (the recorder has no line left to replace). A crash in a plugin's import step
     reads "Not added" though beets may have added the album; the import page says the same, and
