@@ -12,6 +12,9 @@ are kept apart:
   retry per item, and :attr:`Recorder.available` tells the page.
 - Anything else, a wrong argument or a bug here, drops that one call and the
   history carries on. The first one is logged.
+
+A read for the Activity page that fails answers as if nothing were kept, and the
+history carries on too: whether a job can still record is for its next write to say.
 """
 
 from __future__ import annotations
@@ -26,10 +29,11 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from functools import wraps
 from pathlib import Path
-from typing import Final, Literal, ParamSpec, Protocol, TypeVar
+from typing import Final, Literal, ParamSpec, Protocol, TypeVar, cast
 
-from app.activity import store
+from app.activity import reads, store
 from app.activity.masking import mask
+from app.activity.reads import micros as _micros
 from app.config import ACTIVITY_STORE, settings, store_dir
 
 operator_logger = logging.getLogger("uvicorn.error")
@@ -59,9 +63,6 @@ MAX_ITEMS: Final = 200_000
 MAX_ITEMS_PER_RUN: Final = 20_000
 MAX_TEXT_LENGTH: Final = 500
 
-_EPOCH: Final = datetime(1970, 1, 1, tzinfo=UTC)
-_MICROSECOND: Final = timedelta(microseconds=1)
-
 #: What a write that reached the disk can raise. Not ``OverflowError``, the
 #: binding's own for an integer past 64 bits: that is a wrong argument, and drops
 #: one call.
@@ -70,6 +71,9 @@ _WRITE_FAILED: Final = (sqlite3.Error, OSError)
 _P = ParamSpec("_P")
 _T = TypeVar("_T")
 _Row = dict[str, str | int | None]
+
+_NO_RUNS: Final = reads.RunPage(0, ())
+_NO_ITEMS: Final = reads.ItemPage(0, ())
 
 #: Whether a dropped call was logged. Changed under its own lock: the warning can
 #: come from inside :func:`reset_recorder`, which holds the other one.
@@ -314,6 +318,7 @@ class Recorder:
         # open (it logs that itself). Only changed under the store's lock.
         self._conn = store.open_store(activity_dir)
         self._last_run_id = 0
+        self._read_failure_logged = False
 
     @property
     def available(self) -> bool:
@@ -385,6 +390,59 @@ class Recorder:
         with store._LOCK:
             self._conn = None
 
+    @_never_raises(_NO_RUNS)
+    def read_runs(self, *, offset: int, limit: int, problems_only: bool = False) -> reads.RunPage:
+        """A page of runs, newest first. Empty when the history cannot be read."""
+        page = self._read(
+            lambda conn: reads.run_page(
+                conn, offset=offset, limit=limit, problems_only=problems_only
+            )
+        )
+        return _NO_RUNS if page is None else page
+
+    @_never_raises(cast("reads.ItemPage | None", _NO_ITEMS))
+    def read_items(
+        self, run_id: int, *, problems: bool, offset: int, limit: int
+    ) -> reads.ItemPage | None:
+        """A page of one run's problems, or else of its successes.
+
+        None when there is no such run; empty when the history cannot be read.
+        """
+        found = self._read(
+            lambda conn: (
+                reads.item_page(conn, run_id, problems=problems, offset=offset, limit=limit),
+            )
+        )
+        return _NO_ITEMS if found is None else found[0]
+
+    @_never_raises(cast("reads.Figures | None", None))
+    def read_figures(self, *, since: datetime) -> reads.Figures | None:
+        """What went wrong since a moment; None when the history cannot be read."""
+        return self._read(lambda conn: reads.figures(conn, since=since))
+
+    def _read(self, work: Callable[[sqlite3.Connection], _T]) -> _T | None:
+        """Run ``work`` under the store's lock; None when it failed or there is no store.
+
+        Any failure, not only the store's: the page asks again and again, so one
+        warning per recorder says it, and the history is not ended for the jobs.
+        """
+        with store._LOCK:
+            if self._conn is None:
+                return None
+            try:
+                return work(self._conn)
+            except Exception as exc:
+                failure, logged = exc, self._read_failure_logged
+                self._read_failure_logged = True
+        if not logged:
+            operator_logger.warning(
+                "the activity history in %r could not be read (%r), so the Activity page"
+                " shows none. Later failures to read it are not logged.",
+                str(self._activity_dir),
+                failure,
+            )
+        return None
+
     def _use(self, work: Callable[[sqlite3.Connection], _T]) -> _T | None:
         """Run ``work`` under the store's lock; None when it failed or there is no store."""
         with store._LOCK:
@@ -423,10 +481,7 @@ def _close(
 ) -> None:
     """Store how an open run ended, with its totals. The caller holds the lock."""
     counts = Counter(tallies)
-    for status, n in conn.execute(
-        "SELECT status, count(*) FROM item WHERE run_id = ? GROUP BY status", (run_id,)
-    ):
-        counts[status] += n
+    counts.update(reads.status_counts(conn, run_id))
     conn.execute(
         "UPDATE run SET finished_at = ?, outcome = ?, error = ?, counts_json = ? WHERE id = ?",
         (finished_at, outcome, error, json.dumps(counts), run_id),
@@ -462,10 +517,6 @@ def _key(value: str) -> str:
 def _storable(value: str, errors: Literal["replace", "backslashreplace"]) -> str:
     """SQLite takes UTF-8 only, and an undecodable file name holds lone surrogates."""
     return value.encode("utf-8", errors).decode()
-
-
-def _micros(moment: datetime) -> int:
-    return (moment - _EPOCH) // _MICROSECOND
 
 
 _recorder: Recorder | None = None

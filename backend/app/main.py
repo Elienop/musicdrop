@@ -16,6 +16,7 @@ from app.activity import masking
 from app.activity.recorder import get_recorder, reset_recorder
 from app.activity.store import close_connections
 from app.api.acquisition import router as acquisition_router
+from app.api.activity import router as activity_router
 from app.api.albums import router as albums_router
 from app.api.artists import router as artists_router
 from app.api.auth import router as auth_router
@@ -723,6 +724,7 @@ app.include_router(trash_router, prefix="/api")
 app.include_router(yubal_router, prefix="/api")
 app.include_router(find_router, prefix="/api")
 app.include_router(soulseek_router, prefix="/api")
+app.include_router(activity_router, prefix="/api")
 
 # Production single-image mode: serve the built SPA. Registered after every
 # API router so the catch-all cannot shadow /api/*. Dev (static_dir unset)

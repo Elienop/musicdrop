@@ -11,6 +11,7 @@ beets' untyped surface, global config singletons, and version quirks stay
 isolated here.
 """
 
+import json
 import os
 import unicodedata
 import uuid
@@ -27,6 +28,7 @@ from beets.dbcore.types import DelimitedString
 from beets.library import Album as BeetsAlbum
 from beets.library import Item as BeetsItem
 from beets.library import Library
+from beets.plugins import find_plugins
 from mediafile import MediaFile
 
 from app.artwork.normalize import normalize_artist_name
@@ -505,6 +507,36 @@ def library_paths_context(handle: LibraryHandle) -> AbstractContextManager[Any]:
 def album_exists(handle: LibraryHandle, album_id: int) -> bool:
     """Whether ``album_id`` is in the library. A scalar read; no path expansion."""
     return handle.lib.get_album(album_id) is not None
+
+
+#: One bound value however many ids: SQLite limits how many a statement may have.
+_ALBUMS_ADDED_SQL = (
+    "SELECT id, added FROM albums"
+    " WHERE added IS NOT NULL AND id IN (SELECT value FROM json_each(?))"
+)
+
+
+def albums_added_at(handle: LibraryHandle, album_ids: set[int]) -> dict[int, float]:
+    """When each of these albums was added, in seconds since the epoch; missing ones are absent.
+
+    For telling whether an id written down earlier still names the same album:
+    SQLite gives a deleted album's id to the next one, which beets then dates with
+    the time it is added (``beets/dbcore/db.py:671``, beets 2.15.0). So an album
+    added AFTER the id was written down is another album.
+
+    Empty while the ``importadded`` plugin is loaded: it dates a new album by its
+    files instead (``beetsplug/importadded.py:139``), so an album that took over an
+    id can read as older than the one before it.
+
+    Still fooled by a date somebody edited, by a switch to another library file, and
+    by an album imported again in place, which keeps the date of the row it replaces
+    (``beets/importer/tasks.py:774``) and can take the id of another, deleted album.
+    """
+    if any(plugin.name == "importadded" for plugin in find_plugins()):
+        return {}
+    with handle.lib.transaction() as tx:
+        rows = tx.query(_ALBUMS_ADDED_SQL, (json.dumps(sorted(album_ids)),))
+    return {int(album_id): float(added) for album_id, added in rows}
 
 
 def _fold(value: object) -> str | None:

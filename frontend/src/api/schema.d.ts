@@ -2335,6 +2335,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/activity/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Activity Summary */
+        get: operations["activity_summary_api_activity_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/activity/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Activity Runs */
+        get: operations["activity_runs_api_activity_runs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/activity/runs/{run_id}/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Activity Run Items */
+        get: operations["activity_run_items_api_activity_runs__run_id__items_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2408,6 +2459,134 @@ export interface components {
             needs_review_count: number;
             sweep?: components["schemas"]["SweepStatus"] | null;
             last_sweep?: components["schemas"]["FinishedSweep"] | null;
+        };
+        /**
+         * ActivityItem
+         * @description What happened to one thing. ``attention`` and ``failed`` are its problems.
+         *
+         *     ``hits`` and ``last_at`` are for a ``connection`` line: how often the service
+         *     did not answer, and when it last did not. ``at`` is then the first time.
+         *     ``album_id`` is null unless the library still holds that album. ``item_id`` is
+         *     the track's id when the line was written, which another track may have by now.
+         */
+        ActivityItem: {
+            /** Id */
+            id: number;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "album" | "track" | "artist" | "folder" | "account" | "connection";
+            /** Label */
+            label: string;
+            /**
+             * Result
+             * @enum {string}
+             */
+            result: "ok" | "attention" | "failed";
+            /** Status */
+            status: string;
+            /** Detail */
+            detail: string | null;
+            /** Hits */
+            hits: number;
+            /** Last At */
+            last_at: string | null;
+            /** Album Id */
+            album_id: number | null;
+            /** Item Id */
+            item_id: number | null;
+        };
+        /**
+         * ActivityItemPage
+         * @description One page of a job's items, in the order they happened.
+         */
+        ActivityItemPage: {
+            /** Total */
+            total: number;
+            /** Items */
+            items: components["schemas"]["ActivityItem"][];
+        };
+        /**
+         * ActivityRun
+         * @description One job, with its first problems.
+         *
+         *     ``counts`` is how many items ended in each status, plus totals of what the job
+         *     only counted; those are added when it ends. ``unlisted`` is how many items the
+         *     history holds no line for, because the job had too many. ``problem_total`` is
+         *     all its problems, ``problems`` the first 50 in the order they happened.
+         */
+        ActivityRun: {
+            /** Id */
+            id: number;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "import" | "sweep" | "inbox" | "review" | "lyrics" | "artist_art" | "reorganize" | "disk_sync" | "plex_sync" | "connection";
+            /**
+             * Trigger
+             * @enum {string}
+             */
+            trigger: "manual" | "automatic";
+            /** Subject */
+            subject: string;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Finished At */
+            finished_at: string | null;
+            /** Outcome */
+            outcome: "running" | ("done" | "failed" | "stopped" | "interrupted");
+            /** Error */
+            error: string | null;
+            /** Counts */
+            counts: {
+                [key: string]: number;
+            };
+            /** Unlisted */
+            unlisted: number;
+            /** Problem Total */
+            problem_total: number;
+            /** Problems */
+            problems: components["schemas"]["ActivityItem"][];
+        };
+        /**
+         * ActivityRunPage
+         * @description One page of jobs, newest first. ``total`` is every job that matches.
+         */
+        ActivityRunPage: {
+            /** Total */
+            total: number;
+            /** Runs */
+            runs: components["schemas"]["ActivityRun"][];
+        };
+        /**
+         * ActivitySummary
+         * @description The figures above the history.
+         *
+         *     ``failed_24h`` is how many items failed in the last 24 hours, and
+         *     ``connection_problems_24h`` how many lines say a service did not answer in
+         *     that time; no line is in both. ``waiting_for_review`` is the Review page's
+         *     "Waiting for review" count as it is now. ``available`` is false when the
+         *     history cannot be read, and the two 24-hour figures are then 0.
+         */
+        ActivitySummary: {
+            /** Available */
+            available: boolean;
+            /** Failed 24H */
+            failed_24h: number;
+            /** Connection Problems 24H */
+            connection_problems_24h: number;
+            /** Waiting For Review */
+            waiting_for_review: number;
         };
         /** Album */
         Album: {
@@ -15459,6 +15638,158 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    activity_summary_api_activity_summary_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivitySummary"];
+                };
+            };
+            /** @description Rejected by the host guard before the route ran: the Host header (or X-Forwarded-Host, when present) is not an allowed name (DNS-rebinding allowlist; bare IP literals, localhost, and MUSICDROP_ALLOWED_HOSTS pass). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Rejected by the session gate before the route ran: no valid MusicDrop session cookie was presented (missing, tampered with, or expired). Sign in at POST /api/auth/login. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+        };
+    };
+    activity_runs_api_activity_runs_get: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+                problems_only?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivityRunPage"];
+                };
+            };
+            /** @description Rejected by the host guard before the route ran: the Host header (or X-Forwarded-Host, when present) is not an allowed name (DNS-rebinding allowlist; bare IP literals, localhost, and MUSICDROP_ALLOWED_HOSTS pass). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Rejected by the session gate before the route ran: no valid MusicDrop session cookie was presented (missing, tampered with, or expired). Sign in at POST /api/auth/login. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    activity_run_items_api_activity_runs__run_id__items_get: {
+        parameters: {
+            query: {
+                /** @description `problem` is every item that failed or needs attention. */
+                result: "ok" | "problem";
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                run_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivityItemPage"];
+                };
+            };
+            /** @description Rejected by the host guard before the route ran: the Host header (or X-Forwarded-Host, when present) is not an allowed name (DNS-rebinding allowlist; bare IP literals, localhost, and MUSICDROP_ALLOWED_HOSTS pass). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Rejected by the session gate before the route ran: no valid MusicDrop session cookie was presented (missing, tampered with, or expired). Sign in at POST /api/auth/login. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description The history holds no such run. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
