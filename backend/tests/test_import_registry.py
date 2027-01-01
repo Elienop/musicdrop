@@ -1,23 +1,40 @@
 import contextlib
+import functools
+import itertools
+import json
 import logging
+import queue
 import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import Literal
 
 import pytest
 
-from app.beets.import_session import ImportAbortError, InLibraryCopyError
+from app.activity import store as activity_store
+from app.beets.import_session import (
+    ImportAbortError,
+    ImportBridge,
+    InLibraryCopyError,
+    _ReplySlot,
+)
+from app.beets.library import LibraryHandle
 from app.config import Settings
+from app.config import settings as app_settings
 from app.import_jobs.fakes import FakeImportRunner
-from app.import_jobs.registry import ImportJobRegistry
+from app.import_jobs.history import _RESULT, JobHistory
+from app.import_jobs.registry import ImportJob, ImportJobRegistry, _FeedAlbum
+from app.import_jobs.runner import BeetsImportRunner
+from app.models.bank import BankApplyDirective
 from app.models.import_api import ImportAlbumStatus, ImportJobState, ImportPhase, SweepStatus
 from app.models.import_models import (
     AlbumChange,
     AlbumOutcome,
     AlbumOutcomeStatus,
     Candidate,
+    DuplicateAction,
+    DuplicateDecision,
     DuplicatePrompt,
     ExistingAlbum,
     ImportAction,
@@ -28,9 +45,7 @@ from app.models.import_models import (
     ParkedAlbum,
     Recommendation,
 )
-
-if TYPE_CHECKING:  # annotation only — every runtime use is a local import, as elsewhere here
-    from app.beets.import_session import ImportBridge
+from tests.test_trash_manage import _tagged_flac
 
 
 def _candidate(rec: Recommendation, *, confidence: float = 75.5) -> Candidate:
@@ -291,20 +306,19 @@ def test_unknown_index_choice_raises_keyerror() -> None:
 
 
 def test_record_choice_duplicate_raises_runtimeerror() -> None:
-    # The 409 path: two choices RACE the same still-unconsumed reply slot. Forced
-    # deterministically — the worker is blocked in bridge.park's reply.get(); two
-    # synchronous push_choice calls (GIL held) fill the maxsize=1 reply queue, so
-    # the 2nd raises RuntimeError before the worker drains it. Proves
-    # record_choice PROPAGATES the bridge's RuntimeError (router maps it to 409).
-    fake = FakeImportRunner(parked=[_parked(0, Recommendation.medium)])
-    registry = ImportJobRegistry(runner=fake)
-    job_id = registry.start("/music/incoming")
-    _poll(lambda: registry.state(job_id).albums, lambda rows: len(rows) == 1)
-    _poll_parked(registry, job_id, 0)
+    # The 409 path: a second choice reaches a reply slot that still holds the
+    # first. Registered with no worker behind it, because a live one takes the
+    # first answer the moment it can. Proves record_choice PROPAGATES the
+    # bridge's RuntimeError (router maps it to 409).
+    registry = ImportJobRegistry()
+    job = ImportJob(id="twice", bridge=ImportBridge(), phase=ImportPhase.reviewing)
+    registry._job = job
+    job.bridge.note_outcome(_needs_review_outcome(0))
+    job.bridge._replies[0] = _ReplySlot(queue.Queue(maxsize=1))
     choice = ImportChoice(action=ImportAction.skip)
-    registry.record_choice(job_id, 0, choice)
+    registry.record_choice("twice", 0, choice)
     with pytest.raises(RuntimeError):
-        registry.record_choice(job_id, 0, choice)
+        registry.record_choice("twice", 0, choice)
 
 
 def test_worker_error_marks_job_failed() -> None:
@@ -2066,7 +2080,7 @@ def test_stop_clock_latches_on_the_first_terminal_transition() -> None:
 # ----- awaiting_decision: "blocked on a person" is not the same as a set-aside row -----
 
 
-def _park_on_a_worker_thread(bridge: "ImportBridge", parked: ParkedAlbum) -> None:
+def _park_on_a_worker_thread(bridge: ImportBridge, parked: ParkedAlbum) -> None:
     """Park ``parked`` from a worker thread, which then BLOCKS in ``park()``.
 
     Models the real worker without beets: the thread stays inside ``reply.get()``
@@ -2470,3 +2484,568 @@ def test_a_row_carries_no_note_when_nothing_went_wrong() -> None:
     bridge.note_outcome(_applied_outcome(1))
 
     assert [r.note for r in reg.drain("clean-job")] == [None, None]
+
+
+# ----- the activity history: one line per album -----
+
+
+class _ScriptedRunner(FakeImportRunner):
+    """Runs ``script`` on the worker thread in place of the canned albums."""
+
+    def __init__(self, script: Callable[[ImportBridge], None]) -> None:
+        super().__init__()
+        self._script = script
+
+    def _emit_canned(self, bridge: ImportBridge) -> None:
+        self._script(bridge)
+
+
+def _activity(statement: str) -> list[tuple[object, ...]]:
+    conn = activity_store.open_store(Path(app_settings.activity_dir))
+    assert conn is not None
+    with activity_store._LOCK:
+        return conn.execute(statement).fetchall()
+
+
+def _history() -> dict[str, tuple[object, ...]]:
+    """Per item key: label, result class, status word, detail, album id."""
+    rows = _activity("SELECT key, label, result, status, detail, album_id FROM item ORDER BY id")
+    return {str(row[0]): row[1:] for row in rows}
+
+
+def _statuses() -> dict[str, object]:
+    return {key: line[2] for key, line in _history().items()}
+
+
+def _runs() -> list[tuple[object, ...]]:
+    return _activity("SELECT kind, trigger, subject, outcome, error FROM run ORDER BY id")
+
+
+def _run_to_end(registry: ImportJobRegistry, job_id: str) -> ImportJobState:
+    _poll(
+        lambda: registry.state(job_id).phase,
+        lambda p: p in (ImportPhase.done, ImportPhase.failed),
+    )
+    return registry.state(job_id)
+
+
+class _SpyRun:
+    """A caller's own handle: what was written to it, and whether it was closed."""
+
+    def __init__(self, on_item: Callable[[str], None] = lambda _status: None) -> None:
+        self.statuses: list[str] = []
+        self.details: list[object] = []
+        self.closed: list[str] = []
+        self._on_item = on_item
+
+    def item(self, key: str, **fields: object) -> None:
+        self._on_item(str(fields["status"]))
+        self.statuses.append(str(fields["status"]))
+        self.details.append(fields["detail"])
+
+    def connection(self, service: str, detail: str) -> None: ...
+
+    def count(self, name: str, n: int = 1) -> None: ...
+
+    def close(self, outcome: str, *, error: str | None = None) -> None:
+        self.closed.append(outcome)
+
+
+def test_an_applied_album_is_one_item_updated_with_its_album_id() -> None:
+    noted = threading.Event()
+    landed = threading.Event()
+    outcome = _applied_outcome(0).model_copy(update={"confidence": 96.5, "track_count": 12})
+
+    def script(bridge: ImportBridge) -> None:
+        bridge.note_outcome(outcome)
+        noted.set()
+        assert landed.wait(5)
+        bridge.note_outcome(outcome.model_copy(update={"album_id": 7}))
+
+    registry = ImportJobRegistry(runner=_ScriptedRunner(script))
+    job_id = registry.start("/music/incoming")
+    assert noted.wait(5)
+    label, detail = "Radiohead · OK Computer", "12 tracks · 97% match"
+    assert _history() == {"album:0": (label, "ok", "imported", detail, None)}
+    landed.set()
+    _run_to_end(registry, job_id)
+
+    assert _history() == {"album:0": (label, "ok", "imported", detail, 7)}
+    assert _runs() == [("import", "manual", "incoming", "done", None)]
+
+
+def test_a_sweep_records_each_album_with_no_browser_reading() -> None:
+    noted = threading.Event()
+    finish = threading.Event()
+
+    def script(bridge: ImportBridge) -> None:
+        bridge.note_known_skip()
+        bridge.note_known_skip()
+        bridge.note_outcome(_applied_outcome(0))
+        bridge.note_outcome(_applied_follow_up(0, 3))
+        bridge.note_outcome(_applied_outcome(1))
+        bridge.note_outcome(_dup_outcome(1))
+        bridge.note_outcome(_applied_outcome(2))  # beets never added this one
+        bridge.note_outcome(_needs_review_outcome(3))
+        bridge.note_outcome(_applied_outcome(4))  # nor this one, the last
+        noted.set()
+        assert finish.wait(5)
+
+    registry = ImportJobRegistry(runner=_ScriptedRunner(script))
+    job_id = registry.start("/music/incoming", options=ImportOptions(sweep=True))
+    assert noted.wait(5)
+
+    so_far = {
+        "album:0": "imported",
+        "album:1": "duplicate_waiting",
+        "album:2": "did_not_land",
+        "album:3": "sent_to_review",
+        "album:4": "imported",
+    }
+    assert _statuses() == so_far
+    job = registry.get(job_id)
+    assert job is not None
+    assert job.albums == {}
+    finish.set()
+    state = _run_to_end(registry, job_id)
+
+    assert _statuses() == {**so_far, "album:4": "did_not_land"}
+    assert _history()["album:0"][4] == 3
+    assert _runs() == [("sweep", "manual", "incoming", "done", None)]
+    ((counts,),) = _activity("SELECT counts_json FROM run")
+    assert json.loads(str(counts)) == {
+        "imported": 1,
+        "duplicate_waiting": 1,
+        "did_not_land": 2,
+        "sent_to_review": 1,
+        "already_imported": 2,
+    }
+    # The sweep's own counters still see every outcome.
+    assert state.sweep is not None
+    assert (state.sweep.processed, state.sweep.auto_applied, state.sweep.banked) == (5, 1, 2)
+
+
+def _skipped_outcome(index: int) -> AlbumOutcome:
+    return _applied_outcome(index).model_copy(
+        update={"status": AlbumOutcomeStatus.skipped, "confidence": 0.0, "reason": "no_match"}
+    )
+
+
+def test_no_match_carries_its_reason() -> None:
+    """Only an album that found nothing can blame the source, and only from then on."""
+    unexplained = _skipped_outcome(1).model_copy(update={"reason": None})
+
+    def script(bridge: ImportBridge) -> None:
+        bridge.note_outcome(_skipped_outcome(0))
+        assert bridge.on_source_failure is not None
+        bridge.on_source_failure("MusicBrainz", "timed out")
+        bridge.note_outcome(unexplained)
+        bridge.note_outcome(_skipped_outcome(2))
+
+    registry = ImportJobRegistry(runner=_ScriptedRunner(script))
+    _run_to_end(registry, registry.start("/music/incoming"))
+
+    label = "Radiohead · OK Computer"
+    assert _history() == {
+        "album:0": (label, "attention", "no_match", None, None),
+        "conn:MusicBrainz": ("MusicBrainz", "failed", "connection_failed", "timed out", None),
+        "album:1": (label, "attention", "no_match", None, None),
+        "album:2": (label, "attention", "no_match_source_down", None, None),
+    }
+
+
+@pytest.mark.parametrize(
+    ("action", "status", "at_end"),
+    [
+        (ImportAction.skip, "skipped_by_you", "skipped_by_you"),
+        (ImportAction.asis, "imported_as_is", "did_not_land"),
+        (ImportAction.apply, "imported", "did_not_land"),
+        (ImportAction.astracks, "imported_as_is", "imported_as_is"),
+        # Neither answers the album: it stays in review until the worker parks it again.
+        (ImportAction.search, "sent_to_review", "sent_to_review"),
+        (ImportAction.rescan, "sent_to_review", "sent_to_review"),
+    ],
+)
+def test_a_choice_is_recorded_when_it_is_made(
+    action: ImportAction, status: str, at_end: str
+) -> None:
+    finish = threading.Event()
+
+    def script(bridge: ImportBridge) -> None:
+        bridge.note_outcome(_needs_review_outcome(0))
+        bridge.park(_parked(0, Recommendation.medium))
+        assert finish.wait(5)
+
+    registry = ImportJobRegistry(runner=_ScriptedRunner(script))
+    job_id = registry.start("/music/incoming")
+    _poll_parked(registry, job_id, 0)
+    assert _statuses() == {"album:0": "sent_to_review"}
+
+    search = ImportSearch(release_id="r") if action is ImportAction.search else None
+    registry.record_choice(job_id, 0, ImportChoice(action=action, search=search))
+
+    assert _statuses() == {"album:0": status}
+    finish.set()
+    _run_to_end(registry, job_id)
+    assert _statuses() == {"album:0": at_end}
+
+
+def test_an_attended_skip_reads_skipped_by_you() -> None:
+    fake = FakeImportRunner(parked=[_parked(0, Recommendation.medium)])
+    registry = ImportJobRegistry(runner=fake)
+    job_id = registry.start("/music/incoming")
+    _poll_parked(registry, job_id, 0)
+    registry.record_choice(job_id, 0, ImportChoice(action=ImportAction.skip))
+    _run_to_end(registry, job_id)
+
+    assert _history() == {
+        "album:0": ("Radiohead · OK Computer", "ok", "skipped_by_you", None, None)
+    }
+
+
+@pytest.mark.parametrize(
+    ("action", "status"),
+    [
+        (DuplicateAction.skip_new, "skipped_by_you"),
+        (DuplicateAction.keep_both, "imported"),
+        (DuplicateAction.replace, "imported"),
+        (DuplicateAction.merge, "imported"),
+    ],
+)
+def test_a_duplicate_decision_is_recorded_when_it_is_made(
+    action: DuplicateAction, status: str
+) -> None:
+    finish = threading.Event()
+
+    def script(bridge: ImportBridge) -> None:
+        bridge.note_outcome(_applied_outcome(0))
+        bridge.note_outcome(_dup_outcome(0))
+        bridge.park_duplicate(_dup_prompt(0))
+        assert finish.wait(5)
+
+    registry = ImportJobRegistry(runner=_ScriptedRunner(script))
+    job_id = registry.start("/music/incoming")
+    _poll(lambda: registry.state(job_id).awaiting_decision, bool)
+    assert _statuses() == {"album:0": "duplicate_waiting"}
+
+    registry.record_duplicate_decision(job_id, 0, DuplicateDecision(action=action))
+
+    assert _statuses() == {"album:0": status}
+    finish.set()
+    _run_to_end(registry, job_id)
+
+
+def test_a_refused_replace_says_why() -> None:
+    note = "Replace failed while moving the old copy to Trash. Nothing was imported."
+
+    def script(bridge: ImportBridge) -> None:
+        bridge.note_outcome(_applied_outcome(0))
+        bridge.note_outcome(_dup_outcome(0))
+        bridge.park_duplicate(_dup_prompt(0))
+        bridge.note_outcome(_replace_note_outcome(0, note))
+
+    run = _SpyRun()
+    registry = ImportJobRegistry(runner=_ScriptedRunner(script))
+    job_id = registry.start("/music/incoming", run=run)
+    _poll(lambda: registry.state(job_id).awaiting_decision, bool)
+    registry.record_duplicate_decision(job_id, 0, DuplicateDecision(action=DuplicateAction.replace))
+    state = _run_to_end(registry, job_id)
+
+    assert state.albums[0].did_not_land is True
+    # Once, when it happened: the end of the run has nothing to correct.
+    assert run.statuses == ["imported", "duplicate_waiting", "imported", "replace_refused"]
+    assert run.details[-1] == note
+
+
+def test_an_album_the_feed_calls_did_not_land_is_a_failed_item() -> None:
+    fake = FakeImportRunner(
+        applied=[_applied_outcome(0), _applied_follow_up(0, 7), _applied_outcome(1)]
+    )
+    registry = ImportJobRegistry(runner=fake)
+    state = _run_to_end(registry, registry.start("/music/incoming"))
+
+    assert [a.did_not_land for a in state.albums] == [False, True]
+    label = "Radiohead · OK Computer"
+    assert _history() == {
+        "album:0": (label, "ok", "imported", "99% match", 7),
+        "album:1": (label, "failed", "did_not_land", None, None),
+    }
+
+
+def test_a_failed_job_closes_its_run_failed_with_the_error() -> None:
+    def script(bridge: ImportBridge) -> None:
+        bridge.note_outcome(_applied_outcome(0))
+        raise RuntimeError("the disk is full")
+
+    registry = ImportJobRegistry(runner=_ScriptedRunner(script))
+    state = _run_to_end(registry, registry.start(["/music/a", "/music/b"]))
+
+    assert state.albums[0].did_not_land is True
+    assert _statuses() == {"album:0": "did_not_land"}
+    assert _runs() == [("import", "manual", "2 folders", "failed", "the disk is full")]
+
+
+def test_a_stopped_import_closes_its_run_stopped() -> None:
+    fake = FakeImportRunner(parked=[_parked(0, Recommendation.medium)])
+    registry = ImportJobRegistry(runner=fake)
+    job_id = registry.start("/music/incoming/")
+    _poll_parked(registry, job_id, 0)
+    registry.request_stop(job_id)
+    _run_to_end(registry, job_id)
+
+    assert _runs() == [("import", "manual", "incoming", "stopped", None)]
+
+
+def test_a_stop_that_cut_nothing_short_is_done() -> None:
+    """``ImportJob.stopped`` only says a stop was accepted."""
+    noted = threading.Event()
+    finish = threading.Event()
+
+    def script(bridge: ImportBridge) -> None:
+        bridge.note_outcome(_applied_outcome(0))
+        noted.set()
+        assert finish.wait(5)
+        bridge.note_outcome(_applied_follow_up(0, 7))
+
+    registry = ImportJobRegistry(runner=_ScriptedRunner(script))
+    job_id = registry.start("/music/incoming")
+    assert noted.wait(5)
+    registry.request_stop(job_id)
+    finish.set()
+    assert _run_to_end(registry, job_id).stopped is True
+
+    assert [run[3] for run in _runs()] == ["done"]
+
+
+def test_a_start_that_never_ran_leaves_no_open_run() -> None:
+    fake = FakeImportRunner(parked=[_parked(0, Recommendation.medium)])
+    registry = ImportJobRegistry(runner=fake)
+    fake.run_error = RuntimeError("can't start new thread")
+    with pytest.raises(RuntimeError, match="can't start new thread"):
+        registry.start("/music/incoming")
+    assert _runs() == [("import", "manual", "incoming", "failed", "can't start new thread")]
+
+    # Refused before it was accepted: nothing ran, so there is nothing to tell.
+    fake.run_error = None
+    registry.start("/music/incoming")
+    with pytest.raises(RuntimeError, match="already running"):
+        registry.start("/music/other")
+    assert len(_runs()) == 2
+
+
+def test_a_caller_supplied_run_is_used_and_not_closed_twice() -> None:
+    """The caller opened it, so the caller closes it, whichever way the import ends."""
+    run = _SpyRun()
+    registry = ImportJobRegistry(
+        runner=FakeImportRunner(applied=[_applied_outcome(0), _applied_follow_up(0, 7)])
+    )
+    _run_to_end(registry, registry.start("/music/incoming", run=run))
+    assert run.statuses == ["imported", "imported"]
+
+    failing = ImportJobRegistry(runner=FakeImportRunner(fail_with="boom"))
+    _run_to_end(failing, failing.start("/music/incoming", run=run))
+
+    refusing = FakeImportRunner()
+    refusing.run_error = RuntimeError("no thread")
+    with pytest.raises(RuntimeError, match="no thread"):
+        ImportJobRegistry(runner=refusing).start("/music/incoming", run=run)
+
+    assert run.closed == []
+    assert _runs() == []  # and none of its own beside it
+
+
+def test_the_history_is_complete_before_the_job_reads_finished() -> None:
+    """A caller that closes its own run does it once the job is terminal, and a
+    closed run takes no more items. So the last verdict must already be in.
+
+    The handle reads the registry from inside each write, which hangs if the
+    registry's lock is held around a call to the recorder.
+    """
+    phases: list[tuple[str, ImportPhase]] = []
+    started = threading.Event()
+    ids: list[str] = []
+
+    def look(status: str) -> None:
+        phases.append((status, registry.state(ids[0]).phase))
+
+    def script(bridge: ImportBridge) -> None:
+        assert started.wait(5)
+        bridge.note_outcome(_applied_outcome(0))
+
+    registry = ImportJobRegistry(runner=_ScriptedRunner(script))
+    ids.append(registry.start("/music/incoming", run=_SpyRun(on_item=look)))
+    started.set()
+    _run_to_end(registry, ids[0])
+
+    assert phases == [
+        ("imported", ImportPhase.scanning),
+        ("did_not_land", ImportPhase.scanning),
+    ]
+
+
+def test_a_choice_is_never_written_over_by_an_older_one() -> None:
+    """The worker runs on the moment it has its answer. Here the write of that
+    answer is held until the worker reports the album again: the order in the
+    history must still be the order in the feed."""
+    answered = threading.Event()
+
+    def hold(status: str) -> None:
+        if status == "imported" and not answered.is_set():
+            answered.set()
+            time.sleep(0.2)  # the worker's own write would land first, if it could
+
+    def script(bridge: ImportBridge) -> None:
+        bridge.note_outcome(_needs_review_outcome(0))
+        bridge.park(_parked(0, Recommendation.medium))
+        assert answered.wait(5)
+        bridge.note_outcome(_needs_review_outcome(0))  # a stale apply parks again
+
+    run = _SpyRun(on_item=hold)
+    registry = ImportJobRegistry(runner=_ScriptedRunner(script))
+    job_id = registry.start("/music/incoming", run=run)
+    _poll_parked(registry, job_id, 0)
+    registry.record_choice(job_id, 0, ImportChoice(action=ImportAction.apply))
+    state = _run_to_end(registry, job_id)
+
+    assert state.albums[0].status is ImportAlbumStatus.needs_review
+    assert run.statuses == ["sent_to_review", "imported", "sent_to_review"]
+
+
+def _finished_rows() -> list[_FeedAlbum]:
+    """Every shape a finished row can be in. Only a decided one holds a duplicate answer."""
+    shapes = itertools.product(
+        ImportAlbumStatus,
+        [None, *ImportAction],
+        [None, *DuplicateAction],
+        [None, 7],
+        [None, "Nothing was imported."],
+    )
+    return [
+        _FeedAlbum(
+            outcome=_applied_outcome(0).model_copy(update={"album_id": album_id, "note": note}),
+            status=status,
+            decided_action=decided,
+            duplicate_action=duplicate,
+        )
+        for status, decided, duplicate, album_id, note in shapes
+        if (status is ImportAlbumStatus.decided) is bool(decided or duplicate)
+        or (status is not ImportAlbumStatus.decided and duplicate is None)
+    ]
+
+
+def test_every_row_reads_alike_in_the_feed_and_the_history() -> None:
+    """Against the registry's own verdicts, over every shape a row can end in."""
+    seen: set[str] = set()
+    for row in _finished_rows():
+        job = ImportJob(id="j", bridge=ImportBridge(), phase=ImportPhase.done, albums={0: row})
+        registry = ImportJobRegistry()
+        registry._job = job
+        state = registry.state("j")
+        not_landed = state.albums[0].did_not_land
+
+        line = JobHistory().line(row, did_not_land=not_landed)
+
+        assert line is not None
+        seen.add(line.status)
+        assert line.album_id == row.outcome.album_id
+        assert (line.result == "failed") is not_landed, row
+        imported = line.status in ("imported", "imported_as_is")
+        if state.progress.applied:
+            assert imported, row
+        elif row.outcome.album_id is None:
+            assert not imported, row
+    assert seen == set(_RESULT) - {"no_match_source_down"}
+
+
+@pytest.mark.parametrize(
+    ("changes", "label", "detail"),
+    [
+        ({}, "Radiohead · OK Computer", "99% match"),
+        ({"track_count": 1}, "Radiohead · OK Computer", "1 track · 99% match"),
+        ({"artist": None}, "album0", "99% match"),
+        ({"album": ""}, "album0", "99% match"),
+        ({"artist": None, "folder": ""}, "OK Computer", "99% match"),
+        ({"artist": None, "album": None, "folder": ""}, "Unknown album", "99% match"),
+    ],
+)
+def test_the_label_and_detail_of_an_imported_album(
+    changes: dict[str, object], label: str, detail: str
+) -> None:
+    outcome = _applied_outcome(0).model_copy(update=changes)
+    line = JobHistory().line(_FeedAlbum(outcome=outcome, status=ImportAlbumStatus.applied))
+
+    assert line is not None
+    assert (line.label, line.detail) == (label, detail)
+
+
+@pytest.mark.parametrize("action", ["asis", "astracks"])
+def test_a_banked_as_is_decision_reads_imported_as_is(
+    action: Literal["asis", "astracks"],
+) -> None:
+    fake = FakeImportRunner(
+        applied=[_applied_outcome(0).model_copy(update={"track_count": 3, "album_id": 7})]
+    )
+    registry = ImportJobRegistry(runner=fake)
+    directive = BankApplyDirective(action=action)
+    _run_to_end(registry, registry.start("/music/incoming", directive=directive))
+
+    ((_label, result, status, detail, _id),) = _history().values()
+    # No match %: the files were filed as they were, not as a release.
+    assert (result, status, detail) == ("ok", "imported_as_is", "3 tracks")
+
+
+def test_a_banked_replace_that_landed_reads_imported() -> None:
+    """Its row keeps the question the banked decision already answered; the album
+    id is what says it is in the library."""
+    fake = FakeImportRunner(
+        applied=[_applied_outcome(0), _dup_outcome(0), _applied_follow_up(0, 7)]
+    )
+    registry = ImportJobRegistry(runner=fake)
+    directive = BankApplyDirective(action="duplicate", duplicate_action=DuplicateAction.replace)
+    state = _run_to_end(registry, registry.start("/music/incoming", directive=directive))
+
+    assert state.albums[0].status is ImportAlbumStatus.needs_dup_resolution
+    assert state.albums[0].album_id == 7
+    assert _history() == {"album:0": ("Radiohead · OK Computer", "ok", "imported", "99% match", 7)}
+
+
+def test_a_real_import_counts_its_tracks_and_links_its_album(
+    beets_library: LibraryHandle, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Nobody to ask: the fixture's MusicBrainz would go to the network.
+    monkeypatch.setattr(
+        "beets.metadata_plugins.find_metadata_source_plugins", functools.cache(list)
+    )
+    for track in (1, 2):
+        _tagged_flac(
+            tmp_path / "incoming" / f"0{track}.flac", artist="A", album="B", title="T", track=track
+        )
+    registry = ImportJobRegistry(runner=BeetsImportRunner(beets_library.lib))
+    job_id = registry.start(str(tmp_path / "incoming"), directive=BankApplyDirective(action="asis"))
+    state = _run_to_end(registry, job_id)
+
+    album_id = state.albums[0].album_id
+    assert album_id is not None
+    assert _history() == {"album:0": ("A · B", "ok", "imported_as_is", "2 tracks", album_id)}
+
+
+def test_a_trash_restore_records_nothing(tmp_path: Path) -> None:
+    from app.beets.trash_manage import restore_album
+    from tests.conftest import origins_for, protected_for
+    from tests.test_trash_manage import _new_library, _with_bystander
+
+    lib = _with_bystander(_new_library(tmp_path), tmp_path)
+    trash = tmp_path / "trash"
+    _tagged_flac(trash / "A - B" / "01.flac", artist="A", album="B", title="T", track=1)
+
+    result = restore_album(
+        lib,
+        str(trash / "A - B"),
+        trash_dir=trash,
+        origins_dir=origins_for(trash),
+        protected=protected_for(lib),
+    )
+
+    assert result.restored is True
+    assert _runs() == []
+    assert _activity("SELECT * FROM item") == []
