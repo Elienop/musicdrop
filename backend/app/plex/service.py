@@ -15,6 +15,8 @@ from urllib.parse import unquote
 from plexapi.exceptions import PlexApiException, Unauthorized
 from requests.exceptions import RequestException
 
+from app.activity.reasons import failure_reason
+from app.activity.recorder import get_recorder
 from app.models.plex import PlexConnection, PlexSectionInfo, PlexUserInfo
 from app.plex import client as client  # explicit re-export: the patchable seam (service.client)
 from app.plex.config import PlexConfig
@@ -32,7 +34,10 @@ def _friendly(exc: Exception) -> str:
 
 
 def test_connection(config: PlexConfig) -> PlexConnection:
-    """Connect and report the server name, or a friendly error (never raises)."""
+    """Connect and report the server name, or a friendly error (never raises).
+
+    For the Test button only: a failure goes in the history as one.
+    """
     if not (config.base_url and config.token):
         return PlexConnection(ok=False, error=_PLEX_NOT_CONFIGURED)
     try:
@@ -40,6 +45,7 @@ def test_connection(config: PlexConfig) -> PlexConnection:
         name = str(getattr(server, "friendlyName", "") or "Plex")
         return PlexConnection(ok=True, server_name=name)
     except (PlexApiException, RequestException) as exc:
+        get_recorder().note_connection("Plex", "Plex test", failure_reason(exc))
         return PlexConnection(ok=False, error=_friendly(exc))
 
 

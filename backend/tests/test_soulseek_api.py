@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 
 from app.slskd import client as slskd_client
 from app.slskd import soulseek
+from tests._activity_rows import item_rows, run_count, the_run
 
 #: A base URL holding a password, and a key: neither may reach a response.
 _BASE: Final = "http://admin:hunter2@slskd:5030"
@@ -262,6 +263,56 @@ def test_a_search_from_a_foreign_page_is_refused(
     # The same request from MusicDrop's own page searches, so the 403 is the guard's.
     assert client.post("/api/find/soulseek", json={"q": "x"}).status_code == 200
     assert seen != []
+
+
+def _the_line() -> tuple[str, str, str | None, int]:
+    run = the_run()
+    assert (run.kind, run.trigger, run.outcome) == ("connection", "manual", "failed")
+    [line] = item_rows()
+    assert (line.kind, line.result) == ("connection", "failed")
+    return run.subject, line.label, line.detail, line.hits
+
+
+@pytest.mark.parametrize("status", [401, 409, 429, 503])
+def test_a_failed_soulseek_search_writes_one_connection_run(
+    status: int, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _configure(client)
+    _serve(monkeypatch, _search_slskd([], create=status))
+
+    assert client.post("/api/find/soulseek", json={"q": "album"}).status_code == 502
+
+    assert _the_line() == ("Soulseek search", "slskd", f"HTTP {status}", 1)
+
+
+def test_a_search_slskd_never_ends_is_recorded_in_our_own_words(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No request failed, so there is no status or class to keep."""
+    _configure(client)
+    now = iter(range(0, 10_000, 10))
+    monkeypatch.setattr(soulseek, "clock", lambda: float(next(now)))
+    _serve(monkeypatch, lambda request: httpx.Response(200, json={"endedAt": None}))
+
+    r = client.post("/api/find/soulseek", json={"q": "album"})
+
+    assert r.json() == {"detail": soulseek.TOO_SLOW}
+    assert _the_line() == ("Soulseek search", "slskd", soulseek.TOO_SLOW, 1)
+
+
+def test_the_status_poll_writes_nothing(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nor does any other slskd route but the search."""
+    _configure(client)
+    seen = _serve(monkeypatch, lambda request: httpx.Response(503))
+    others = [route for route in _ROUTES if route[1] != "/api/find/soulseek"]
+
+    for method, path, body in [*others, *others]:
+        assert client.request(method, path, json=body).status_code == 502
+
+    assert len(seen) == 2 * len(others) == 12
+    assert run_count() == 0
 
 
 # --- a folder -----------------------------------------------------------------

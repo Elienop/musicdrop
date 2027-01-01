@@ -16,6 +16,7 @@ from fastapi.concurrency import run_in_threadpool
 from pydantic import StringConstraints
 
 from app.api.albums import get_library
+from app.api.by_hand import record_failure
 from app.beets.library import LibraryHandle
 from app.beets.library_presence import mark_library_presence
 from app.models.errors import ErrorDetail
@@ -59,6 +60,7 @@ async def find_on_youtube_music(
         # ytmusicapi is blocking (requests): never on the event loop.
         results = await run_in_threadpool(search.search_youtube_music, q)
     except search.YoutubeMusicSearchError as exc:
+        await record_failure("YouTube Music", "YouTube Music search", exc)
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     try:
         return await run_in_threadpool(mark_library_presence, handle, results)

@@ -7,9 +7,12 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from ytmusicapi.exceptions import YTMusicServerError
 
+from app.api import find
 from app.youtube_music import album, search
 from app.youtube_music.search import SEARCH_FAILED
+from tests._activity_rows import item_rows, run_count, the_run
 
 
 def _has_running_loop() -> bool:
@@ -266,3 +269,56 @@ def test_album_tracks_works_without_yubal(
     _use_reader(monkeypatch, _FakeAlbumReader())
     assert client.get("/api/yubal/settings").json()["configured"] is False
     assert client.get(_TRACKS_PATH.format("OLAK5uy_1")).status_code == 200
+
+
+# --- the activity history ---------------------------------------------------
+
+
+def test_a_failed_youtube_music_search_writes_one_connection_run(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _use(monkeypatch, _FakeYTMusic(error=YTMusicServerError("Server returned HTTP 503: no")))
+
+    r = client.get("/api/find/youtube-music", params={"q": "linger"})
+
+    assert (r.status_code, r.json()) == (502, {"detail": SEARCH_FAILED})
+    run = the_run()
+    assert (run.kind, run.trigger, run.outcome) == ("connection", "manual", "failed")
+    assert run.subject == "YouTube Music search"
+    [line] = item_rows()
+    assert (line.kind, line.label, line.detail) == (
+        "connection",
+        "YouTube Music",
+        "YTMusicServerError",
+    )
+
+
+def test_a_failed_library_check_writes_nothing(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The search itself answered: only its badges are missing."""
+
+    def broken(*_args: object) -> None:
+        raise RuntimeError("database is locked")
+
+    _use(monkeypatch, _FakeYTMusic())
+    monkeypatch.setattr(find, "mark_library_presence", broken)
+
+    assert client.get("/api/find/youtube-music", params={"q": "linger"}).status_code == 200
+    assert run_count() == 0
+
+
+def test_an_album_s_tracks_that_cannot_be_read_write_nothing(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The page reads them again by itself, on a refocus."""
+
+    def broken() -> album.AlbumReader:
+        raise ConnectionError("no route")
+
+    monkeypatch.setattr(album, "get_client", broken)
+
+    r = client.get("/api/find/youtube-music/albums/OLAK5uy_1/tracks")
+
+    assert r.status_code == 502
+    assert run_count() == 0

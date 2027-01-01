@@ -13,6 +13,8 @@ from pathlib import Path, PurePosixPath
 
 import httpx
 
+from app.activity.reasons import failure_reason
+from app.activity.recorder import get_recorder
 from app.models.slskd import SlskdConnection
 from app.slskd import client as client  # explicit re-export: the patchable seam (service.client)
 from app.slskd.config import SlskdConfig
@@ -22,6 +24,7 @@ def test_connection(config: SlskdConfig) -> SlskdConnection:
     """Fetch the slskd version, or report a friendly error.
 
     Catches every failure ``client.check`` raises, so the route answers 200.
+    For the Test button only: a failure goes in the history as one.
     """
     if not (config.base_url and config.token):
         return SlskdConnection(ok=False, error="slskd is not configured.")
@@ -29,14 +32,20 @@ def test_connection(config: SlskdConfig) -> SlskdConnection:
         version = client.check(config.base_url, config.token)
         return SlskdConnection(ok=True, version=version)
     except httpx.HTTPStatusError as exc:
+        _record_failed_test(exc)
         if exc.response.status_code in (401, 403):
             return SlskdConnection(ok=False, error="slskd rejected the API key.")
         return SlskdConnection(ok=False, error="Couldn't reach the slskd server.")
-    except (httpx.HTTPError, httpx.InvalidURL, ValueError):
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError) as exc:
         # RequestError (connect/read/timeout) + any other transport-level error;
         # InvalidURL (``http://[::1``) and idna's ValueError (``http://xn--zz.com``)
         # are an address httpx cannot build a request for.
+        _record_failed_test(exc)
         return SlskdConnection(ok=False, error="Couldn't reach the slskd server.")
+
+
+def _record_failed_test(exc: Exception) -> None:
+    get_recorder().note_connection("slskd", "slskd test", failure_reason(exc))
 
 
 def remap_to_inbox(local_dir: str, downloads_prefix: str, inbox_dir: Path) -> Path | None:

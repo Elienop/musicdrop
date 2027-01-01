@@ -16,6 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.concurrency import run_in_threadpool
 
 from app.activity import masking
+from app.api.by_hand import record_failure
 from app.config import YUBAL_STORE, settings, store_dir
 from app.models.errors import ErrorDetail
 from app.models.yubal import (
@@ -92,6 +93,7 @@ async def send_to_yubal(
     except YubalNotConfigured as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except YubalError as exc:
+        await record_failure("yubal", "YouTube Music download", exc)
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return YubalSent(id=job_id)
 

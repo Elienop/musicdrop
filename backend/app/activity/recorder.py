@@ -343,6 +343,21 @@ class Recorder:
         run_id = self._use(write)
         return NULL_RUN if run_id is None else _Run(self, run_id)
 
+    @_never_raises(None)
+    def note_connection(self, service: str, action: str, detail: str) -> None:
+        """Record that something the owner did by hand, outside any job, failed on ``service``.
+
+        One closed run per call, named after ``action``, with one connection line.
+        Both are stored as given, so they are our own fixed words; ``detail`` is as
+        in :meth:`RunHandle.connection`. Not for a request the page makes by
+        itself: a poll would write a run every few seconds.
+        """
+        for given in (service, action, detail):
+            _text(given)  # a wrong argument drops the call before any of it is written
+        run = self.open_run("connection", trigger="manual", subject=action)
+        run.connection(service, detail)
+        run.close("failed")
+
     @_never_raises(0)
     def close_interrupted(self) -> int:
         """Close every run still open, and return how many. For boot, before any job."""

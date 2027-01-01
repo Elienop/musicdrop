@@ -132,6 +132,26 @@ def test_connection_is_one_row_counting_hits() -> None:
     assert last_at > at
 
 
+def test_note_connection_is_one_closed_run_with_one_line() -> None:
+    get_recorder().note_connection("slskd", "Soulseek search", "HTTP 503")
+
+    assert _sql("SELECT kind, trigger, subject, outcome, error FROM run") == [
+        ("connection", "manual", "Soulseek search", "failed", None)
+    ]
+    assert _sql("SELECT finished_at >= started_at FROM run") == [(1,)]
+    assert _sql("SELECT key, kind, label, result, status, detail, hits FROM item") == [
+        ("conn:slskd", "connection", "slskd", "failed", "connection_failed", "HTTP 503", 1)
+    ]
+    assert _counts() == {"connection_failed": 1}
+
+
+def test_each_note_connection_is_a_run_of_its_own() -> None:
+    for _click in range(2):
+        get_recorder().note_connection("slskd", "Soulseek search", "HTTP 503")
+
+    assert _sql("SELECT run_id, hits FROM item ORDER BY id") == [(1, 1), (2, 1)]
+
+
 def test_counts_are_status_totals_plus_tallies() -> None:
     run = _open()
     other = _open()
@@ -433,8 +453,17 @@ def test_a_reason_is_masked_before_it_is_made_storable() -> None:
         lambda _run: _open(),
         lambda _run: get_recorder().close_interrupted(),
         lambda _run: get_recorder().prune(),
+        lambda _run: get_recorder().note_connection("Plex", "Plex test", "HTTP 503"),
     ],
-    ids=["item", "connection", "close", "open_run", "close_interrupted", "prune"],
+    ids=[
+        "item",
+        "connection",
+        "close",
+        "open_run",
+        "close_interrupted",
+        "prune",
+        "note_connection",
+    ],
 )
 def test_a_failing_write_never_raises(
     write: Callable[[RunHandle], object], caplog: pytest.LogCaptureFixture
@@ -526,6 +555,9 @@ _BAD_CALLS: list[tuple[str, Callable[[RunHandle, Any], object]]] = [  # Any: the
     ("open_run", lambda _run, bad: get_recorder().open_run("import", trigger=bad, subject="S")),
     ("open_run", lambda _run, bad: _open(bad)),
     ("prune", lambda _run, bad: get_recorder().prune(now=bad)),
+    ("note_connection", lambda _run, bad: get_recorder().note_connection(bad, "Plex test", "x")),
+    ("note_connection", lambda _run, bad: get_recorder().note_connection("Plex", bad, "x")),
+    ("note_connection", lambda _run, bad: get_recorder().note_connection("Plex", "Plex test", bad)),
 ]
 
 

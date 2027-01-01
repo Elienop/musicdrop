@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 
 from app.yubal import client as yubal_client
 from app.yubal import service
+from tests._activity_rows import item_rows, run_count, the_run
 
 _BASE = "http://192.168.1.10:3010"
 _LINK = "https://music.youtube.com/watch?v=aBc123"
@@ -176,6 +177,55 @@ def test_send_does_not_validate_the_link_itself(
 
 
 # --- list -----------------------------------------------------------------
+
+
+def _the_line() -> tuple[str, str, str | None, int]:
+    run = the_run()
+    assert (run.kind, run.trigger, run.outcome) == ("connection", "manual", "failed")
+    [line] = item_rows()
+    assert (line.kind, line.result) == ("connection", "failed")
+    return run.subject, line.label, line.detail, line.hits
+
+
+@pytest.mark.parametrize("status", [409, 422, 500])
+def test_a_failed_yubal_send_writes_one_connection_run(
+    status: int, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _configure(client)
+    _serve(monkeypatch, lambda request: httpx.Response(status))
+
+    assert client.post("/api/yubal/jobs", json={"url": _LINK}).status_code == 502
+
+    assert _the_line() == ("YouTube Music download", "yubal", f"HTTP {status}", 1)
+
+
+@pytest.mark.parametrize(
+    ("answer", "reason"),
+    [(httpx.Response(502), "HTTP 502"), (httpx.Response(200, text="<html>"), "ValidationError")],
+    ids=["an error", "not yubal"],
+)
+def test_a_failed_yubal_test_writes_one_connection_run(
+    answer: httpx.Response, reason: str, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _configure(client)
+    _serve(monkeypatch, lambda request: answer)
+
+    assert client.post("/api/yubal/test").json()["ok"] is False
+
+    assert _the_line() == ("yubal test", "yubal", reason, 1)
+
+
+def test_the_downloads_poll_writes_nothing(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _configure(client)
+    seen = _serve(monkeypatch, lambda request: httpx.Response(503))
+
+    for _poll in range(3):
+        assert client.get("/api/yubal/jobs").status_code == 502
+
+    assert len(seen) == 3
+    assert run_count() == 0
 
 
 def _job(**overrides: Any) -> dict[str, Any]:
