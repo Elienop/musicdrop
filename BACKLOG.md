@@ -877,7 +877,11 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     request is stored as its status or the error's class).
   - **An import that crashes writes its traceback to the container output** (asked for by the
     security seat: it was logged nowhere). That text is the HTTP client's own and can quote an
-    address. The Log tab must mask it.
+    address. It is one more copy of what is already there: beets' own `Error searching ...`
+    lines quote the full address, password included, on every failed lookup, and did before
+    this branch (security seat, measured on a made-up mirror). A source's reply can also put
+    control characters into those lines. **The Log tab must mask both kinds of line and show
+    no control character raw.**
   - **The file.** Deleted jobs stay readable in `activity.db` until SQLite reuses their pages.
     Another program holding the file at start costs 5 s, then no history until the next
     start. Worst case size is about 860 MB (every line 500 four-byte characters); ordinary
