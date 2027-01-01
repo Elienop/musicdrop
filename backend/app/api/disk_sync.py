@@ -10,6 +10,7 @@ from typing import Annotated, Final
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.concurrency import run_in_threadpool
 
+from app.activity.pending import PendingRun
 from app.api.albums import get_library
 from app.beets.disk_sync import plan_disk_sync
 from app.beets.library import LibraryHandle, LibraryRootUnavailableError
@@ -19,7 +20,6 @@ from app.disk_sync_jobs.registry import (
 )
 from app.disk_sync_jobs.runner import start_backfill
 from app.events.emit import emit_library_changed
-from app.import_jobs.history import PendingRun
 from app.library_busy import raise_if_library_busy
 from app.models.disk_sync import DiskSyncPlan, DiskSyncStatus
 from app.models.errors import ErrorDetail

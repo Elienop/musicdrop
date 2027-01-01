@@ -10,9 +10,9 @@ from typing import Annotated, Final
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.concurrency import run_in_threadpool
 
+from app.activity.pending import PendingRun
 from app.beets.lyrics import lyrics_coverage, writes_enabled
 from app.events.emit import emit_library_changed
-from app.import_jobs.history import PendingRun
 from app.import_jobs.registry import get_registry
 from app.lyrics_jobs.registry import (
     LyricsBackfillRegistry,

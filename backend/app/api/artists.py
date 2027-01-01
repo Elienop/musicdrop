@@ -8,6 +8,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
 
+from app.activity.pending import PendingRun
 from app.api.albums import get_library
 from app.api.http_cache import (
     NO_SNIFF,
@@ -59,7 +60,6 @@ from app.config import settings as _module_settings
 from app.etag import size_scoped_etag
 from app.events.emit import emit_art_changed, emit_library_changed
 from app.fsutil import open_root
-from app.import_jobs.history import PendingRun
 from app.library_busy import (
     no_claim_in_flight,
     raise_if_library_busy,

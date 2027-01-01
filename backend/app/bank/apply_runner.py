@@ -33,12 +33,13 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Final
 
+from app.activity.pending import PendingRun
 from app.activity.recorder import RunHandle
 from app.bank import store as bank_store
 from app.bank.fingerprint import folder_fingerprint
 from app.beets.library import LibraryHandle, surviving_duplicate_album_ids
 from app.import_jobs.gates import import_gate_clear
-from app.import_jobs.history import PendingRun, album_label
+from app.import_jobs.history import album_label
 from app.import_jobs.registry import ImportJobRegistry
 from app.import_jobs.runner import (
     ABSENT_ERRNOS,

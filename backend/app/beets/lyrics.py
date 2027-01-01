@@ -891,7 +891,7 @@ async def start_album_lyrics_op(
     from fastapi import status as http_status
     from fastapi.concurrency import run_in_threadpool
 
-    from app.import_jobs.history import PendingRun
+    from app.activity.pending import PendingRun
     from app.library_busy import raise_if_library_busy
     from app.lyrics_jobs.registry import get_lyrics_backfill
     from app.lyrics_jobs.runner import start_backfill

@@ -20,6 +20,7 @@ from typing import Annotated, Final, Literal
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 
+from app.activity.pending import PendingRun
 from app.activity.recorder import NULL_RUN, RunHandle
 from app.api.albums import get_library
 from app.api.http_cache import revalidating_image_response
@@ -33,7 +34,6 @@ from app.beets.playlists import (
     resolve_entries,
     track_match_refs,
 )
-from app.import_jobs.history import PendingRun
 from app.models.errors import ErrorDetail, validation_or_detail_422
 from app.models.playlist import (
     Playlist,

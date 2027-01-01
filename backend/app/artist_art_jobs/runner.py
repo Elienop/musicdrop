@@ -18,6 +18,7 @@ from typing import Any, Literal
 
 import httpx
 
+from app.activity.pending import PendingRun
 from app.activity.reasons import failure_reason, wrapped_reason
 from app.activity.recorder import NULL_RUN, RunHandle
 from app.artist_art_jobs.registry import ArtistArtBackfillRegistry
@@ -29,7 +30,6 @@ from app.artwork.source import TransientSourceError
 from app.beets.artist_art import ArtTrashStore, has_background, write_artist_art
 from app.beets.library import get_artist_mbid, list_artists
 from app.config import Settings
-from app.import_jobs.history import PendingRun
 from app.models.artist_art import ArtistArtOutcome
 
 _log = logging.getLogger(__name__)

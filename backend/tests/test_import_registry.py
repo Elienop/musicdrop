@@ -13,6 +13,7 @@ from typing import Literal
 import pytest
 
 from app.activity import store as activity_store
+from app.activity.pending import PendingRun
 from app.activity.recorder import RunHandle, RunKind, Trigger, get_recorder
 from app.beets.import_session import (
     ImportAbortError,
@@ -24,7 +25,7 @@ from app.beets.library import LibraryHandle
 from app.config import Settings
 from app.config import settings as app_settings
 from app.import_jobs.fakes import FakeImportRunner
-from app.import_jobs.history import _RESULT, JobHistory, PendingRun
+from app.import_jobs.history import _RESULT, JobHistory
 from app.import_jobs.registry import ImportJob, ImportJobRegistry, _FeedAlbum
 from app.import_jobs.runner import BeetsImportRunner
 from app.models.bank import BankApplyDirective

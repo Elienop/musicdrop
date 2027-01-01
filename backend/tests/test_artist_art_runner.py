@@ -12,6 +12,7 @@ from beets.library import Library
 
 import app.artist_art_jobs.runner as runner_module
 from app.activity import store
+from app.activity.pending import PendingRun
 from app.activity.recorder import RunHandle, get_recorder
 from app.artist_art_jobs.registry import ArtistArtBackfillRegistry
 from app.artist_art_jobs.runner import start_backfill, sweep_async
@@ -21,7 +22,6 @@ from app.artwork.service import ImageMiss
 from app.artwork.source import ResolvedImage, TransientSourceError
 from app.beets.artist_art import get_artist_dirs
 from app.config import settings
-from app.import_jobs.history import PendingRun
 from app.models.artist_art import ArtistArtBackfillStatus, ArtistArtOutcome
 
 

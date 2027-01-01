@@ -14,6 +14,7 @@ from typing import Annotated, Final
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.concurrency import run_in_threadpool
 
+from app.activity.pending import PendingRun
 from app.api.albums import get_library
 from app.beets.config_editor import _settings
 from app.beets.library import LibraryHandle, album_exists
@@ -25,7 +26,6 @@ from app.beets.store_layout import (
     lib_music_and_library,
 )
 from app.events.emit import emit_library_changed
-from app.import_jobs.history import PendingRun
 from app.library_busy import raise_if_library_busy
 from app.models.errors import ErrorDetail
 from app.models.reorganize import ReorganizeBackfillStatus, ReorganizePlan, ReorganizeScope

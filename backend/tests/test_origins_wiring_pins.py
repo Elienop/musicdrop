@@ -336,7 +336,7 @@ def test_the_reorganize_worker_THREAD_is_handed_the_origin_store(
     ``sweep``'s ``finally``, after the job is finished, so a pass cannot read a
     half-swept Trash dir.
     """
-    from app.import_jobs.history import PendingRun
+    from app.activity.pending import PendingRun
     from app.reorganize_jobs.registry import ReorganizeRegistry
     from app.reorganize_jobs.runner import start_backfill
 

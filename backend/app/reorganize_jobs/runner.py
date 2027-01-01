@@ -11,6 +11,7 @@ from collections.abc import Callable, Collection
 from pathlib import Path
 from typing import Any, Literal
 
+from app.activity.pending import PendingRun
 from app.activity.recorder import NULL_RUN, RunHandle, RunOutcome
 from app.beets.library import LibraryHandle, LibraryRootUnavailableError, library_paths_context
 from app.beets.orphans import find_orphan_folders
@@ -31,7 +32,6 @@ from app.beets.trash import trash_folder
 from app.beets.trash_origins import TrashOriginsStoreUnusableError, require_usable_store
 from app.config import Settings
 from app.config import settings as module_settings
-from app.import_jobs.history import PendingRun
 from app.models.reorganize import ReorganizeOutcome, ReorganizeScope
 from app.playlists.reexport import reexport_playlists_containing_sync
 from app.reorganize_jobs.registry import ReorganizeRegistry

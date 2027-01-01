@@ -8,6 +8,7 @@ import logging
 from collections.abc import Callable
 from pathlib import Path
 
+from app.activity.pending import PendingRun
 from app.activity.recorder import NULL_RUN, RunHandle, RunOutcome
 from app.beets.disk_sync import run_disk_sync
 from app.beets.library import (
@@ -16,7 +17,6 @@ from app.beets.library import (
     library_paths_context,
 )
 from app.disk_sync_jobs.registry import DiskSyncRegistry
-from app.import_jobs.history import PendingRun
 from app.models.disk_sync import DiskSyncOutcome
 from app.playlists.reexport import reexport_playlists_containing_sync
 

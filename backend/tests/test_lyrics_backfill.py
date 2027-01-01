@@ -16,9 +16,9 @@ from beets.library import Item, Library
 from beets.util.lyrics import INSTRUMENTAL_LYRICS, Lyrics
 
 from app.activity import masking
+from app.activity.pending import PendingRun
 from app.activity.recorder import RunHandle, get_recorder
 from app.beets.library import LibraryHandle, _require_id, library_paths_context
-from app.import_jobs.history import PendingRun
 from app.lyrics_jobs import runner
 from app.lyrics_jobs.registry import LyricsBackfillRegistry
 from app.lyrics_jobs.runner import sweep

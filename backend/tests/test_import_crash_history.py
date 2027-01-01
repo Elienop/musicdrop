@@ -19,12 +19,12 @@ from beetsplug._utils.requests import HTTPNotFoundError
 
 from app.acquisition.ledger import AcquisitionLedger
 from app.acquisition.queue import AcquisitionQueue
+from app.activity.pending import PendingRun
 from app.bank import store as bank_store
 from app.bank.apply_runner import BankApplyRunner
 from app.bank.fingerprint import folder_fingerprint
 from app.beets.import_session import ImportBridge, WebImportSession
 from app.beets.library import LibraryHandle
-from app.import_jobs.history import PendingRun
 from app.import_jobs.registry import ImportJobRegistry
 from app.import_jobs.runner import BeetsImportRunner
 from app.models.bank import BankDecision

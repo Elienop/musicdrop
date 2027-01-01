@@ -22,9 +22,9 @@ from pathlib import Path
 
 from app.acquisition.inbox import contain
 from app.acquisition.ledger import AcquisitionLedger
+from app.activity.pending import PendingRun
 from app.activity.recorder import NULL_RUN, RunHandle
 from app.import_jobs.gates import import_gate_clear
-from app.import_jobs.history import PendingRun
 from app.import_jobs.registry import ImportJobRegistry, LibraryRefusedError
 from app.import_jobs.runner import (
     ImportSourceRefusedError,

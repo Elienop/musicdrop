@@ -15,6 +15,7 @@ from collections import Counter
 from collections.abc import Callable
 from typing import Any
 
+from app.activity.pending import PendingRun
 from app.activity.recorder import NULL_RUN, RunHandle, RunOutcome
 from app.beets.library import LibraryHandle, library_paths_context
 from app.beets.lyrics import (
@@ -24,7 +25,6 @@ from app.beets.lyrics import (
     fetch_item_lyrics,
     make_lyrics_plugin,
 )
-from app.import_jobs.history import PendingRun
 from app.lyrics_jobs.registry import LyricsBackfillRegistry
 from app.models.lyrics import ItemLyricsOutcome
 

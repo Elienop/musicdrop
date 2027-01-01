@@ -19,13 +19,14 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from app.activity.pending import PendingRun
 from app.activity.recorder import RunHandle, RunOutcome
 from app.beets.import_mapping import embedded_art
 from app.beets.import_session import ImportBridge, album_folder_under_source, source_as_walked
 from app.beets.store_layout import SourceRows, source_rows
 from app.config import Settings
 from app.events.broker import EventBroker
-from app.import_jobs.history import JobHistory, PendingRun
+from app.import_jobs.history import JobHistory
 from app.import_jobs.runner import BeetsImportRunner, ImportRunner
 from app.models.bank import BankApplyDirective
 from app.models.import_api import (

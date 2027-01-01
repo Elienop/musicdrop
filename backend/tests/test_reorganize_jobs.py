@@ -9,9 +9,9 @@ from pathlib import Path
 import pytest
 from beets.library import Library
 
+from app.activity.pending import PendingRun
 from app.activity.recorder import RunHandle, get_recorder
 from app.beets.library import LibraryHandle, library_paths_context
-from app.import_jobs.history import PendingRun
 from app.models.reorganize import ReorganizeOutcome
 from app.reorganize_jobs import runner
 from app.reorganize_jobs.registry import (

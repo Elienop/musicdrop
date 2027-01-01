@@ -12,12 +12,12 @@ from pathlib import Path
 import pytest
 from beets.library import Item, Library
 
+from app.activity.pending import PendingRun
 from app.activity.recorder import RunHandle, get_recorder
 from app.beets.library import LibraryHandle, library_paths_context
 from app.disk_sync_jobs import runner
 from app.disk_sync_jobs.registry import DiskSyncRegistry
 from app.disk_sync_jobs.runner import sweep
-from app.import_jobs.history import PendingRun
 from app.models.disk_sync import DiskSyncOutcome
 from tests._activity_rows import item_rows, run_count, the_run
 from tests.conftest import beets_dir_for, make_test_handle
