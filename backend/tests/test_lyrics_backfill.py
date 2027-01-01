@@ -1,16 +1,27 @@
 from __future__ import annotations
 
 import logging
+import os
+import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 import beets
 import pytest
 import requests
-from beets.library import Library
+from beets.library import Item, Library
+from beets.util.lyrics import INSTRUMENTAL_LYRICS, Lyrics
 
-from app.beets.library import _require_id
+from app.activity import masking
+from app.activity.recorder import RunHandle, get_recorder
+from app.beets.library import LibraryHandle, _require_id, library_paths_context
+from app.lyrics_jobs import runner
+from app.lyrics_jobs.registry import LyricsBackfillRegistry
+from app.lyrics_jobs.runner import sweep
 from app.models.lyrics import ItemLyricsOutcome, ItemLyricsStatus
+from tests._activity_rows import item_rows, the_run
 from tests.conftest import beets_dir_for, make_test_handle
 
 
@@ -621,3 +632,305 @@ def test_album_sweep_survives_a_refused_genius_key(
         assert f"[genius]: {error}(" in line
         assert "\n" not in line
     assert not any(r.exc_info for r in caplog.records)
+
+
+class _LrclibByTitle:
+    """A lyrics backend that answers by track title, or raises."""
+
+    name = "lrclib"
+
+    def __init__(self, answers: dict[str, Lyrics | Exception]) -> None:
+        self._answers = answers
+
+    def fetch(self, artist: str, title: str, album: str, length: int) -> Lyrics | None:
+        answer = self._answers.get(title)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+class _Plugin:
+    def __init__(self, *backends: object) -> None:
+        self.backends = list(backends)
+
+
+def _plugin_answering(answers: dict[str, Lyrics | Exception]) -> Callable[..., _Plugin]:
+    return lambda **_: _Plugin(_LrclibByTitle(answers))
+
+
+def _open_run() -> RunHandle:
+    return get_recorder().open_run("lyrics", trigger="manual", subject="Whole library")
+
+
+def _started() -> LyricsBackfillRegistry:
+    reg = LyricsBackfillRegistry()
+    reg.start(writes_enabled=False)
+    return reg
+
+
+def _handle(lib: Library, tmp_path: Path) -> LibraryHandle:
+    return make_test_handle(lib, beets_dir_for(tmp_path))
+
+
+def _add_track(lib: Library, title: str, **fields: object) -> None:
+    item = Item(album="Extras", albumartist="Radiohead", artist="Radiohead", title=title)
+    for field, value in fields.items():
+        item[field] = value
+    lib.add(item)
+
+
+def test_the_history_lists_each_search_and_only_counts_the_skips(
+    edit_lib: Library, tmp_path: Path
+) -> None:
+    _add_track(edit_lib, "Silence")
+    _add_track(edit_lib, "Down")
+    _add_track(edit_lib, "Searched", lyrics_checked=1)
+    _add_track(edit_lib, "Marked", lyrics_instrumental=1)
+    _add_track(edit_lib, " ")
+    has_lyrics = Path(os.fsdecode(next(iter(edit_lib.items("title:Nude"))).path))
+    has_lyrics.with_suffix(".lrc").write_text("[00:01.00] Here\n")
+    make_plugin = _plugin_answering(
+        {
+            "15 Step": Lyrics("[00:01.00] Synced", "lrclib", "u"),
+            "Bodysnatchers": Lyrics("Plain", "lrclib", "u"),
+            "Silence": Lyrics(INSTRUMENTAL_LYRICS, "lrclib", "u"),
+            "Down": requests.exceptions.ReadTimeout("read timed out"),
+        }
+    )
+    _add_track(edit_lib, "Nowhere")
+    reg = _started()
+
+    sweep(
+        reg,
+        _handle(edit_lib, tmp_path),
+        delay=0.0,
+        write=False,
+        make_plugin=make_plugin,
+        run=_open_run(),
+    )
+
+    rows = item_rows()
+    tracks = {
+        row.label.removeprefix("Radiohead - "): (row.status, row.result, row.detail)
+        for row in rows
+        if row.kind == "track"
+    }
+    assert tracks == {
+        "In Rainbows - 15 Step": ("synced", "ok", "lrclib"),
+        "In Rainbows - Bodysnatchers": ("plain", "ok", "lrclib"),
+        "Extras - Silence": ("instrumental", "ok", "lrclib"),
+        "Extras - Nowhere": ("not_found", "ok", None),
+        "Extras - Down": ("fetch_failed", "failed", "lrclib: ReadTimeout: read timed out"),
+    }
+    [outage] = [row for row in rows if row.kind == "connection"]
+    assert (outage.label, outage.detail, outage.hits) == (
+        "lrclib",
+        "ReadTimeout: read timed out",
+        1,
+    )
+    step = next(iter(edit_lib.items("title:15")))
+    [step_row] = [row for row in rows if row.status == "synced"]
+    assert (step_row.key, step_row.item_id, step_row.album_id) == (
+        f"track:{step.id}",
+        step.id,
+        step.album_id,
+    )
+
+    counts = the_run().counts
+    assert counts == {
+        "synced": 1,
+        "plain": 1,
+        "instrumental": 1,
+        "not_found": 1,
+        "fetch_failed": 1,
+        "connection_failed": 1,
+        "skipped_existing": 1,
+        "skipped_checked": 1,
+        "skipped_instrumental": 1,
+        "skipped_no_metadata": 1,
+    }
+    s = reg.state()
+    assert s.processed == 9
+    assert s.found == counts["synced"] + counts["plain"]
+    assert s.instrumental == counts["instrumental"]
+    assert s.not_found == counts["not_found"]
+    assert s.failed == counts["fetch_failed"]
+    assert s.skipped == sum(n for name, n in counts.items() if name.startswith("skipped_"))
+
+
+def test_an_outage_is_one_line_that_counts_the_tracks_it_hit(
+    edit_lib: Library, tmp_path: Path
+) -> None:
+    down = requests.exceptions.ConnectionError("refused")
+
+    sweep(
+        _started(),
+        _handle(edit_lib, tmp_path),
+        delay=0.0,
+        write=False,
+        make_plugin=_plugin_answering({"15 Step": down, "Bodysnatchers": down, "Nude": down}),
+        run=_open_run(),
+    )
+
+    [outage] = [row for row in item_rows() if row.kind == "connection"]
+    assert outage.hits == 3
+
+
+def test_an_outage_shows_even_when_another_source_had_the_lyrics(
+    edit_lib: Library, tmp_path: Path
+) -> None:
+    class Genius(_LrclibByTitle):
+        name = "genius"
+
+    down = _LrclibByTitle({"Nude": requests.exceptions.ConnectionError("refused")})
+    found = Genius({"Nude": Lyrics("Plain", "genius", "u")})
+
+    sweep(
+        _started(),
+        _handle(edit_lib, tmp_path),
+        delay=0.0,
+        write=False,
+        make_plugin=lambda **_: _Plugin(down, found),
+        run=_open_run(),
+    )
+
+    rows = {row.key: row for row in item_rows()}
+    assert rows["conn:lrclib"].detail == "ConnectionError: refused"
+    [nude] = [row for row in rows.values() if row.label.endswith("Nude")]
+    assert (nude.status, nude.detail) == ("plain", "genius")
+
+
+def test_a_google_failure_is_stored_without_its_key(
+    edit_lib: Library, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """beets' own Google backend: its key is in the address the error quotes."""
+
+    def refuse(
+        _adapter: requests.adapters.HTTPAdapter, request: requests.PreparedRequest, **_: Any
+    ) -> requests.Response:
+        response = requests.Response()
+        response.status_code = 500
+        response.reason = "Internal Server Error"
+        response.url = request.url or ""
+        response.request = request
+        return response
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", refuse)
+    beets.config["lyrics"]["sources"].set(["google"])
+    beets.config["lyrics"]["google_API_key"].set("AIzaNotARealKey-0123456789")
+    masking.note("AIzaNotARealKey-0123456789")
+    aid = _require_id(next(iter(edit_lib.albums())).id)
+
+    sweep(
+        _started(),
+        _handle(edit_lib, tmp_path),
+        delay=0.0,
+        write=False,
+        album_id=aid,
+        run=_open_run(),
+    )
+
+    rows = item_rows()
+    assert [row.status for row in rows if row.kind == "track"] == ["fetch_failed"] * 3
+    for row in rows:
+        assert row.detail is not None
+        assert "HTTPError: 500 Server Error" in row.detail
+        assert "key=***&" in row.detail
+        assert "AIza" not in row.detail
+
+
+def test_the_run_closes_as_done(edit_lib: Library, tmp_path: Path) -> None:
+    sweep(
+        _started(),
+        _handle(edit_lib, tmp_path),
+        delay=0.0,
+        write=False,
+        make_plugin=_plugin_answering({}),
+        run=_open_run(),
+    )
+
+    assert (the_run().outcome, the_run().error) == ("done", None)
+
+
+def test_the_run_closes_as_stopped(edit_lib: Library, tmp_path: Path) -> None:
+    reg = _started()
+    reg.request_stop()
+
+    sweep(
+        reg,
+        _handle(edit_lib, tmp_path),
+        delay=0.0,
+        write=False,
+        make_plugin=_plugin_answering({}),
+        run=_open_run(),
+    )
+
+    assert (the_run().outcome, the_run().error) == ("stopped", None)
+
+
+@pytest.mark.parametrize("stopped", [False, True])
+def test_the_run_fails_when_the_job_crashes_after_it_finished(
+    edit_lib: Library, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stopped: bool
+) -> None:
+    """The job reads failed then (``SingleSlotRegistry.fail``), so the history must too."""
+    monkeypatch.setattr(runner, "library_paths_context", _raises_on_exit)
+    reg = _started()
+    if stopped:
+        reg.request_stop()
+
+    sweep(
+        reg,
+        _handle(edit_lib, tmp_path),
+        delay=0.0,
+        write=False,
+        make_plugin=_plugin_answering({}),
+        run=_open_run(),
+    )
+
+    assert (reg.state().phase, reg.state().error) == ("failed", "exit failed")
+    assert (the_run().outcome, the_run().error) == ("failed", "exit failed")
+
+
+@contextmanager
+def _raises_on_exit(handle: LibraryHandle) -> Iterator[None]:
+    with library_paths_context(handle):
+        yield
+    raise RuntimeError("exit failed")
+
+
+def test_the_run_fails_when_the_worker_thread_does_not_start(
+    edit_lib: Library, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(self: threading.Thread) -> None:
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(threading.Thread, "start", refuse)
+    reg = _started()
+
+    with pytest.raises(RuntimeError, match="can't start new thread"):
+        runner.start_backfill(
+            reg, _handle(edit_lib, tmp_path), delay=0.0, write=False, run=_open_run()
+        )
+
+    assert "can't start new thread" in (reg.state().error or "")
+    assert (the_run().outcome, the_run().error) == ("failed", reg.state().error)
+
+
+def test_the_worker_thread_gets_the_run(
+    edit_lib: Library, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        LyricsBackfillRegistry, "spawn_worker", lambda _reg, target, *, name: target()
+    )
+
+    # An album that is not there has no tracks, so nothing is searched.
+    runner.start_backfill(
+        _started(),
+        _handle(edit_lib, tmp_path),
+        delay=0.0,
+        write=False,
+        album_id=999,
+        run=_open_run(),
+    )
+
+    assert the_run().outcome == "done"

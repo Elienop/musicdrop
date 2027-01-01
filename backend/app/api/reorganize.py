@@ -14,6 +14,7 @@ from typing import Annotated, Final
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.concurrency import run_in_threadpool
 
+from app.activity.recorder import get_recorder
 from app.api.albums import get_library
 from app.beets.config_editor import _settings
 from app.beets.library import LibraryHandle, album_exists
@@ -224,6 +225,11 @@ async def start_reorganize(
         playlists_dir=playlists_dir,
         settings=_settings(app),
         on_complete=lambda: emit_library_changed(app),
+        run=get_recorder().open_run(
+            "reorganize",
+            trigger="manual",
+            subject=artist if artist is not None else "Whole library",
+        ),
     )
     return reg.state()
 
@@ -269,6 +275,7 @@ async def start_album_reorganize(
         playlists_dir=playlists_dir,
         settings=_settings(app),
         on_complete=lambda: emit_library_changed(app),
+        run=get_recorder().open_run("reorganize", trigger="manual", subject=label),
     )
     return reg.state()
 

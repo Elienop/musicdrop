@@ -10,6 +10,7 @@ from typing import Annotated, Final
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.concurrency import run_in_threadpool
 
+from app.activity.recorder import get_recorder
 from app.beets.lyrics import lyrics_coverage, writes_enabled
 from app.events.emit import emit_library_changed
 from app.import_jobs.registry import get_registry
@@ -103,6 +104,7 @@ async def start_lyrics_backfill(
         write=write,
         recheck_misses=recheck_misses,
         on_complete=lambda: emit_library_changed(app),
+        run=get_recorder().open_run("lyrics", trigger="manual", subject="Whole library"),
     )
     return reg.state()
 

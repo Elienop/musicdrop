@@ -257,7 +257,7 @@ def test_found_lyrics_replace_a_stale_marker_sidecar(edit_lib: Library) -> None:
 
 def test_forced_fetch_still_never_replaces_a_curated_sidecar(edit_lib: Library) -> None:
     """``force`` is a skip-gate bypass, not a licence to overwrite files. It has
-    no production caller today (``app/lyrics_jobs/runner.py:73`` hardcodes
+    no production caller today (``app/lyrics_jobs/runner.py`` hardcodes
     ``force=False``), so its file semantics are defined at the strongest reading:
     the sidecar layer is fill-gaps-only for EVERY caller."""
     from app.beets.lyrics import fetch_item_lyrics
@@ -602,3 +602,80 @@ def test_make_lyrics_plugin_lrclib_only_drops_genius() -> None:
     # (which 429s under load); Genius stays for the targeted per-album fetch.
     plugin = make_lyrics_plugin(lrclib_only=True)
     assert [getattr(type(b), "name", None) for b in plugin.backends] == ["lrclib"]
+
+
+class _NamedBackend(_FakeBackend):
+    """beets gives each backend class its name; ``answers`` go out one per call."""
+
+    name = "lrclib"
+
+    def __init__(self, *answers: Lyrics | Exception | None) -> None:
+        super().__init__()
+        self._answers = list(answers)
+
+    def fetch(self, artist: str, title: str, album: str, length: int) -> Lyrics | None:
+        answer = self._answers.pop(0) if len(self._answers) > 1 else self._answers[0]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+class _SecondBackend(_NamedBackend):
+    name = "genius"
+
+
+@pytest.mark.parametrize(
+    ("text", "synced"), [("[00:01.00] Hello\n[00:02.00] You", True), ("Hello\nYou", False)]
+)
+def test_a_found_outcome_says_whether_the_lyrics_are_synced(
+    edit_lib: Library, text: str, synced: bool
+) -> None:
+    from app.beets.lyrics import fetch_item_lyrics
+
+    plugin = _FakePlugin([_NamedBackend(Lyrics(text, "lrclib", "u"))])
+
+    out = fetch_item_lyrics(plugin, _first_item(edit_lib), force=False, write=False)
+
+    assert (out.status, out.synced, out.error) == ("found", synced, None)
+
+
+def test_a_failed_outcome_names_every_backend_that_raised_once(edit_lib: Library) -> None:
+    from app.beets.lyrics import fetch_item_lyrics
+
+    item = _first_item(edit_lib)
+    item.artist = "Radiohead feat. Someone"  # searched as more than one pair
+    timeout = requests.exceptions.ReadTimeout("read timed out")
+    plugin = _FakePlugin([_NamedBackend(timeout), _SecondBackend(KeyError("meta"))])
+
+    out = fetch_item_lyrics(plugin, item, force=False, write=False)
+
+    assert (out.status, out.synced) == ("fetch_failed", None)
+    assert out.backend_errors == {
+        "lrclib": "ReadTimeout: read timed out",
+        "genius": "KeyError: 'meta'",
+    }
+    assert out.error == "lrclib: ReadTimeout: read timed out; genius: KeyError: 'meta'"
+
+
+def test_an_error_without_a_text_is_named_by_its_type(edit_lib: Library) -> None:
+    from app.beets.lyrics import fetch_item_lyrics
+
+    plugin = _FakePlugin([_NamedBackend(requests.exceptions.ConnectionError())])
+
+    out = fetch_item_lyrics(plugin, _first_item(edit_lib), force=False, write=False)
+
+    assert out.error == "lrclib: ConnectionError"
+
+
+def test_lyrics_found_after_another_backend_raised_still_report_that_backend(
+    edit_lib: Library,
+) -> None:
+    from app.beets.lyrics import fetch_item_lyrics
+
+    down = _NamedBackend(requests.exceptions.ConnectionError("refused"))
+    plugin = _FakePlugin([down, _SecondBackend(Lyrics("Hello", "genius", "u"))])
+
+    out = fetch_item_lyrics(plugin, _first_item(edit_lib), force=False, write=False)
+
+    assert (out.status, out.source, out.error) == ("found", "genius", None)
+    assert out.backend_errors == {"lrclib": "ConnectionError: refused"}

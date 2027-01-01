@@ -10,6 +10,7 @@ from typing import Annotated, Final
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.concurrency import run_in_threadpool
 
+from app.activity.recorder import get_recorder
 from app.api.albums import get_library
 from app.beets.disk_sync import plan_disk_sync
 from app.beets.library import LibraryHandle, LibraryRootUnavailableError
@@ -89,6 +90,7 @@ async def start_disk_sync(
         handle,
         playlists_dir=playlists_dir,
         on_complete=lambda: emit_library_changed(app),
+        run=get_recorder().open_run("disk_sync", trigger="manual", subject="Whole library"),
     )
     return reg.state()
 

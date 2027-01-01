@@ -1,18 +1,25 @@
 # backend/tests/test_reorganize_jobs.py
 import logging
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 from beets.library import Library
 
+from app.activity.recorder import RunHandle, get_recorder
+from app.beets.library import LibraryHandle, library_paths_context
 from app.models.reorganize import ReorganizeOutcome
+from app.reorganize_jobs import runner
 from app.reorganize_jobs.registry import (
     ReorganizeRegistry,
     reorganize_backfill_active,
     reset_reorganize_backfill,
 )
 from app.reorganize_jobs.runner import start_backfill, sweep
+from tests._activity_rows import item_rows, the_run
 from tests.conftest import beets_dir_for, make_test_handle
 
 
@@ -291,3 +298,141 @@ def test_sweep_crash_is_logged_once_with_its_traceback(
     assert record.getMessage() == "reorganize crashed"
     assert record.exc_info
     assert record.exc_info[1] is crash  # the traceback of THIS crash
+
+
+def _open_run() -> RunHandle:
+    return get_recorder().open_run("reorganize", trigger="manual", subject="Whole library")
+
+
+def _started() -> ReorganizeRegistry:
+    reg = ReorganizeRegistry()
+    reg.start(scope="library", artist=None, album_id=None, scope_label="library")
+    return reg
+
+
+def test_the_history_lists_moves_and_failures_and_only_counts_the_rest(
+    reorganize_lib: Library, tmp_path: Path
+) -> None:
+    ids = {album.album: album.id for album in reorganize_lib.albums()}
+    [single] = reorganize_lib.items("singleton:true")
+    # Someone else's file sits where one of the album's tracks has to go.
+    taken = tmp_path / "music" / "Radiohead" / "In Rainbows" / "01 15 Step.mp3"
+    taken.parent.mkdir(parents=True)
+    taken.write_bytes(b"other")
+    reg = _started()
+
+    sweep(
+        reg,
+        make_test_handle(reorganize_lib, beets_dir_for(tmp_path)),
+        scope="library",
+        run=_open_run(),
+    )
+
+    rows = {row.key: row for row in item_rows()}
+    failed = f"album:{ids['In Rainbows']}"
+    moved = f"album:{ids['Geogaddi']}"
+    track = f"track:{single.id}"
+    assert set(rows) == {failed, moved, track}
+    s = reg.state()
+    assert (rows[failed].status, rows[failed].result) == ("failed", "failed")
+    assert rows[failed].detail == s.failures[0].error
+    assert "01 15 Step.mp3" in s.failures[0].error
+    assert (rows[failed].kind, rows[failed].album_id, rows[failed].item_id) == (
+        "album",
+        ids["In Rainbows"],
+        None,
+    )
+    assert (rows[moved].status, rows[moved].result, rows[moved].detail) == ("moved", "ok", None)
+    assert rows[moved].label == "Boards of Canada - Geogaddi"
+    assert (rows[track].status, rows[track].label) == ("moved", "Aphex Twin - Xtal")
+    assert (rows[track].kind, rows[track].album_id, rows[track].item_id) == (
+        "track",
+        None,
+        single.id,
+    )
+
+    assert the_run().counts == {"moved": s.moved, "failed": s.failed, "skipped": s.skipped}
+    assert (s.moved, s.failed, s.skipped) == (2, 1, 1)
+
+
+def test_the_run_closes_as_done(reorganize_lib: Library, tmp_path: Path) -> None:
+    handle = make_test_handle(reorganize_lib, beets_dir_for(tmp_path))
+
+    sweep(_started(), handle, scope="library", run=_open_run())
+
+    assert (the_run().outcome, the_run().error) == ("done", None)
+
+
+def test_the_run_closes_as_stopped(reorganize_lib: Library, tmp_path: Path) -> None:
+    reg = _started()
+    reg.request_stop()
+
+    sweep(
+        reg,
+        make_test_handle(reorganize_lib, beets_dir_for(tmp_path)),
+        scope="library",
+        run=_open_run(),
+    )
+
+    assert (the_run().outcome, the_run().error) == ("stopped", None)
+
+
+def test_the_run_fails_when_the_job_crashes_after_it_finished(
+    reorganize_lib: Library, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The job reads failed then (``SingleSlotRegistry.fail``), so the history must too."""
+    monkeypatch.setattr(runner, "library_paths_context", _raises_on_exit)
+    reg = _started()
+
+    sweep(
+        reg,
+        make_test_handle(reorganize_lib, beets_dir_for(tmp_path)),
+        scope="library",
+        run=_open_run(),
+    )
+
+    assert (reg.state().phase, reg.state().error) == ("failed", "exit failed")
+    assert (the_run().outcome, the_run().error) == ("failed", "exit failed")
+
+
+@contextmanager
+def _raises_on_exit(handle: LibraryHandle) -> Iterator[None]:
+    with library_paths_context(handle):
+        yield
+    raise RuntimeError("exit failed")
+
+
+def test_the_run_fails_when_the_worker_thread_does_not_start(
+    reorganize_lib: Library, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(self: threading.Thread) -> None:
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(threading.Thread, "start", refuse)
+    reg = _started()
+
+    with pytest.raises(RuntimeError, match="can't start new thread"):
+        start_backfill(
+            reg,
+            make_test_handle(reorganize_lib, beets_dir_for(tmp_path)),
+            scope="library",
+            run=_open_run(),
+        )
+
+    assert "can't start new thread" in (reg.state().error or "")
+    assert (the_run().outcome, the_run().error) == ("failed", reg.state().error)
+
+
+def test_the_worker_thread_gets_the_run(
+    reorganize_lib: Library, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ReorganizeRegistry, "spawn_worker", lambda _reg, target, *, name: target())
+
+    start_backfill(
+        _started(),
+        make_test_handle(reorganize_lib, beets_dir_for(tmp_path)),
+        scope="library",
+        run=_open_run(),
+    )
+
+    assert the_run().outcome == "done"

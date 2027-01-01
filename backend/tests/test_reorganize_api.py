@@ -2,6 +2,7 @@
 from collections.abc import Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 from beets.library import Library
@@ -11,6 +12,7 @@ from app.api.albums import get_library
 from app.main import app
 from app.models.reorganize import ReorganizeOutcome, ReorganizePhase
 from app.reorganize_jobs.registry import ReorganizeRegistry, get_reorganize_backfill
+from tests._activity_rows import run_count, the_run
 from tests.conftest import beets_dir_for, make_test_handle
 
 
@@ -294,3 +296,43 @@ def test_preview_does_not_list_playlists_export_dir(
     r = reorg_client.get("/api/reorganize/preview")
     assert r.status_code == 200
     assert ".playlists" not in [o["name"] for o in r.json()["orphans"]]
+
+
+@pytest.mark.parametrize(
+    ("path", "subject"),
+    [
+        ("/api/reorganize", "Whole library"),
+        ("/api/reorganize?artist=Radiohead", "Radiohead"),
+        ("/api/albums/{album_id}/reorganize", "Radiohead - In Rainbows"),
+    ],
+)
+def test_start_opens_a_run_named_after_its_scope(
+    reorg_client: TestClient,
+    reorganize_lib: Library,
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    subject: str,
+) -> None:
+    def close_at_once(reg: object, handle: object, **kwargs: Any) -> None:
+        kwargs["run"].close("stopped")
+
+    monkeypatch.setattr("app.api.reorganize.start_backfill", close_at_once)
+    [album] = reorganize_lib.albums("album:Rainbows")
+
+    assert reorg_client.post(path.format(album_id=album.id)).status_code == 200
+
+    run = the_run()
+    assert (run.kind, run.trigger, run.subject) == ("reorganize", "manual", subject)
+    assert run.outcome == "stopped"
+
+
+def test_a_refused_start_leaves_no_run(reorg_client: TestClient, reorganize_lib: Library) -> None:
+    [album] = reorganize_lib.albums("album:Rainbows")
+    get_reorganize_backfill().start(
+        scope="library", artist=None, album_id=None, scope_label="library"
+    )
+
+    assert reorg_client.post("/api/reorganize").status_code == 409
+    assert reorg_client.post(f"/api/albums/{album.id}/reorganize").status_code == 409
+
+    assert run_count() == 0

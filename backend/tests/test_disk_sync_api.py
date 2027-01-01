@@ -6,6 +6,7 @@ import os
 import shutil
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from beets.library import Library
@@ -13,6 +14,7 @@ from fastapi.testclient import TestClient
 
 from app.api.albums import get_library
 from app.main import app
+from tests._activity_rows import run_count, the_run
 from tests.conftest import beets_dir_for, make_test_handle
 
 
@@ -52,8 +54,8 @@ def test_start_runs_job_to_done(sync_client: TestClient, monkeypatch: pytest.Mon
     monkeypatch.setattr(
         api_mod,
         "start_backfill",
-        lambda reg, handle, *, playlists_dir=None, on_complete=None: sweep(
-            reg, handle, playlists_dir=playlists_dir, on_complete=on_complete
+        lambda reg, handle, *, playlists_dir=None, on_complete=None, run: sweep(
+            reg, handle, playlists_dir=playlists_dir, on_complete=on_complete, run=run
         ),
     )
     r = sync_client.post("/api/disk-sync")
@@ -81,7 +83,9 @@ def test_start_passes_the_overridden_playlists_dir_to_the_worker(
     monkeypatch.setattr(
         api_mod,
         "start_backfill",
-        lambda reg, handle, *, playlists_dir=None, on_complete=None: received.append(playlists_dir),
+        lambda reg, handle, *, playlists_dir=None, on_complete=None, run: received.append(
+            playlists_dir
+        ),
     )
     assert sync_client.post("/api/disk-sync").status_code == 200
     assert received == [sentinel]
@@ -109,3 +113,28 @@ def test_stop_endpoint(sync_client: TestClient) -> None:
     get_disk_sync_registry().start()
     r = sync_client.post("/api/disk-sync/stop")
     assert r.status_code == 200
+
+
+def test_start_opens_a_run_in_the_history(
+    sync_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def close_at_once(reg: object, handle: object, **kwargs: Any) -> None:
+        kwargs["run"].close("stopped")
+
+    monkeypatch.setattr("app.api.disk_sync.start_backfill", close_at_once)
+
+    assert sync_client.post("/api/disk-sync").status_code == 200
+
+    run = the_run()
+    assert (run.kind, run.trigger, run.subject) == ("disk_sync", "manual", "Whole library")
+    assert run.outcome == "stopped"
+
+
+def test_a_refused_start_leaves_no_run(sync_client: TestClient) -> None:
+    from app.disk_sync_jobs.registry import get_disk_sync_registry
+
+    get_disk_sync_registry().start()
+
+    assert sync_client.post("/api/disk-sync").status_code == 409
+
+    assert run_count() == 0

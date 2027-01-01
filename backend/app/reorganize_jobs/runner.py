@@ -9,8 +9,9 @@ import logging
 import os
 from collections.abc import Callable, Collection
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
+from app.activity.recorder import NULL_RUN, RunHandle, RunOutcome
 from app.beets.library import LibraryHandle, LibraryRootUnavailableError, library_paths_context
 from app.beets.orphans import find_orphan_folders
 from app.beets.protected import ProtectedTreeError
@@ -52,6 +53,7 @@ def sweep(
     reorg_album: Callable[..., ReorganizeOutcome] = reorganize_album,
     reorg_singleton: Callable[..., ReorganizeOutcome] = reorganize_singleton,
     on_complete: Callable[[], None] | None = None,
+    run: RunHandle = NULL_RUN,
 ) -> None:
     """Run the scoped sweep to completion. Never raises.
 
@@ -77,7 +79,13 @@ def sweep(
     directories are: the orphan pass asks the layout rule and the identity guard
     the same questions the route asked before it spawned this run. It falls back
     to the module singleton for the callers that pass nothing.
+
+    ``run`` is this job in the activity history. It is closed here, on every way
+    out, and only once the library context has exited: a crash on that exit fails
+    a job that had already finished, and the history has to say the same.
     """
+    ended: RunOutcome = "failed"
+    error: str | None = None
     try:
         with library_paths_context(handle):
             albums, singletons = collect_units(
@@ -95,6 +103,8 @@ def sweep(
                 handle.lib,
                 albums,
                 reorg_album,
+                kind="album",
+                run=run,
                 vacated=vacated,
                 moved_ids=moved_ids,
             )
@@ -104,6 +114,8 @@ def sweep(
                     handle.lib,
                     singletons,
                     reorg_singleton,
+                    kind="track",
+                    run=run,
                     vacated=vacated,
                     moved_ids=moved_ids,
                 )
@@ -129,11 +141,14 @@ def sweep(
                     settings=settings,
                 )
             _reexport_playlists(reg, handle, moved_ids, playlists_dir)
-            reg.finish("stopped" if stopped else "done")
+            ended = "stopped" if stopped else "done"
+            reg.finish(ended)
     except Exception as exc:  # any crash becomes a failed job, never a lost thread
         _log.exception("reorganize crashed")
-        reg.fail(str(exc) or exc.__class__.__name__)
+        ended, error = "failed", str(exc) or exc.__class__.__name__
+        reg.fail(error)
     finally:
+        run.close(ended, error=error)
         if on_complete is not None:
             on_complete()
 
@@ -144,12 +159,14 @@ def _sweep_units(
     units: list[Any],  # beets albums/singletons (untyped, adapter boundary)
     reorg: Callable[..., ReorganizeOutcome],
     *,
+    kind: Literal["album", "track"],
+    run: RunHandle,
     vacated: list[Path],
     moved_ids: set[int],
 ) -> bool:
     """Sweep one unit list (albums or singletons), the runner's twin loops.
 
-    Per unit: the outcome is recorded via ``reg.record`` and then
+    Per unit: the outcome is recorded via ``reg.record`` and in the history, then
     ``reg.set_current(outcome.label)``; the vacated source dir (when set) is
     appended to ``vacated``; every item the unit actually relocated is added to
     ``moved_ids`` (a FAILED unit contributes too — see ``ReorganizeOutcome``).
@@ -161,11 +178,31 @@ def _sweep_units(
             return True
         outcome = reorg(lib, unit)
         reg.record(outcome)
+        _record_history(run, kind, unit.id, outcome)
         reg.set_current(outcome.label)
         if outcome.source_dir:
             vacated.append(Path(outcome.source_dir))
         moved_ids.update(outcome.moved_item_ids)
     return False
+
+
+def _record_history(
+    run: RunHandle, kind: Literal["album", "track"], unit_id: int, outcome: ReorganizeOutcome
+) -> None:
+    """One history line per unit that moved or could not; the rest only counted."""
+    if outcome.status == "skipped":
+        run.count("skipped")
+        return
+    run.item(
+        f"{kind}:{unit_id}",
+        kind=kind,
+        label=outcome.label,
+        result="failed" if outcome.status == "failed" else "ok",
+        status=outcome.status,
+        detail=outcome.error,
+        album_id=unit_id if kind == "album" else None,
+        item_id=unit_id if kind == "track" else None,
+    )
 
 
 def _reexport_playlists(
@@ -307,24 +344,31 @@ def start_backfill(
     playlists_dir: Path | None = None,
     settings: Settings | None = None,
     on_complete: Callable[[], None] | None = None,
+    run: RunHandle = NULL_RUN,
 ) -> None:
     """Spawn the scoped sweep on a daemon thread (non-blocking).
 
     Via ``reg.spawn_worker`` so a refused ``Thread.start()`` frees the slot
     instead of wedging every library mutation (see SingleSlotRegistry)."""
-    reg.spawn_worker(
-        lambda: sweep(
-            reg,
-            handle,
-            scope=scope,
-            artist=artist,
-            album_id=album_id,
-            trash_dir=trash_dir,
-            trash_origins_dir=trash_origins_dir,
-            ignore_dirs=ignore_dirs,
-            playlists_dir=playlists_dir,
-            settings=settings,
-            on_complete=on_complete,
-        ),
-        name="musicdrop-reorganize",
-    )
+    try:
+        reg.spawn_worker(
+            lambda: sweep(
+                reg,
+                handle,
+                scope=scope,
+                artist=artist,
+                album_id=album_id,
+                trash_dir=trash_dir,
+                trash_origins_dir=trash_origins_dir,
+                ignore_dirs=ignore_dirs,
+                playlists_dir=playlists_dir,
+                settings=settings,
+                on_complete=on_complete,
+                run=run,
+            ),
+            name="musicdrop-reorganize",
+        )
+    except Exception:
+        # No worker, so nothing else will close it.
+        run.close("failed", error=reg.state().error)
+        raise
