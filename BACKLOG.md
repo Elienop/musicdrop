@@ -926,7 +926,16 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     (each job's own label, by ruling).
   - **The page.** The folded count line can break inside a clause ("4 already / imported");
     the import page's helper that prevents it is private to that page. Switching to an empty
-    *Problems only* is not announced to a screen reader.
+    *Problems only* is not announced to a screen reader. The *Problems only* switch and its
+    label are about 20 px tall, a small target on a phone; Find music's switch row is the
+    same, so one change should cover both (UI seat). Under *Problems only* "1 album not
+    confirmed" does not say which album; in the full view it sits among the job's successes
+    in time order, at the end of a long sweep (UI seat: listing those lines first is one
+    sort term on the server).
+  - **`Recorder.available` has no reader outside the tests.** The page learns that the
+    history is unavailable from the summary's own `available` field, which the read route
+    sets from a read that returned nothing (`backend/app/api/activity.py`), not from this
+    property. Delete it or use it when the Log tab is built.
   - **Tests.** `backend/tests/conftest.py` resolves every host name to one real public
     address. Two races are argued, not pinned: the store's lock being dropped between two
     writers, and the one-warning flag under two failing reads.
