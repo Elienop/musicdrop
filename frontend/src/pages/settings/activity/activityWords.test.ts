@@ -5,6 +5,7 @@ import {
   foldedName,
   outcomeWord,
   runTitle,
+  statusNote,
   statusWords,
 } from "@/pages/settings/activity/activityWords";
 
@@ -27,6 +28,8 @@ const WRITTEN = {
     "no_match_source_down",
     "replace_refused",
     "did_not_land",
+    "importing",
+    "not_decided",
   ],
   // backend/app/lyrics_jobs/runner.py `_record_history` (`found` is written as
   // `synced` or `plain`).
@@ -68,10 +71,27 @@ describe("statusWords", () => {
     expect(words).toMatch(/^[A-Z][^_!]*$/);
   });
 
-  test("a no-match while a source was down says so", () => {
-    expect(statusWords("no_match_source_down")).toBe(
-      "No match (a metadata source did not answer during this import)",
+  test("a no-match while a source was down keeps its status short, and says why under it", () => {
+    expect(statusWords("no_match_source_down")).toBe("No match");
+    expect(statusNote("no_match_source_down")).toBe(
+      "A metadata source failed during this import.",
     );
+    expect(statusNote("no_match")).toBeNull();
+    expect(statusNote("still_being_imported")).toBeNull();
+  });
+
+  test.each([
+    ["connection_failed", "Request failed"],
+    ["source_failed", "Source failed"],
+    ["fetch_failed", "Lookup failed"],
+    ["not_decided", "Not decided"],
+  ])("%s reads %s", (word, shown) => {
+    expect(statusWords(word)).toBe(shown);
+  });
+
+  test("an album still being filed is never called imported", () => {
+    expect(statusWords("importing", { running: true })).toBe("Importing");
+    expect(statusWords("importing", { running: false })).toBe("Not confirmed");
   });
 
   test.each([
@@ -124,8 +144,18 @@ describe("foldedLine", () => {
       "not_shared",
       "account_failed",
       "connection_failed",
+      "not_decided",
     ];
     for (const word of problems) expect(foldedLine({ [word]: 3 })).toBe("");
+  });
+
+  test("counts an album the job never confirmed apart from the imported ones", () => {
+    const counts = { importing: 1, imported: 12 };
+    expect(foldedLine(counts)).toBe("12 albums imported ·\u00a01 not confirmed");
+    expect(foldedLine(counts, new Set(), { running: true })).toBe(
+      "12 albums imported ·\u00a01 importing",
+    );
+    expect(foldedName(counts)).toBe("12 imported albums, 1 not confirmed");
   });
 
   test("an unknown word is counted raw, unless the run lists it as a problem", () => {

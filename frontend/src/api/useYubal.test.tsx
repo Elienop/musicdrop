@@ -1,16 +1,22 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  focusManager,
+  onlineManager,
+  QueryClient,
+  QueryClientProvider,
+} from "@tanstack/react-query";
 import { renderHook, waitFor } from "@testing-library/react";
 import { delay, http, HttpResponse } from "msw";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 import type { components } from "@/api/schema";
-import { useYoutubeMusicAlbumTracks } from "@/api/useYubal";
+import { useYoutubeMusicAlbumTracks, useYoutubeMusicSearch } from "@/api/useYubal";
 import { server } from "@/test/msw-server";
 
 type AlbumTracks = components["schemas"]["YoutubeMusicAlbumTracks"];
 
 const TRACKS = `${window.location.origin}/api/find/youtube-music/albums/:playlistId/tracks`;
+const SEARCH = `${window.location.origin}/api/find/youtube-music`;
 const ALBUM_ID = "OLAK5uy_album1";
 const BODY: AlbumTracks = {
   artists: ["Royel Otis"],
@@ -38,6 +44,8 @@ function wrapper({ children }: Readonly<{ children: ReactNode }>) {
 
 afterEach(async () => {
   vi.useRealTimers();
+  focusManager.setFocused(undefined);
+  onlineManager.setOnline(true);
   await client.cancelQueries();
   client.clear();
 });
@@ -88,4 +96,74 @@ describe("useYoutubeMusicAlbumTracks", () => {
     expect(result.current.isError).toBe(true);
     expect(reads).toBe(1);
   });
+});
+
+describe("useYoutubeMusicSearch", () => {
+  /** A client and a server whose every search fails, counting them. */
+  function failing() {
+    client = new QueryClient();
+    const sent: string[] = [];
+    server.use(
+      http.get(SEARCH, ({ request }) => {
+        sent.push(new URL(request.url).searchParams.get("q") ?? "");
+        return new HttpResponse(null, { status: 502 });
+      }),
+    );
+    return sent;
+  }
+
+  // Each failure is a line in the activity history, so nothing but the owner
+  // may send one again.
+  test.each<[string, (search: ReturnType<typeof open>) => void]>([
+    [
+      "the window gets focus back",
+      () => {
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+      },
+    ],
+    [
+      "the network comes back",
+      () => {
+        onlineManager.setOnline(false);
+        onlineManager.setOnline(true);
+      },
+    ],
+    [
+      "the page is opened again",
+      (search) => {
+        search.unmount();
+        open("linger");
+      },
+    ],
+    [
+      "the other source was on screen meanwhile",
+      (search) => {
+        search.rerender("");
+        search.rerender("linger");
+      },
+    ],
+  ])("a failed search is not sent again when %s", async (_, happens) => {
+    const sent = failing();
+    const search = open("linger");
+    await waitFor(() => expect(search.result.current.isError).toBe(true));
+    happens(search);
+    await delay(30);
+    expect(sent).toEqual(["linger"]);
+  });
+
+  test("it is sent again when the owner asks", async () => {
+    const sent = failing();
+    const search = open("linger");
+    await waitFor(() => expect(search.result.current.isError).toBe(true));
+    await search.result.current.refetch();
+    expect(sent).toEqual(["linger", "linger"]);
+  });
+
+  function open(q: string) {
+    return renderHook((query: string) => useYoutubeMusicSearch(query), {
+      wrapper,
+      initialProps: q,
+    });
+  }
 });

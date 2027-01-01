@@ -14,17 +14,18 @@ export function startedLabel(iso: string, now: Date = new Date()): string {
   return formatTimestamp(iso);
 }
 
-/** How long a job took: "48 s", "3 min 12 s", "1 h 5 min". Anything shorter
- * than a second reads "1 s". */
+/** How long a job took: "48s", "3m 12s", "1h 5m", as the import page prints it
+ * while the job runs (`elapsedLabel`, which has nothing to say under 30 s, so
+ * it is not called here). Anything shorter than a second reads "1s". */
 export function formatElapsed(seconds: number): string {
-  const total = Math.max(1, Math.round(seconds));
+  const total = Math.max(1, Math.floor(seconds));
   const hours = Math.floor(total / 3_600);
   const minutes = Math.floor((total % 3_600) / 60);
   const parts =
     hours > 0
-      ? [`${hours} h`, minutes > 0 && `${minutes} min`]
-      : [minutes > 0 && `${minutes} min`, total % 60 > 0 && `${total % 60} s`];
-  return parts.filter(Boolean).join(" ");
+      ? [`${hours}h`, minutes > 0 && `${minutes}m`]
+      : [minutes > 0 && `${minutes}m`, total % 60 > 0 && `${total % 60}s`];
+  return parts.filter(Boolean).join("\u00a0");
 }
 
 /** The time between two wire timestamps, in words. */

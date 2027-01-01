@@ -11,6 +11,8 @@ import { plural, SEGMENT_SEP } from "@/lib/format";
 interface StatusEntry {
   /** What one line says. */
   words: string;
+  /** A sentence of ours on the line's second row, before its stored detail. */
+  note?: string;
   /** `ok`: listed when the job's successes are opened. `tally`: a total with no
    * lines behind it. `problem`: already open above the folded line. */
   group: "ok" | "tally" | "problem";
@@ -46,12 +48,18 @@ const STATUS: ReadonlyMap<string, StatusEntry> = new Map<string, StatusEntry>([
   [
     "no_match_source_down",
     {
-      words: "No match (a metadata source did not answer during this import)",
+      words: "No match",
+      note: "A metadata source failed during this import.",
       group: "problem",
     },
   ],
   ["replace_refused", { words: "Not replaced", group: "problem" }],
   ["did_not_land", { words: "Not added", group: "problem" }],
+  ["not_decided", { words: "Not decided", group: "problem" }],
+  [
+    "importing",
+    { words: "Importing", group: "ok", counted: () => "importing" },
+  ],
   // Lyrics
   ["synced", { words: "Synced lyrics", group: "ok", counted: () => "synced" }],
   ["plain", { words: "Plain lyrics", group: "ok", counted: () => "plain" }],
@@ -60,7 +68,7 @@ const STATUS: ReadonlyMap<string, StatusEntry> = new Map<string, StatusEntry>([
     { words: "Instrumental", group: "ok", counted: () => "instrumental" },
   ],
   ["not_found", { words: "Not found", group: "ok", counted: () => "not found" }],
-  ["fetch_failed", { words: "Could not check", group: "problem" }],
+  ["fetch_failed", { words: "Lookup failed", group: "problem" }],
   // Artist art
   ["written", { words: "Art saved", group: "ok", counted: () => "saved" }],
   [
@@ -75,7 +83,7 @@ const STATUS: ReadonlyMap<string, StatusEntry> = new Map<string, StatusEntry>([
       counted: () => "checked recently",
     },
   ],
-  ["source_failed", { words: "Source did not answer", group: "problem" }],
+  ["source_failed", { words: "Source failed", group: "problem" }],
   // Reorganize, and an artist's art that could not all be written
   ["moved", { words: "Moved", group: "ok", counted: () => "moved" }],
   ["failed", { words: "Failed", group: "problem" }],
@@ -88,7 +96,7 @@ const STATUS: ReadonlyMap<string, StatusEntry> = new Map<string, StatusEntry>([
   ["not_shared", { words: "Not shared", group: "problem" }],
   ["account_failed", { words: "Sync failed", group: "problem" }],
   // Any job
-  ["connection_failed", { words: "Did not answer", group: "problem" }],
+  ["connection_failed", { words: "Request failed", group: "problem" }],
   // Totals without lines
   [
     "already_imported",
@@ -129,6 +137,23 @@ const STATUS: ReadonlyMap<string, StatusEntry> = new Map<string, StatusEntry>([
     { words: "Unchanged", group: "tally", counted: () => "unchanged" },
   ],
 ]);
+
+/** What `importing` means once its job has ended: the album was accepted, and
+ * nothing ever said that it landed. The app can be stopped in between. */
+const UNCONFIRMED: StatusEntry = {
+  words: "Not confirmed",
+  group: "ok",
+  counted: () => "not confirmed",
+};
+
+interface JobState {
+  running: boolean;
+}
+const ENDED: JobState = { running: false };
+
+function entryOf(status: string, { running }: JobState) {
+  return status === "importing" && !running ? UNCONFIRMED : STATUS.get(status);
+}
 
 const RUN_TITLES: ReadonlyMap<string, string> = new Map([
   ["import", "Import"],
@@ -176,8 +201,13 @@ export function runTitle(kind: string): string {
   return RUN_TITLES.get(kind) ?? rawWord(kind);
 }
 
-export function statusWords(status: string): string {
-  return STATUS.get(status)?.words ?? rawWord(status);
+export function statusWords(status: string, job: JobState = ENDED): string {
+  return entryOf(status, job)?.words ?? rawWord(status);
+}
+
+/** Our own sentence under a line with this status, or null. */
+export function statusNote(status: string): string | null {
+  return STATUS.get(status)?.note ?? null;
 }
 
 /** How a job ended, or null for the ordinary way, which needs no word. */
@@ -195,11 +225,12 @@ export function lineNoun(kind: string): string {
   return LINE_NOUNS.get(kind) ?? "lines";
 }
 
-/** "MusicBrainz did not answer". */
-export function connectionWords(service: string, status: string): string {
+/** What follows a service's name: "MusicBrainz request failed". Not "did not
+ * answer": some of them answered, with an error. */
+export function connectionWords(status: string): string {
   return status === "connection_failed"
-    ? `${service} did not answer`
-    : `${service}${SEGMENT_SEP}${statusWords(status)}`;
+    ? " request failed"
+    : `${SEGMENT_SEP}${statusWords(status)}`;
 }
 
 type Counts = Readonly<Record<string, number>>;
@@ -208,8 +239,13 @@ const NO_PROBLEMS: ReadonlySet<string> = new Set();
 
 /** The totals that are not open as problems: successes in the table's order,
  * then the words it does not know, then the tallies. */
-function folded(counts: Counts, problems: ReadonlySet<string>) {
-  const known = [...STATUS].filter(([, entry]) => entry.group !== "problem");
+function folded(counts: Counts, problems: ReadonlySet<string>, job: JobState) {
+  const known = [...STATUS]
+    .map(([word, entry]): [string, StatusEntry] => [
+      word,
+      entryOf(word, job) ?? entry,
+    ])
+    .filter(([, entry]) => entry.group !== "problem");
   const unknown = Object.keys(counts)
     .filter((word) => !STATUS.has(word) && !problems.has(word))
     .map((word): [string, StatusEntry] => [
@@ -233,8 +269,9 @@ function folded(counts: Counts, problems: ReadonlySet<string>) {
 export function foldedLine(
   counts: Counts,
   problems: ReadonlySet<string> = NO_PROBLEMS,
+  job: JobState = ENDED,
 ): string {
-  return folded(counts, problems)
+  return folded(counts, problems, job)
     .map(({ n, entry }) => `${countText(n)} ${entry.counted?.(n) ?? entry.words}`)
     .join(SEGMENT_SEP);
 }
@@ -244,8 +281,9 @@ export function foldedLine(
 export function foldedName(
   counts: Counts,
   problems: ReadonlySet<string> = NO_PROBLEMS,
+  job: JobState = ENDED,
 ): string {
-  return folded(counts, problems)
+  return folded(counts, problems, job)
     .filter(({ entry }) => entry.group === "ok")
     .map(({ n, entry }) => {
       const words = entry.named?.(n) ?? entry.counted?.(n) ?? entry.words;

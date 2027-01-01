@@ -2,14 +2,35 @@ import type { ReactNode } from "react";
 import { Link } from "react-router";
 
 import type { ActivitySummary as Figures } from "@/api/useActivityHistory";
+import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { countText } from "@/pages/settings/activity/activityWords";
 
-/** The three figures' grid, shared with their loading bones. */
-export const FIGURE_GRID = "grid grid-cols-3 gap-3";
+/** One under the other until three fit beside each other. In three, a tile at
+ * 21rem has about 90px for text, which a six-digit number or "Connection"
+ * needs; that is also why the padding and the gap start one step down. The
+ * list's own width decides, as the settings rail narrows it on a tablet too. */
+function FigureGrid({ children }: Readonly<{ children: ReactNode }>) {
+  return (
+    <div className="@container">
+      <div className="grid grid-cols-1 gap-2 @min-[21rem]:grid-cols-3 @sm:gap-3">
+        {children}
+      </div>
+    </div>
+  );
+}
 
-const FIGURE_CLASS =
-  "focus-ring bg-muted/50 hover:bg-surface-hover flex flex-col items-start rounded-lg p-3 text-left transition-colors";
+/** A figure's box, shared with its loading bone. */
+const FIGURE_BOX = "flex flex-col items-start rounded-xl p-2 @sm:p-3";
+
+const FIGURE_CLASS = cn(
+  FIGURE_BOX,
+  "focus-ring bg-muted/50 hover:bg-surface-hover text-left transition-colors",
+);
+
+const FAILED = { label: "Failed", span: "Last 24 hours" };
+const WAITING = { label: "Waiting for review", span: "Now" };
+const CONNECTIONS = { label: "Connection problems", span: "Last 24 hours" };
 
 /** The number first, so the three line up when a label wraps on a phone. */
 function Figure({
@@ -36,7 +57,7 @@ function Figure({
       >
         {countText(value)}
       </span>{" "}
-      <span className="text-sm">{label}</span>{" "}
+      <span className="text-muted-foreground text-sm">{label}</span>{" "}
       <span className="text-muted-foreground mt-auto text-xs">{span}</span>{" "}
       {children}
     </>
@@ -50,37 +71,48 @@ export function ActivitySummary({
   onShowProblems,
 }: Readonly<{ figures: Figures; onShowProblems: () => void }>) {
   const problems = [
-    { label: "Failed", value: figures.failed_24h },
-    { label: "Connection problems", value: figures.connection_problems_24h },
-  ].map(({ label, value }) => (
+    { ...FAILED, value: figures.failed_24h },
+    { ...CONNECTIONS, value: figures.connection_problems_24h },
+  ].map(({ label, span, value }) => (
     <button
       key={label}
       type="button"
       className={FIGURE_CLASS}
       onClick={onShowProblems}
     >
-      <Figure
-        value={value}
-        label={label}
-        span="Last 24 hours"
-        tone="text-destructive"
-      >
+      <Figure value={value} label={label} span={span} tone="text-destructive">
         <span className="sr-only">Show problems only</span>
       </Figure>
     </button>
   ));
   return (
-    <div className={FIGURE_GRID}>
+    <FigureGrid>
       {problems[0]}
       <Link to="/review" className={FIGURE_CLASS}>
         <Figure
+          {...WAITING}
           value={figures.waiting_for_review}
-          label="Waiting for review"
-          span="Now"
           tone="text-warning"
         />
       </Link>
       {problems[1]}
-    </div>
+    </FigureGrid>
+  );
+}
+
+/** The figures while they load. Each bone holds the loaded tile's own lines,
+ * unseen, so it is as tall as the tile at every width, wrapped labels too. */
+export function ActivitySummaryBones() {
+  return (
+    <FigureGrid>
+      {[FAILED, WAITING, CONNECTIONS].map((figure) => (
+        <Skeleton
+          key={figure.label}
+          className={cn(FIGURE_BOX, "*:invisible")}
+        >
+          <Figure {...figure} value={0} tone="" />
+        </Skeleton>
+      ))}
+    </FigureGrid>
   );
 }

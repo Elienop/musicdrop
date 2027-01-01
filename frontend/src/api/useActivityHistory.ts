@@ -1,4 +1,9 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  queryOptions,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 
 import { client } from "@/api/client";
 import { unwrap } from "@/api/lib";
@@ -13,6 +18,10 @@ export type ActivitySummary = components["schemas"]["ActivitySummary"];
 
 const RUNNING_POLL_MS = 3_000;
 const IDLE_POLL_MS = 30_000;
+
+/** A list read by {@link useReadLonger} is the list the page then shows, not a
+ * reason to read it twice. */
+const LIST_STALE_MS = 30_000;
 
 /** The most rows one request may ask for; the server answers 422 past it. */
 const MAX_ROWS_PER_REQUEST = 200;
@@ -64,16 +73,20 @@ export function useActivitySummary({ running }: { running: boolean }) {
   });
 }
 
-/** The newest `limit` jobs. A longer or a filtered list keeps the one before it
- * on screen until it arrives (`isPlaceholderData`). */
-export function useActivityRuns({
-  limit,
-  problemsOnly,
-}: {
+interface RunsView {
   limit: number;
   problemsOnly: boolean;
-}) {
-  return useQuery({
+}
+
+interface ItemsView {
+  result: "ok" | "problem";
+  limit: number;
+  /** In the key, so a job that ends is read one last time. */
+  running: boolean;
+}
+
+function runsQuery({ limit, problemsOnly }: RunsView) {
+  return queryOptions({
     queryKey: ["activity", "runs", problemsOnly, limit],
     queryFn: () =>
       readRows(limit, async (offset, size) => {
@@ -87,28 +100,12 @@ export function useActivityRuns({
         );
         return { total: page.total, rows: page.runs };
       }),
-    placeholderData: keepPreviousData,
-    refetchInterval: (query) => activityPollMs(query.state.data?.rows),
+    staleTime: LIST_STALE_MS,
   });
 }
 
-/** The first `limit` successes or problems of one job, read once `enabled`.
- * `running` is in the key, so a job that ends is read one last time. */
-export function useRunItems(
-  runId: number,
-  {
-    result,
-    limit,
-    enabled,
-    running,
-  }: {
-    result: "ok" | "problem";
-    limit: number;
-    enabled: boolean;
-    running: boolean;
-  },
-) {
-  return useQuery({
+function itemsQuery(runId: number, { result, limit, running }: ItemsView) {
+  return queryOptions({
     queryKey: ["activity", "items", runId, result, limit, running],
     queryFn: () =>
       readRows(limit, async (offset, size) => {
@@ -123,8 +120,46 @@ export function useRunItems(
         );
         return { total: page.total, rows: page.items };
       }),
+    staleTime: LIST_STALE_MS,
+  });
+}
+
+/** The newest `limit` jobs. The other filter keeps the list before it on screen
+ * until its own arrives (`isPlaceholderData`). */
+export function useActivityRuns(view: RunsView) {
+  return useQuery({
+    ...runsQuery(view),
+    placeholderData: keepPreviousData,
+    refetchInterval: (query) => activityPollMs(query.state.data?.rows),
+  });
+}
+
+/** The first `limit` successes or problems of one job, read once `enabled`. */
+export function useRunItems(
+  runId: number,
+  { enabled, ...view }: ItemsView & { enabled: boolean },
+) {
+  return useQuery({
+    ...itemsQuery(runId, view),
     enabled,
     placeholderData: keepPreviousData,
-    refetchInterval: running ? RUNNING_POLL_MS : false,
+    refetchInterval: view.running ? RUNNING_POLL_MS : false,
   });
+}
+
+/**
+ * Reads a longer list into the cache, for a "Show more" that moves the page on
+ * to it only once it is there. The promise rejects when the read fails.
+ *
+ * Not by raising the limit first: `keepPreviousData` holds the shorter list
+ * while the longer one is pending and drops it when that read fails
+ * (`query-core/src/queryObserver.ts`, `createResult`: `status === 'pending'`).
+ */
+export function useReadLonger() {
+  const queryClient = useQueryClient();
+  return {
+    runs: (view: RunsView) => queryClient.query(runsQuery(view)),
+    items: (runId: number, view: ItemsView) =>
+      queryClient.query(itemsQuery(runId, view)),
+  };
 }

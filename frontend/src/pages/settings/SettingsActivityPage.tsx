@@ -1,7 +1,11 @@
 import { useId } from "react";
 import { useSearchParams } from "react-router";
 
-import { useActivityRuns, useActivitySummary } from "@/api/useActivityHistory";
+import {
+  useActivityRuns,
+  useActivitySummary,
+  useReadLonger,
+} from "@/api/useActivityHistory";
 import { Activity, Success, Warning } from "@/components/icons";
 import { EmptyState } from "@/components/system/EmptyState";
 import { ErrorState } from "@/components/system/ErrorState";
@@ -11,7 +15,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import {
   ActivitySummary,
-  FIGURE_GRID,
+  ActivitySummaryBones,
 } from "@/pages/settings/activity/ActivitySummary";
 import { ShowMore } from "@/pages/settings/activity/RunItems";
 import { RunSection } from "@/pages/settings/activity/RunSection";
@@ -60,6 +64,7 @@ function History() {
   const runs = list.data?.rows ?? [];
   const running = runs.some((run) => run.outcome === "running");
   const summary = useActivitySummary({ running });
+  const readLonger = useReadLonger();
   const { listRef, expectMore } = useFocusFirstNew(runs.length);
 
   function setView(next: { problemsOnly: boolean; shown: number }) {
@@ -113,7 +118,7 @@ function History() {
       // Still the other view's answer: say nothing about this one yet.
       if (list.isPlaceholderData) return <ListBones />;
       return problemsOnly ? (
-        <EmptyState icon={Success} title="No problems." />
+        <EmptyState icon={Success} title="No problems" />
       ) : (
         <EmptyState icon={Activity} title="Jobs show up here once they run." />
       );
@@ -130,16 +135,19 @@ function History() {
         >
           {runs.map((run) => (
             <li key={run.id}>
-              <RunSection run={run} />
+              <RunSection run={run} problemsOnly={problemsOnly} />
             </li>
           ))}
         </ul>
         {left > 0 && (
           <ShowMore
+            key={String(problemsOnly)}
             noun="jobs"
             left={left}
-            pending={list.isPlaceholderData}
-            onPress={(button) => {
+            size="default"
+            disabled={list.isPlaceholderData}
+            read={() => readLonger.runs({ limit: shown + JOBS, problemsOnly })}
+            onRead={(button) => {
               expectMore(button);
               setView({ problemsOnly, shown: shown + JOBS });
             }}
@@ -201,12 +209,12 @@ function ListBones() {
 function HistoryBones() {
   return (
     <PageSkeleton announce="Loading activity…">
-      <div className={FIGURE_GRID}>
-        {[0, 1, 2].map((bone) => (
-          <Skeleton key={bone} className="h-23 rounded-lg" />
-        ))}
+      <ActivitySummaryBones />
+      <div className="flex flex-col gap-3">
+        {/* The switch's row: as tall as the switch and its label. */}
+        <Skeleton className="h-5 w-32" />
+        <ListBones />
       </div>
-      <ListBones />
     </PageSkeleton>
   );
 }

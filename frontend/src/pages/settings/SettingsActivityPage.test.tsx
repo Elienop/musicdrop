@@ -186,7 +186,7 @@ describe("the jobs", () => {
     const problems = within(run).getAllByRole("listitem");
     expect(problems).toHaveLength(3);
     expect(problems[0]).toHaveTextContent(
-      `MusicBrainz did not answer · HTTP 503 · 2 times${CLOCK}`,
+      `MusicBrainz request failed · HTTP 503 · 2 times${CLOCK}`,
     );
     expect(problems[1]).toHaveTextContent(
       "Savatage · Edge of ThornsNot replacedThe old copy is still in use",
@@ -194,7 +194,7 @@ describe("the jobs", () => {
     expect(problems[2]).toHaveTextContent("Kamelot · EpicaSent to review");
     // The full count, the local time and how long it took.
     expect(run).toHaveTextContent(
-      `3 problems · Today ${CLOCK} · 3 min 12 s`,
+      `3 problems · Today ${CLOCK} · 3m 12s`,
     );
     // Only what is not already open above it.
     expect(
@@ -274,7 +274,7 @@ describe("the jobs", () => {
     expect(within(section).getByText("Problem 51").closest("li")).toHaveFocus();
   });
 
-  test("problems that cannot be read leave the first fifty and offer a retry", async () => {
+  test("problems that cannot be read leave the first fifty and the button", async () => {
     const problems = Array.from({ length: 50 }, (_, i) =>
       makeItem({ label: `Problem ${i + 1}`, result: "failed", status: "failed" }),
     );
@@ -288,12 +288,71 @@ describe("the jobs", () => {
       within(section).getByRole("button", { name: "Show more problems (10 left)" }),
     );
     expect(await within(section).findByRole("alert")).toHaveTextContent(
-      "Couldn’t load the list.",
+      "Couldn’t load more.",
     );
     expect(within(section).getByText("Problem 50")).toBeInTheDocument();
     expect(
-      within(section).getByRole("button", { name: "Retry" }),
-    ).toBeInTheDocument();
+      within(section).getByRole("button", { name: "Show more problems (10 left)" }),
+    ).toHaveFocus();
+  });
+
+  test("a failed Show more keeps the opened successes, and another press adds the rest", async () => {
+    const albums = Array.from({ length: 60 }, (_, i) =>
+      makeItem({ label: `Album ${i + 1}` }),
+    );
+    serve({
+      runs: [makeRun({ id: 7, counts: { imported: 60 } })],
+      items: () => albums,
+    });
+    const user = userEvent.setup();
+    renderPage();
+    const section = await findRun(/^Import/);
+    await user.click(
+      within(section).getByRole("button", { name: "Show 60 imported albums" }),
+    );
+    const more = await within(section).findByRole("button", {
+      name: "Show more albums (10 left)",
+    });
+    server.use(
+      http.get(ITEMS_URL, () => new HttpResponse(null, { status: 500 }), {
+        once: true,
+      }),
+    );
+    await user.click(more);
+    expect(await within(section).findByRole("alert")).toHaveTextContent(
+      "Couldn’t load more.",
+    );
+    expect(within(section).getByText("Album 50")).toBeInTheDocument();
+    expect(more).toBeInTheDocument();
+    expect(more).toHaveFocus();
+
+    await user.click(more);
+    expect(await within(section).findByText("Album 60")).toBeInTheDocument();
+    expect(within(section).queryByRole("alert")).not.toBeInTheDocument();
+    expect(within(section).getByText("Album 51").closest("li")).toHaveFocus();
+  });
+
+  test("successes that cannot be read at all offer a retry", async () => {
+    serve({
+      runs: [makeRun({ counts: { imported: 1 } })],
+      items: () => [makeItem({ label: "Album 1" })],
+    });
+    server.use(
+      http.get(ITEMS_URL, () => new HttpResponse(null, { status: 500 }), {
+        once: true,
+      }),
+    );
+    const user = userEvent.setup();
+    renderPage();
+    const section = await findRun(/^Import/);
+    await user.click(
+      within(section).getByRole("button", { name: "Show 1 imported album" }),
+    );
+    expect(await within(section).findByRole("alert")).toHaveTextContent(
+      "Couldn’t load the list.",
+    );
+    await user.click(within(section).getByRole("button", { name: "Retry" }));
+    expect(await within(section).findByText("Album 1")).toBeInTheDocument();
   });
 
   test("a job that only counted has nothing to open", async () => {
@@ -325,8 +384,171 @@ describe("the jobs", () => {
     renderPage();
     const run = await findRun(/^Import/);
     expect(run).toHaveTextContent(
-      `Import · New musicFailed · Today ${CLOCK} · 1 sThe library folder is not there`,
+      `Import · New musicFailed · Today ${CLOCK} · 1sThe library folder is not there`,
     );
+  });
+
+  test.each([
+    ["done", true],
+    ["interrupted", true],
+    ["running", false],
+    // Its header says "Failed": that is a report.
+    ["failed", false],
+  ])("an empty %s job says Nothing to report: %s", async (outcome, says) => {
+    serve({
+      runs: [
+        makeRun({
+          outcome,
+          finished_at: outcome === "running" ? null : today(3),
+        }),
+      ],
+    });
+    renderPage();
+    const run = await findRun(/^Import/);
+    expect(within(run).queryAllByText("Nothing to report")).toHaveLength(
+      says ? 1 : 0,
+    );
+  });
+
+  test.each([
+    ["running", undefined],
+    ["interrupted", "text-warning"],
+    ["failed", "text-destructive"],
+    ["stopped", undefined],
+  ])("how a %s job ended has the tone %s", async (outcome, tone) => {
+    serve({ runs: [makeRun({ outcome, counts: { imported: 1 } })] });
+    renderPage();
+    const run = await findRun(/^Import/);
+    const word = within(run).getByText(new RegExp(`^${outcome}$`, "i"));
+    // No tone of its own: the line's muted one, as in the activity popover.
+    expect(word.className).toBe(tone ?? "");
+    expect(word.parentElement).toHaveClass("text-muted-foreground");
+  });
+
+  test.each([
+    ["running", "Importing", "1 importing"],
+    ["interrupted", "Not confirmed", "1 not confirmed"],
+    ["done", "Not confirmed", "1 not confirmed"],
+  ])(
+    "an album still being filed in a %s job reads %s",
+    async (outcome, status, counted) => {
+      serve({
+        runs: [
+          makeRun({ outcome, counts: { imported: 2, importing: 1 } }),
+        ],
+        items: () => [
+          makeItem({ status: "importing", detail: "12 tracks" }),
+          makeItem({ label: "Landed" }),
+        ],
+      });
+      const user = userEvent.setup();
+      renderPage();
+      const run = await findRun(/^Import/);
+      expect(within(run).getByText(/albums imported/)).toHaveTextContent(
+        `2 albums imported · ${counted}`,
+      );
+      await user.click(
+        within(run).getByRole("button", {
+          name: `Show 2 imported albums, ${counted}`,
+        }),
+      );
+      const [filing, landed] = await within(run).findAllByRole("listitem");
+      expect(filing).toHaveTextContent(`Kamelot · Epica${status} · 12 tracks`);
+      // A check mark would say what the words do not.
+      const glyph = (el: Element | undefined) => el?.querySelector("svg")?.innerHTML;
+      expect(glyph(filing)).not.toBe(glyph(landed));
+      const fold = within(run).getByText(/albums imported/).closest(".grid");
+      expect(fold?.querySelector("svg")).toHaveClass(
+        outcome === "running" ? "text-success" : "text-muted-foreground",
+      );
+    },
+  );
+
+  test.each([
+    [null, "A metadata source failed during this import."],
+    ["HTTP 503", "A metadata source failed during this import. HTTP 503"],
+  ])("a no-match blamed on a source, with detail %s", async (detail, second) => {
+    serve({
+      runs: [
+        makeRun({
+          problems: [
+            makeItem({
+              result: "attention",
+              status: "no_match_source_down",
+              detail,
+            }),
+          ],
+        }),
+      ],
+    });
+    renderPage();
+    const run = await findRun(/^Import/);
+    expect(within(run).getByText("No match")).toHaveClass("text-warning");
+    const line = within(run).getByText(/^A metadata source failed/);
+    expect(line.textContent).toBe(second);
+    // The size of the second line in the app's other lists.
+    expect(line).toHaveClass("text-sm", "text-muted-foreground");
+  });
+
+  test("each stored text is isolated from the words beside it", async () => {
+    const problem = { result: "failed", status: "failed" } as const;
+    serve({
+      runs: [
+        makeRun({
+          subject: "subject",
+          outcome: "failed",
+          error: "error",
+          counts: { imported: 1 },
+          problems: [
+            makeItem({ ...problem, label: "label", detail: "detail" }),
+            makeItem({ ...problem, label: "linked", album_id: 3 }),
+            makeItem({
+              ...problem,
+              kind: "connection",
+              status: "connection_failed",
+              label: "service",
+              detail: "reason",
+            }),
+          ],
+        }),
+        makeRun({
+          kind: "connection",
+          subject: "Test",
+          problems: [
+            makeItem({
+              ...problem,
+              kind: "connection",
+              status: "connection_failed",
+              label: "Plex",
+              detail: "Unauthorized",
+            }),
+          ],
+        }),
+      ],
+      items: () => [makeItem({ label: "done", detail: "9 tracks" })],
+    });
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: /^Show 1/ }));
+    await screen.findByText("done");
+    const isolated = Array.from(
+      screen.getByRole("list", { name: "Jobs" }).querySelectorAll("bdi"),
+      (el) => el.textContent,
+    );
+    expect(isolated).toEqual([
+      "subject",
+      "error",
+      "label",
+      "detail",
+      "linked",
+      "service",
+      "reason",
+      "done",
+      "9 tracks",
+      "Test",
+      "Plex",
+      "Unauthorized",
+    ]);
   });
 
   test("an automatic job says so", async () => {
@@ -369,13 +591,13 @@ describe("the jobs", () => {
     });
     renderPage();
     const run = await findRun(
-      "Soulseek search · slskd did not answer · HTTP 502",
+      "Soulseek search · slskd request failed · HTTP 502",
     );
     expect(run).toHaveTextContent(
-      `Soulseek search · slskd did not answer · HTTP 502Today ${CLOCK}`,
+      `Soulseek search · slskd request failed · HTTP 502Today ${CLOCK}`,
     );
     expect(run.textContent).toHaveLength(
-      `Soulseek search · slskd did not answer · HTTP 502Today ${CLOCK}`.length,
+      `Soulseek search · slskd request failed · HTTP 502Today ${CLOCK}`.length,
     );
     expect(within(run).queryByRole("button")).not.toBeInTheDocument();
     expect(within(run).queryByRole("list")).not.toBeInTheDocument();
@@ -487,7 +709,7 @@ describe("the jobs", () => {
 });
 
 describe("the figures", () => {
-  test("say how much failed, waits and did not answer", async () => {
+  test("say how much failed, waits and request failed", async () => {
     serve({
       summary: {
         available: true,
@@ -511,6 +733,18 @@ describe("the figures", () => {
     expect(
       screen.getByRole("link", { name: "2 Waiting for review Now" }),
     ).toHaveAttribute("href", "/review");
+  });
+
+  test("go one under the other when a six-digit number has no room beside them", async () => {
+    serve({ summary: { ...quiet, failed_24h: 125_000 }, runs: [makeRun()] });
+    renderPage();
+    const failed = await screen.findByRole("button", { name: /^125,000 Failed/ });
+    // jsdom has no layout: this pins the one column and the width it ends at.
+    expect(failed.parentElement).toHaveClass(
+      "grid-cols-1",
+      "@min-[21rem]:grid-cols-3",
+    );
+    expect(failed.parentElement?.parentElement).toHaveClass("@container");
   });
 
   test.each([/Failed/, /Connection problems/])(
@@ -561,6 +795,96 @@ describe("the list", () => {
     // One step back leaves the page, however often the view changed.
     await act(() => router.navigate(-1));
     expect(screen.getByText("elsewhere")).toBeInTheDocument();
+  });
+
+  test("the jobs' Show more is as tall as Find music's, a job's own is small", async () => {
+    const problems = Array.from({ length: 50 }, () =>
+      makeItem({ result: "failed", status: "failed" }),
+    );
+    serve({ runs: [makeRun({ problems, problem_total: 60 }), ...many()] });
+    renderPage();
+    expect(
+      await screen.findByRole("button", { name: /^Show more jobs/ }),
+    ).toHaveAttribute("data-size", "default");
+    expect(
+      screen.getByRole("button", { name: /^Show more problems/ }),
+    ).toHaveAttribute("data-size", "sm");
+  });
+
+  test("a failed Show more keeps the jobs, the button and the address", async () => {
+    serve({ runs: many() });
+    const user = userEvent.setup();
+    const router = renderPage();
+    const more = await screen.findByRole("button", {
+      name: "Show more jobs (45 left)",
+    });
+    server.use(
+      http.get(RUNS_URL, () => new HttpResponse(null, { status: 500 }), {
+        once: true,
+      }),
+    );
+    await user.click(more);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /^Couldn’t load more\.$/,
+    );
+    expect(screen.getByText(/Job 30$/)).toBeInTheDocument();
+    expect(more).toBeInTheDocument();
+    expect(more).toHaveFocus();
+    expect(router.state.location.search).toBe("");
+
+    await user.click(more);
+    expect(await screen.findByText(/Job 60$/)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  test("a longer list that arrives after Problems only was pressed does not undo it", async () => {
+    serve({ runs: many() });
+    const user = userEvent.setup();
+    const router = renderPage();
+    const more = await screen.findByRole("button", {
+      name: "Show more jobs (45 left)",
+    });
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let answered = false;
+    server.use(
+      http.get(
+        RUNS_URL,
+        async () => {
+          await held;
+          answered = true;
+          return HttpResponse.json({ total: 0, runs: [] });
+        },
+        { once: true },
+      ),
+    );
+    await user.click(more);
+    await user.click(screen.getByRole("switch", { name: "Problems only" }));
+    expect(router.state.location.search).toBe("?problems=1");
+    release();
+    await waitFor(() => expect(answered).toBe(true));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+    expect(router.state.location.search).toBe("?problems=1");
+  });
+
+  test("Problems only hides the successes and keeps what is not listed", async () => {
+    serve({
+      runs: [
+        makeRun({
+          counts: { imported: 12, sent_to_review: 1 },
+          problems: [makeItem({ result: "attention", status: "sent_to_review" })],
+          unlisted: 5,
+        }),
+      ],
+    });
+    renderPage("/settings/activity?problems=1");
+    const run = await findRun(/^Import/);
+    expect(within(run).getByText("Sent to review")).toBeInTheDocument();
+    expect(within(run).getByText("5 more not listed")).toBeInTheDocument();
+    expect(within(run).queryByText(/albums imported/)).not.toBeInTheDocument();
+    expect(within(run).queryByRole("button")).not.toBeInTheDocument();
   });
 
   test("Problems only is sent to the server and kept in the URL", async () => {
@@ -629,6 +953,34 @@ describe("a running job", () => {
   });
 });
 
+describe("loading", () => {
+  test("the bones hold the figures' own lines and the switch's row", async () => {
+    serve({ runs: [makeRun()] });
+    renderPage();
+    const bones = Array.from(
+      document.querySelectorAll<HTMLElement>("[data-slot=skeleton]"),
+    );
+    // Same box, same text, so the same height at every width.
+    const lines = (el: Element) =>
+      Array.from(el.querySelectorAll(":scope > span:not(.sr-only)"), (line) => [
+        line.textContent,
+        line.className,
+      ]);
+    const held = bones.slice(0, 3).map(lines);
+    const switchBone = bones[3];
+    expect(switchBone).toHaveClass("h-5", "w-32");
+    expect(switchBone?.parentElement).toHaveClass("gap-3");
+
+    const failed = await screen.findByRole("button", { name: /^0 Failed/ });
+    expect(held).toEqual(Array.from(failed.parentElement!.children, lines));
+    for (const box of [...bones.slice(0, 3), ...failed.parentElement!.children]) {
+      expect(box).toHaveClass("rounded-xl", "p-2", "@sm:p-3");
+    }
+    // Quieter than the number, as the Overview's figures.
+    expect(within(failed).getByText("Failed")).toHaveClass("text-muted-foreground");
+  });
+});
+
 describe("nothing to list", () => {
   test("the empty state is one sentence", async () => {
     serve({});
@@ -643,7 +995,7 @@ describe("nothing to list", () => {
   test("no problems says so, and the switch is there to go back", async () => {
     serve({});
     renderPage("/settings/activity?problems=1");
-    expect(await screen.findByText("No problems.")).toBeInTheDocument();
+    expect(await screen.findByText("No problems")).toBeInTheDocument();
     expect(screen.getByRole("switch", { name: "Problems only" })).toBeChecked();
   });
 

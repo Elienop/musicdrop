@@ -21,6 +21,7 @@ import { elapsed, startedLabel } from "@/pages/settings/activity/activityTime";
 import {
   connectionWords,
   countText,
+  foldedLine,
   outcomeWord,
   runTitle,
   triggerWord,
@@ -45,8 +46,10 @@ const RUN_ICONS: ReadonlyMap<string, AppIcon> = new Map([
 ]);
 
 const OUTCOME_TONES: ReadonlyMap<string, string> = new Map([
-  ["running", "text-primary-light"],
   ["failed", "text-destructive"],
+  // Cut off by a restart, which nobody chose. "Stopped" is the owner's choice
+  // and "Running" is muted as in the popover, so neither has a tone.
+  ["interrupted", "text-warning"],
 ]);
 
 /** The tinted line that opens a job's entry. Its facts sit at the right when
@@ -60,7 +63,7 @@ function RunHeader({
 }: Readonly<{
   icon: AppIcon;
   iconClassName: string;
-  title: string;
+  title: ReactNode;
   rest: ReactNode;
   facts: ReactNode;
 }>) {
@@ -114,7 +117,20 @@ function RunFacts({ run }: Readonly<{ run: ActivityRun }>) {
   );
 }
 
-/** A service that did not answer something the owner did by hand. There is no
+/** Whether a job that ended has nothing under its header. "Failed" in the header
+ * is a report, so a failed one never has nothing to say. */
+function isBlank(run: ActivityRun): boolean {
+  return (
+    run.outcome !== "running" &&
+    run.outcome !== "failed" &&
+    run.error === null &&
+    run.problem_total === 0 &&
+    run.unlisted === 0 &&
+    foldedLine(run.counts) === ""
+  );
+}
+
+/** A request to a service that failed while the owner did something by hand. There is no
  * job around it, so the whole entry is its one line. */
 function ConnectionRun({
   run,
@@ -125,14 +141,16 @@ function ConnectionRun({
     <RunHeader
       icon={Disconnected}
       iconClassName="text-destructive"
-      title={run.subject}
+      title={<bdi>{run.subject}</bdi>}
       rest={
         <>
-          {`${SEGMENT_SEP}${connectionWords(problem.label, problem.status)}`}
+          {SEGMENT_SEP}
+          <bdi>{problem.label}</bdi>
+          {connectionWords(problem.status)}
           {reason !== null && (
             <>
               {SEGMENT_SEP}
-              <span className="text-muted-foreground">{reason}</span>
+              <bdi className="text-muted-foreground">{reason}</bdi>
             </>
           )}
         </>
@@ -143,8 +161,11 @@ function ConnectionRun({
 }
 
 /** One job: its header, its error if it failed as a whole, its problems open,
- * and its successes folded into one line. */
-export function RunSection({ run }: Readonly<{ run: ActivityRun }>) {
+ * and its successes folded into one line, which `problemsOnly` leaves out. */
+export function RunSection({
+  run,
+  problemsOnly,
+}: Readonly<{ run: ActivityRun; problemsOnly: boolean }>) {
   const [problem] = run.problems;
   if (run.kind === "connection" && problem !== undefined) {
     return <ConnectionRun run={run} problem={problem} />;
@@ -155,16 +176,31 @@ export function RunSection({ run }: Readonly<{ run: ActivityRun }>) {
         icon={RUN_ICONS.get(run.kind) ?? Activity}
         iconClassName="text-muted-foreground"
         title={runTitle(run.kind)}
-        rest={run.subject !== "" && `${SEGMENT_SEP}${run.subject}`}
+        rest={
+          run.subject !== "" && (
+            <>
+              {SEGMENT_SEP}
+              <bdi>{run.subject}</bdi>
+            </>
+          )
+        }
         facts={<RunFacts run={run} />}
       />
       {run.error !== null && (
         <GlyphRow icon={ErrorIcon} iconClassName="text-destructive">
-          <p className="text-destructive">{run.error}</p>
+          <p className="text-destructive">
+            <bdi>{run.error}</bdi>
+          </p>
         </GlyphRow>
       )}
       <RunProblems run={run} />
-      <RunSuccesses run={run} />
+      {!problemsOnly && <RunSuccesses run={run} />}
+      {isBlank(run) && (
+        <GlyphRow>
+          <p className="text-muted-foreground">Nothing to report</p>
+        </GlyphRow>
+      )}
+      {/* Stays with "Problems only": what is not listed can be a problem. */}
       {run.unlisted > 0 && (
         <GlyphRow>
           <p className="text-muted-foreground">

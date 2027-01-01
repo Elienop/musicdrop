@@ -11,6 +11,7 @@ import {
   type YoutubeMusicAlbum,
   type YoutubeMusicSong,
   useSendToYubal,
+  useRepeatYoutubeMusicSearch,
   useYoutubeMusicSearch,
   useYubalSettings,
 } from "@/api/useYubal";
@@ -153,6 +154,7 @@ export function FindMusicPage() {
   const needsSetup = settings.data?.configured === false;
   // Each source's search reads only while its side is on screen.
   const search = useYoutubeMusicSearch(onYoutube ? q : "");
+  const repeatYoutube = useRepeatYoutubeMusicSearch();
   const connection = useSoulseekConnection(!onYoutube);
   const soulseek = useSoulseekSearch(onYoutube ? "" : q);
   const runSoulseek = useRunSoulseekSearch();
@@ -181,7 +183,8 @@ export function FindMusicPage() {
       void search.refetch();
       return;
     }
-    if (!onYoutube) void runSoulseek(next, next === q);
+    if (onYoutube) repeatYoutube(next);
+    else void runSoulseek(next, next === q);
     if (next !== q) setSearchParams(addressOf(source, next), { replace: q === "" });
   }
 

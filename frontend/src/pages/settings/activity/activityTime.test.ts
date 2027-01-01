@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 
 import { formatTimestamp } from "@/lib/format";
+import { elapsedLabel } from "@/pages/import/importStatus";
 import {
   clockTime,
   elapsed,
@@ -36,13 +37,14 @@ test("clockTime is the browser's hour and minute, not the wire's", () => {
 
 describe("formatElapsed", () => {
   test.each([
-    [0, "1 s"], // shorter than a second still took some time
-    [48, "48 s"],
-    [60, "1 min"],
-    [192, "3 min 12 s"],
-    [3_600, "1 h"],
-    [3_900, "1 h 5 min"],
-    [90_000, "25 h"],
+    [0, "1s"], // shorter than a second still took some time
+    [48, "48s"],
+    [60, "1m"],
+    // The inner space does not break, as on the import page.
+    [192, "3m\u00a012s"],
+    [3_600, "1h"],
+    [3_900, "1h\u00a05m"],
+    [90_000, "25h"],
   ])("%i seconds reads %s", (seconds, words) => {
     expect(formatElapsed(seconds)).toBe(words);
   });
@@ -50,6 +52,12 @@ describe("formatElapsed", () => {
 
 test("elapsed is the time between two wire timestamps", () => {
   expect(elapsed("2027-01-01T14:02:00.400Z", "2027-01-01T14:05:12.600Z")).toBe(
-    "3 min 12 s",
+    "3m\u00a012s",
   );
+});
+
+test("a length reads here as it does while the import runs", () => {
+  for (const seconds of [48.9, 192.9, 3_900]) {
+    expect(formatElapsed(seconds)).toBe(elapsedLabel(seconds));
+  }
 });

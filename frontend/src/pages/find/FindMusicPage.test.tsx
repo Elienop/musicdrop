@@ -600,6 +600,31 @@ describe("FindMusicPage", () => {
     expect(screen.queryByText(/fetch/i)).not.toBeInTheDocument();
   });
 
+  test("a search that failed is sent again when it is searched for again, after another", async () => {
+    serve();
+    const sent: string[] = [];
+    server.use(
+      http.get(SEARCH, ({ request }) => {
+        sent.push(new URL(request.url).searchParams.get("q") ?? "");
+        return new HttpResponse(null, { status: 502 });
+      }),
+    );
+    const user = userEvent.setup();
+    renderPage("/find?q=linger");
+    await screen.findByRole("alert");
+    const box = screen.getByRole("searchbox", { name: "Search YouTube Music" });
+    for (const [q, count] of [
+      ["zombie", 2],
+      ["linger", 3],
+    ] as const) {
+      await user.clear(box);
+      await user.type(box, `${q}{Enter}`);
+      await waitFor(() => expect(sent).toHaveLength(count));
+      expect(await screen.findByRole("alert")).toBeInTheDocument();
+    }
+    expect(sent).toEqual(["linger", "zombie", "linger"]);
+  });
+
   // U+0085 survives JavaScript's trim, and pydantic strips it, so the route
   // answers with FastAPI's own validation array (measured 2026-12-08). Its
   // `msg` is machine copy; the page shows its own line.

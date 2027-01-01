@@ -7,7 +7,8 @@ import { useLayoutEffect, useRef } from "react";
  *
  * The rows come from the server, so they land some time after the press. By then
  * the reader may have moved on, and focus is only taken from the button itself
- * (or from the body, which is where a press leaves it in Safari).
+ * (or from the body, which is where a press leaves it in Safari). A read that
+ * fails adds no rows, and focus stays on the button.
  *
  * @param count how many rows the list shows now.
  */
@@ -29,7 +30,7 @@ export function useFocusFirstNew(count: number) {
 
   return {
     listRef,
-    /** Call in the press that asks for more rows. */
+    /** Call with the pressed button just before the longer list is shown. */
     expectMore: (button: HTMLElement) => {
       asked.current = { from: count, button };
     },

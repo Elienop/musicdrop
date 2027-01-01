@@ -1,9 +1,11 @@
+import { useMutation } from "@tanstack/react-query";
 import { type ReactNode, type Ref, useId, useState } from "react";
 import { Link } from "react-router";
 
 import {
   type ActivityItem,
   type ActivityRun,
+  useReadLonger,
   useRunItems,
 } from "@/api/useActivityHistory";
 import {
@@ -28,6 +30,7 @@ import {
   foldedLine,
   foldedName,
   lineNoun,
+  statusNote,
   statusWords,
 } from "@/pages/settings/activity/activityWords";
 import { useFocusFirstNew } from "@/pages/settings/activity/useFocusFirstNew";
@@ -42,7 +45,10 @@ const LOOKS: ReadonlyMap<string, { icon: AppIcon; tone: string }> = new Map([
   ["attention", { icon: Warning, tone: "text-warning" }],
   ["failed", { icon: ErrorIcon, tone: "text-destructive" }],
 ]);
-const UNKNOWN_LOOK = { icon: Info, tone: "text-muted-foreground" };
+/** For a result this version does not know, and for an album still being filed
+ * or never confirmed: the server lists that one with the successes, and a check
+ * mark would call it imported. */
+const PLAIN_LOOK = { icon: Info, tone: "text-muted-foreground" };
 
 /**
  * One row of a job's entry: a glyph, then the text. The job's header uses the
@@ -112,21 +118,22 @@ function ConnectionTime({ item }: Readonly<{ item: ActivityItem }>) {
 }
 
 function ConnectionLine({ item }: Readonly<{ item: ActivityItem }>) {
-  const secondary = [
-    item.detail,
-    item.hits > 1 ? `${countText(item.hits)} times` : null,
-  ].filter((part) => part !== null);
   return (
     <GlyphRow icon={Disconnected} iconClassName="text-destructive">
       <TwoEnds
         start={
           <>
-            {connectionWords(item.label, item.status)}
-            {secondary.length > 0 && (
-              <span className="text-muted-foreground">
-                {`${SEGMENT_SEP}${secondary.join(SEGMENT_SEP)}`}
-              </span>
-            )}
+            <bdi>{item.label}</bdi>
+            {connectionWords(item.status)}
+            <span className="text-muted-foreground">
+              {item.detail !== null && (
+                <>
+                  {SEGMENT_SEP}
+                  <bdi>{item.detail}</bdi>
+                </>
+              )}
+              {item.hits > 1 && `${SEGMENT_SEP}${countText(item.hits)} times`}
+            </span>
           </>
         }
         end={<ConnectionTime item={item} />}
@@ -135,23 +142,33 @@ function ConnectionLine({ item }: Readonly<{ item: ActivityItem }>) {
   );
 }
 
-/** An album still in the library is a link to it. `item_id` never is one: the
+/** A stored text, here and everywhere on this page, sits in its own `<bdi>`: a
+ * right-to-left name or an override character in it cannot reorder our words
+ * beside it.
+ *
+ * An album still in the library is a link to it. `item_id` never is one: the
  * server does not check it, and another track may have that id by now. */
 function ItemLabel({ item }: Readonly<{ item: ActivityItem }>) {
-  if (item.album_id === null) return item.label;
+  if (item.album_id === null) return <bdi>{item.label}</bdi>;
   return (
     <Link
       to={`/albums/${item.album_id}`}
       className="focus-ring rounded-sm hover:underline"
     >
-      {item.label}
+      <bdi>{item.label}</bdi>
     </Link>
   );
 }
 
-function ItemLine({ item }: Readonly<{ item: ActivityItem }>) {
-  const { icon, tone } = LOOKS.get(item.result) ?? UNKNOWN_LOOK;
+function ItemLine({
+  item,
+  running,
+}: Readonly<{ item: ActivityItem; running: boolean }>) {
+  const look =
+    item.status === "importing" ? PLAIN_LOOK : LOOKS.get(item.result);
+  const { icon, tone } = look ?? PLAIN_LOOK;
   const success = item.result === "ok";
+  const note = statusNote(item.status);
   // A success stays on one line. A problem's reason can be a whole sentence
   // with a path in it, so it gets the full width under the name.
   return (
@@ -160,13 +177,22 @@ function ItemLine({ item }: Readonly<{ item: ActivityItem }>) {
         start={<ItemLabel item={item} />}
         end={
           <span className={tone}>
-            {statusWords(item.status)}
-            {success && item.detail !== null && `${SEGMENT_SEP}${item.detail}`}
+            {statusWords(item.status, { running })}
+            {success && item.detail !== null && (
+              <>
+                {SEGMENT_SEP}
+                <bdi>{item.detail}</bdi>
+              </>
+            )}
           </span>
         }
       />
-      {!success && item.detail !== null && (
-        <p className="text-muted-foreground text-xs">{item.detail}</p>
+      {!success && (note !== null || item.detail !== null) && (
+        <p className="text-muted-foreground text-sm">
+          {note}
+          {note !== null && item.detail !== null && " "}
+          {item.detail !== null && <bdi>{item.detail}</bdi>}
+        </p>
       )}
     </GlyphRow>
   );
@@ -175,10 +201,12 @@ function ItemLine({ item }: Readonly<{ item: ActivityItem }>) {
 function ItemList({
   label,
   items,
+  running,
   ref,
 }: Readonly<{
   label: string;
   items: readonly ActivityItem[];
+  running: boolean;
   ref: Ref<HTMLUListElement>;
 }>) {
   return (
@@ -190,7 +218,7 @@ function ItemList({
           {item.kind === "connection" ? (
             <ConnectionLine item={item} />
           ) : (
-            <ItemLine item={item} />
+            <ItemLine item={item} running={running} />
           )}
         </li>
       ))}
@@ -198,32 +226,111 @@ function ItemList({
   );
 }
 
-/** "Show more (70 left)", named for what it adds. Pressed again while the rows
- * are on their way it does nothing, and it stays focusable. */
+/**
+ * "Show more (70 left)", named for what it adds.
+ *
+ * It reads the longer list first and only then calls `onRead`, so a read that
+ * fails changes nothing on screen: the rows, this button and the focus on it
+ * stay, and a line beside it says so. Pressing again is the retry. While it
+ * reads, a press does nothing and the button stays focusable.
+ *
+ * Give it another `key` when the list it belongs to becomes another view:
+ * TanStack drops `onRead` once this is unmounted, and a late answer must not
+ * bring the old view back.
+ */
 export function ShowMore({
   noun,
   left,
-  pending,
-  onPress,
+  size,
+  disabled = false,
+  read,
+  onRead,
 }: Readonly<{
   noun: string;
   left: number;
-  pending: boolean;
-  onPress: (button: HTMLElement) => void;
+  size: "default" | "sm";
+  disabled?: boolean;
+  read: () => Promise<unknown>;
+  onRead: (button: HTMLElement) => void;
 }>) {
+  const reading = useMutation({
+    mutationFn: (_button: HTMLElement) => read(),
+  });
+  const busy = disabled || reading.isPending;
   return (
-    <Button
-      variant="outline"
-      size="sm"
-      aria-label={`Show more ${noun} (${countText(left)} left)`}
-      aria-disabled={pending || undefined}
-      className="aria-disabled:opacity-50"
-      onClick={(event) => {
-        if (!pending) onPress(event.currentTarget);
-      }}
-    >
-      {`Show more (${countText(left)} left)`}
-    </Button>
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <Button
+        variant="outline"
+        size={size}
+        aria-label={`Show more ${noun} (${countText(left)} left)`}
+        aria-disabled={busy || undefined}
+        className="aria-disabled:opacity-50"
+        onClick={(event) => {
+          if (busy) return;
+          reading.mutate(event.currentTarget, {
+            onSuccess: (_, button) => onRead(button),
+          });
+        }}
+      >
+        {`Show more (${countText(left)} left)`}
+      </Button>
+      {reading.isError && (
+        <p role="alert" className="text-destructive text-sm">
+          Couldn’t load more.
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** A job's problems, always open. The first fifty come with the job; only
+ * "Show more" asks for the rest. */
+export function RunProblems({ run }: Readonly<{ run: ActivityRun }>) {
+  const [limit, setLimit] = useState(LINES);
+  const readLonger = useReadLonger();
+  const running = run.outcome === "running";
+  const longer = limit > LINES;
+  const query = useRunItems(run.id, {
+    result: "problem",
+    limit,
+    enabled: longer,
+    running,
+  });
+  const items = (longer ? query.data?.rows : undefined) ?? run.problems;
+  const { listRef, expectMore } = useFocusFirstNew(items.length);
+  const left = run.problem_total - items.length;
+  const next = items.length + LINES;
+
+  if (items.length === 0) return null;
+  return (
+    <>
+      <ItemList
+        label="Problems"
+        items={items}
+        running={running}
+        ref={listRef}
+      />
+      {left > 0 && (
+        <GlyphRow>
+          <ShowMore
+            noun="problems"
+            left={left}
+            size="sm"
+            read={() =>
+              readLonger.items(run.id, {
+                result: "problem",
+                limit: next,
+                running,
+              })
+            }
+            onRead={(button) => {
+              expectMore(button);
+              setLimit(next);
+            }}
+          />
+        </GlyphRow>
+      )}
+    </>
   );
 }
 
@@ -239,62 +346,30 @@ function LoadFailed({ onRetry }: Readonly<{ onRetry: () => void }>) {
   );
 }
 
-/** A job's problems, always open. The first fifty come with the job; only
- * "Show more" asks for the rest. */
-export function RunProblems({ run }: Readonly<{ run: ActivityRun }>) {
-  const [limit, setLimit] = useState(LINES);
-  const longer = limit > LINES;
-  const query = useRunItems(run.id, {
-    result: "problem",
-    limit,
-    enabled: longer,
-    running: run.outcome === "running",
-  });
-  const items = (longer ? query.data?.rows : undefined) ?? run.problems;
-  const { listRef, expectMore } = useFocusFirstNew(items.length);
-  const failed = longer && query.isError && query.data === undefined;
-  const left = run.problem_total - items.length;
-
-  if (items.length === 0) return null;
-  return (
-    <>
-      <ItemList label="Problems" items={items} ref={listRef} />
-      {failed && <LoadFailed onRetry={() => void query.refetch()} />}
-      {!failed && left > 0 && (
-        <GlyphRow>
-          <ShowMore
-            noun="problems"
-            left={left}
-            pending={longer && (query.isPending || query.isPlaceholderData)}
-            onPress={(button) => {
-              expectMore(button);
-              setLimit(items.length + LINES);
-            }}
-          />
-        </GlyphRow>
-      )}
-    </>
-  );
-}
-
 /** A job's successes in one quiet line, with its plain totals. "Show" reads and
  * lists them, fifty at a time. */
 export function RunSuccesses({ run }: Readonly<{ run: ActivityRun }>) {
   const [open, setOpen] = useState(false);
   const [limit, setLimit] = useState(LINES);
   const listId = useId();
+  const readLonger = useReadLonger();
+  const running = run.outcome === "running";
   const query = useRunItems(run.id, {
     result: "ok",
     limit,
     enabled: open,
-    running: run.outcome === "running",
+    running,
   });
   const items = query.data?.rows ?? [];
   const { listRef, expectMore } = useFocusFirstNew(items.length);
 
   const problems = new Set(run.problems.map((item) => item.status));
-  const line = foldedLine(run.counts, problems);
-  const name = foldedName(run.counts, problems);
+  const line = foldedLine(run.counts, problems, { running });
+  const name = foldedName(run.counts, problems, { running });
+  const unconfirmed = !running && (run.counts.importing ?? 0) > 0;
+  const look = unconfirmed
+    ? PLAIN_LOOK
+    : { icon: Success, tone: "text-success" };
   if (line === "") return null;
 
   function renderList() {
@@ -322,14 +397,26 @@ export function RunSuccesses({ run }: Readonly<{ run: ActivityRun }>) {
     const left = query.data.total - items.length;
     return (
       <>
-        <ItemList label={name} items={items} ref={listRef} />
+        <ItemList
+          label={name}
+          items={items}
+          running={running}
+          ref={listRef}
+        />
         {left > 0 && (
           <GlyphRow>
             <ShowMore
               noun={lineNoun(run.kind)}
               left={left}
-              pending={query.isPlaceholderData}
-              onPress={(button) => {
+              size="sm"
+              read={() =>
+                readLonger.items(run.id, {
+                  result: "ok",
+                  limit: limit + LINES,
+                  running,
+                })
+              }
+              onRead={(button) => {
                 expectMore(button);
                 setLimit(limit + LINES);
               }}
@@ -342,7 +429,7 @@ export function RunSuccesses({ run }: Readonly<{ run: ActivityRun }>) {
 
   return (
     <>
-      <GlyphRow icon={Success} iconClassName="text-success">
+      <GlyphRow icon={look.icon} iconClassName={look.tone}>
         <div className="text-muted-foreground flex items-start justify-between gap-3">
           <p className="min-w-0 tabular-nums">{line}</p>
           {name !== "" && (
