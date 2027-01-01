@@ -1,0 +1,586 @@
+"""The recorder every job writes its history through, which must never fail the job."""
+
+from __future__ import annotations
+
+import json
+import logging
+import threading
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from functools import partial
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.activity import masking, recorder, store
+from app.activity.recorder import (
+    NULL_RUN,
+    Recorder,
+    ResultClass,
+    RunHandle,
+    get_recorder,
+    reset_recorder,
+)
+from app.config import settings
+from app.main import app
+
+
+def _sql(statement: str, *params: object) -> list[tuple[object, ...]]:
+    """Run one statement on the recorder's own connection; the store allows no second."""
+    conn = store.open_store(Path(settings.activity_dir))
+    assert conn is not None
+    with store._LOCK:
+        return conn.execute(statement, params).fetchall()
+
+
+def _open(subject: str = "A folder") -> RunHandle:
+    return get_recorder().open_run("import", trigger="manual", subject=subject)
+
+
+def _album(run: RunHandle, key: str, status: str = "imported", result: ResultClass = "ok") -> None:
+    run.item(key, kind="album", label="Artist · Album", result=result, status=status)
+
+
+def _counts(run_id: int = 1) -> dict[str, int]:
+    ((text,),) = _sql("SELECT counts_json FROM run WHERE id = ?", run_id)
+    counts: dict[str, int] = json.loads(str(text))
+    return counts
+
+
+def _warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+def _restart() -> None:
+    """What a killed process leaves behind: the file, and no recorder or connection."""
+    reset_recorder()
+    store.close_connections()
+
+
+def test_an_open_run_is_stored_as_running() -> None:
+    get_recorder().open_run("lyrics", trigger="automatic", subject="Whole library")
+
+    assert _sql("SELECT kind, trigger, subject, finished_at, outcome, error FROM run") == [
+        ("lyrics", "automatic", "Whole library", None, None, None)
+    ]
+    ((started,),) = _sql("SELECT started_at FROM run")
+    assert isinstance(started, int)
+    age = datetime.now(UTC) - datetime.fromtimestamp(started / 1_000_000, UTC)
+    assert timedelta(0) <= age < timedelta(minutes=1)
+
+
+def test_item_upserts_on_its_key() -> None:
+    run = _open()
+    run.item("album:1", kind="folder", label="A folder", result="attention", status="parked")
+    _album(run, "album:2")
+    ((first_at,),) = _sql("SELECT at FROM item WHERE key = 'album:1'")
+
+    run.item(
+        "album:1",
+        kind="album",
+        label="Artist · Album",
+        result="failed",
+        status="did_not_land",
+        detail="No files",
+        album_id=7,
+        item_id=8,
+    )
+
+    assert _sql(
+        "SELECT key, kind, label, result, status, detail, album_id, item_id, hits"
+        " FROM item ORDER BY id"
+    ) == [
+        ("album:1", "album", "Artist · Album", "failed", "did_not_land", "No files", 7, 8, 1),
+        ("album:2", "album", "Artist · Album", "ok", "imported", None, None, None, 1),
+    ]
+    ((settled_at,),) = _sql("SELECT at FROM item WHERE key = 'album:1'")
+    assert isinstance(first_at, int)
+    assert isinstance(settled_at, int)
+    assert settled_at > first_at
+
+
+def test_the_same_key_in_two_runs_is_two_items() -> None:
+    first, second = _open(), _open()
+    _album(first, "album:1", "imported")
+    _album(second, "album:1", "no_match")
+
+    assert _sql("SELECT run_id, status FROM item ORDER BY id") == [
+        (1, "imported"),
+        (2, "no_match"),
+    ]
+
+
+def test_connection_is_one_row_counting_hits() -> None:
+    run = _open()
+    run.connection("LRCLib", "timed out")
+    ((first_at, first_last_at),) = _sql("SELECT at, last_at FROM item")
+    run.connection("LRCLib", "refused")
+    run.connection("Genius", "timed out")
+    run.connection("LRCLib", "reset")
+
+    assert _sql("SELECT key, kind, label, result, status, detail, hits FROM item ORDER BY id") == [
+        ("conn:LRCLib", "connection", "LRCLib", "failed", "connection_failed", "reset", 3),
+        ("conn:Genius", "connection", "Genius", "failed", "connection_failed", "timed out", 1),
+    ]
+    assert first_last_at == first_at
+    ((at, last_at),) = _sql("SELECT at, last_at FROM item WHERE label = 'LRCLib'")
+    assert at == first_at
+    assert isinstance(at, int)
+    assert isinstance(last_at, int)
+    assert last_at > at
+
+
+def test_counts_are_status_totals_plus_tallies() -> None:
+    run = _open()
+    other = _open()
+    _album(other, "album:9", "imported")
+    _album(run, "album:1", "no_match")
+    _album(run, "album:1", "imported")  # settled: counts once, as what it became
+    _album(run, "album:2", "imported")
+    _album(run, "album:3", "skipped")
+    run.count("skipped", 4)
+    run.count("already_imported")
+    run.count("already_imported")
+    run.close("done")
+
+    assert _counts() == {"imported": 2, "skipped": 5, "already_imported": 2}
+
+
+def test_closing_stores_how_it_ended() -> None:
+    _open().close("failed", error="beets stopped")
+
+    ((outcome, error, started, finished),) = _sql(
+        "SELECT outcome, error, started_at, finished_at FROM run"
+    )
+    assert (outcome, error) == ("failed", "beets stopped")
+    assert isinstance(started, int)
+    assert isinstance(finished, int)
+    assert finished >= started
+
+
+def test_close_twice_keeps_the_first_outcome() -> None:
+    run = _open()
+    run.close("done")
+    assert _sql("SELECT outcome, error FROM run") == [("done", None)]
+    before = _sql("SELECT * FROM run")
+
+    run.count("late")
+    run.close("failed", error="too late")
+
+    assert _sql("SELECT * FROM run") == before
+
+
+def test_a_closed_run_takes_no_more_items() -> None:
+    run = _open()
+    _album(run, "album:1")
+    run.connection("Plex", "timed out")
+    run.close("done")
+    before = _sql("SELECT * FROM item")
+
+    _album(run, "album:1", "failed", "failed")
+    _album(run, "album:2")
+    run.connection("Plex", "again")
+
+    assert _sql("SELECT * FROM item") == before
+    assert _sql("SELECT unlisted FROM run") == [(0,)]
+
+
+def test_a_run_open_at_boot_becomes_interrupted() -> None:
+    finished = _open("Finished")
+    finished.close("done")
+    open_run = _open("Cut short")
+    _album(open_run, "album:1")
+    _album(open_run, "album:2")
+    open_run.connection("MusicBrainz", "timed out")
+    _open("Cut short before anything happened")
+    _restart()
+
+    assert get_recorder().close_interrupted() == 2
+
+    assert _sql("SELECT subject, outcome FROM run ORDER BY id") == [
+        ("Finished", "done"),
+        ("Cut short", "interrupted"),
+        ("Cut short before anything happened", "interrupted"),
+    ]
+    assert _counts(2) == {"imported": 2, "connection_failed": 1}
+    # It ended when it was last heard from, not whenever the app came back.
+    assert _sql(
+        "SELECT finished_at = (SELECT max(last_at) FROM item WHERE run_id = run.id)"
+        " FROM run WHERE id = 2"
+    ) == [(1,)]
+    assert _sql("SELECT finished_at = started_at FROM run WHERE id = 3") == [(1,)]
+    assert get_recorder().close_interrupted() == 0
+
+
+def test_a_handle_closed_as_interrupted_stays_interrupted() -> None:
+    run = _open()
+    get_recorder().close_interrupted()
+
+    _album(run, "album:1")
+    run.close("done")
+
+    assert _sql("SELECT outcome, counts_json FROM run") == [("interrupted", "{}")]
+    assert _sql("SELECT * FROM item") == []
+
+
+def test_past_the_per_run_cap_new_keys_are_counted_not_stored(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert recorder.MAX_ITEMS_PER_RUN == 20_000
+    monkeypatch.setattr(recorder, "MAX_ITEMS_PER_RUN", 3)
+    run = _open()
+    run.connection("Plex", "timed out")
+    for n in range(4):
+        _album(run, f"album:{n}")
+    run.connection("LRCLib", "timed out")
+    _album(run, "album:0", "no_match")  # already listed: still updates
+    run.connection("Plex", "again")
+    _album(_open(), "album:0")  # another run has its own cap
+
+    assert _sql("SELECT key, status, hits FROM item WHERE run_id = 1 ORDER BY id") == [
+        ("conn:Plex", "connection_failed", 2),
+        ("album:0", "no_match", 1),
+        ("album:1", "imported", 1),
+    ]
+    assert _sql("SELECT unlisted FROM run ORDER BY id") == [(3,), (0,)]
+
+    run.close("done")
+    assert _counts() == {"connection_failed": 2, "no_match": 1, "imported": 3}
+
+
+def test_prune_drops_runs_older_than_90_days_whole() -> None:
+    now = datetime.now(UTC)
+    for subject in ("Old", "Old and still open", "Recent"):
+        _album(_open(subject), "album:1")
+    _sql("UPDATE run SET outcome = 'done' WHERE id != 2")
+    day = 24 * 60 * 60 * 1_000_000
+    midnight = int(now.timestamp()) * 1_000_000
+    _sql("UPDATE run SET started_at = ?", midnight - 90 * day - 1_000_000)
+    _sql("UPDATE run SET started_at = ? WHERE id = 3", midnight - 90 * day + 60_000_000)
+
+    get_recorder().prune(now=now)
+
+    assert _sql("SELECT subject FROM run") == [("Recent",)]
+    assert _sql("SELECT run_id FROM item") == [(3,)]
+
+
+def test_prune_drops_oldest_closed_runs_past_200000_items(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    assert recorder.MAX_ITEMS == 200_000
+    runs = [_open(subject) for subject in ("Open", "Third", "First", "Second")]
+    for run in runs:
+        for n in range(4):
+            _album(run, f"album:{n}")
+    for run in runs[1:]:
+        run.close("done")
+    # Oldest by start time, which is not the order of the ids.
+    ((now,),) = _sql("SELECT max(started_at) FROM run")
+    assert isinstance(now, int)
+    for age, run_id in enumerate((2, 4, 3, 1)):
+        _sql("UPDATE run SET started_at = ? WHERE id = ?", now - age, run_id)
+    monkeypatch.setattr(recorder, "MAX_ITEMS", 8)
+
+    get_recorder().prune()
+
+    assert _sql("SELECT subject FROM run ORDER BY id") == [("Open",), ("Third",)]
+    assert _sql("SELECT run_id, count(*) FROM item GROUP BY run_id") == [(1, 4), (2, 4)]
+
+
+def test_closing_a_run_prunes(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(recorder, "MAX_ITEMS", 1)
+    for subject in ("Older", "Newer"):
+        run = _open(subject)
+        _album(run, "album:1")
+        run.close("done")
+
+    assert _sql("SELECT subject FROM run") == [("Newer",)]
+
+
+def test_a_handle_whose_run_was_pruned_writes_to_no_other_run(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """SQLite hands a deleted run's id to the next one."""
+    pruned = _open("Pruned")
+    get_recorder().prune(now=datetime.now(UTC) + timedelta(days=91))
+    _open("Next")
+
+    _album(pruned, "album:1")
+    pruned.connection("Plex", "timed out")
+    pruned.close("failed")
+
+    assert _sql("SELECT subject, outcome FROM run") == [("Next", None)]
+    assert _sql("SELECT * FROM item") == []
+    assert get_recorder().available
+    assert _warnings(caplog) == []
+
+
+def test_a_lone_surrogate_and_an_ansi_escape_are_stored_as_text() -> None:
+    hostile = "Bj\udcf6rk\n\x1b[31mred"
+    stored = "Bj?rk\n\x1b[31mred"
+    run = _open(hostile)
+    run.item("album:1", kind="album", label=hostile, result="failed", status="x", detail=hostile)
+    run.connection(hostile, hostile)
+    run.count(hostile)
+    run.close("failed", error=hostile)
+
+    assert _sql("SELECT subject, error FROM run") == [(stored, stored)]
+    assert _sql("SELECT label, detail FROM item") == [(stored, stored), (stored, stored)]
+    assert get_recorder().available
+
+
+def test_two_folders_sqlite_cannot_spell_stay_two_items() -> None:
+    """A key carries a folder's name, and both bytes would become the same ``?``."""
+    run = _open()
+    _album(run, "folder:/music/Bj\udcf6rk")
+    _album(run, "folder:/music/Bj\udcf7rk")
+
+    assert _sql("SELECT count(*) FROM item") == [(2,)]
+
+
+def test_long_text_is_cut_to_500_characters() -> None:
+    run = _open("s" * 501)
+    run.item("k" * 600, kind="album", label="l" * 501, result="ok", status="x", detail="d" * 501)
+    run.item("k" * 601, kind="album", label="other", result="ok", status="x")
+    run.close("failed", error="e" * 501)
+
+    assert _sql("SELECT subject, error FROM run") == [("s" * 500, "e" * 500)]
+    # The key is whole: two long paths often share their first 500 characters.
+    assert _sql("SELECT label, detail FROM item") == [("l" * 500, "d" * 500), ("other", None)]
+
+
+def test_a_noted_token_never_reaches_the_file() -> None:
+    token = "fake-plex-token"
+    masking.note(token)
+    url = f"GET http://plex/photo?X-Plex-Token={token} failed"
+    run = _open(f"subject {url}")
+    run.item(
+        f"track:{url}",
+        kind="track",
+        label=f"label {url}",
+        result="failed",
+        status=f"status {token}",
+        # The cut lands inside the token: cut first, half of it would be stored.
+        detail="x" * 490 + token,
+    )
+    run.connection(f"service {token}", f"detail {url}")
+    run.count(f"tally {token}")
+    run.close("failed", error=f"error {url}")
+    _restart()
+
+    folder = Path(settings.activity_dir)
+    files = [folder / store.DB_NAME, folder / f"{store.DB_NAME}-wal"]
+    content = b"".join(f.read_bytes() for f in files if f.exists())
+    assert b"X-Plex-Token=***" in content  # the control: the rows are in these bytes
+    assert token[:10].encode() not in content
+
+
+@pytest.mark.parametrize(
+    "write",
+    [
+        lambda run: _album(run, "album:2"),
+        lambda run: run.connection("Plex", "timed out"),
+        lambda run: run.close("done"),
+        lambda _run: _open(),
+        lambda _run: get_recorder().close_interrupted(),
+        lambda _run: get_recorder().prune(),
+    ],
+    ids=["item", "connection", "close", "open_run", "close_interrupted", "prune"],
+)
+def test_a_failing_write_never_raises(
+    write: Callable[[RunHandle], object], caplog: pytest.LogCaptureFixture
+) -> None:
+    """Each public method as the one that meets the failure first."""
+    run, other = _open(), _open()
+    _album(run, "album:1")
+    assert get_recorder().available
+    store.close_connections()
+
+    write(run)
+
+    (warning,) = _warnings(caplog)
+    assert repr(settings.activity_dir) in warning
+    assert not get_recorder().available
+    for handle in (run, other):
+        _album(handle, "album:3")
+        handle.connection("Plex", "timed out")
+        handle.count("skipped")
+        handle.close("done")
+    assert _open() is NULL_RUN
+    assert get_recorder().close_interrupted() == 0
+    get_recorder().prune()
+    assert len(_warnings(caplog)) == 1
+
+
+def test_a_disk_that_fills_mid_run_keeps_what_was_written(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    run = _open()
+    ((pages,),) = _sql("PRAGMA page_count")
+    _sql(f"PRAGMA max_page_count = {pages}")
+
+    for n in range(200):
+        _album(run, f"album:{n}")
+    run.close("done")
+
+    (warning,) = _warnings(caplog)
+    assert "disk is full" in warning
+    assert not get_recorder().available
+    ((kept,),) = _sql("SELECT count(*) FROM item")
+    assert isinstance(kept, int)
+    assert 0 < kept < 200
+
+
+def test_an_id_too_large_for_sqlite_does_not_raise(caplog: pytest.LogCaptureFixture) -> None:
+    """The binding raises ``OverflowError`` here, which is no ``sqlite3.Error``."""
+    run = _open()
+    run.item("album:1", kind="album", label="A", result="ok", status="x", album_id=2**63)
+
+    assert len(_warnings(caplog)) == 1
+
+
+def test_two_threads_failing_at_once_warn_once(caplog: pytest.LogCaptureFixture) -> None:
+    runs = [_open(), _open()]
+    start = threading.Barrier(2)
+    store.close_connections()
+
+    def record(run: RunHandle) -> None:
+        start.wait()
+        for n in range(50):
+            _album(run, f"album:{n}")
+
+    _in_threads([partial(record, run) for run in runs])
+
+    assert len(_warnings(caplog)) == 1
+
+
+def test_two_threads_recording_lose_nothing() -> None:
+    runs = [_open(), _open()]
+    shared = _open()
+    start = threading.Barrier(2)
+
+    def record(run: RunHandle) -> None:
+        start.wait()
+        for n in range(500):
+            _album(run, f"album:{n}")
+            shared.connection("LRCLib", "timed out")
+            shared.count("skipped")
+        run.close("done")
+
+    _in_threads([partial(record, run) for run in runs])
+    shared.close("done")
+
+    assert get_recorder().available
+    assert _sql("SELECT run_id, count(*) FROM item GROUP BY run_id") == [(1, 500), (2, 500), (3, 1)]
+    assert _sql("SELECT hits FROM item WHERE run_id = 3") == [(1000,)]
+    assert _counts(1) == _counts(2) == {"imported": 500}
+    assert _counts(3) == {"connection_failed": 1, "skipped": 1000}
+
+
+def _in_threads(jobs: list[Callable[[], None]]) -> None:
+    errors: list[BaseException] = []
+
+    def run(job: Callable[[], None]) -> None:
+        try:
+            job()
+        except BaseException as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=run, args=(job,)) for job in jobs]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=60)
+    assert not any(thread.is_alive() for thread in threads)
+    assert errors == []
+
+
+def test_an_unavailable_store_hands_out_null_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    not_a_dir = tmp_path / "activity"
+    not_a_dir.write_bytes(b"")
+    monkeypatch.setattr(settings, "activity_dir", str(not_a_dir))
+
+    assert not get_recorder().available
+    runs = [_open(), _open()]
+
+    assert runs == [NULL_RUN, NULL_RUN]
+    assert get_recorder().close_interrupted() == 0
+    get_recorder().prune()
+    assert len(_warnings(caplog)) == 1
+
+
+def test_the_null_run_does_nothing() -> None:
+    _album(NULL_RUN, "album:1")
+    NULL_RUN.connection("Plex", "timed out")
+    NULL_RUN.count("skipped")
+    NULL_RUN.close("done")
+
+    assert not Path(settings.activity_dir).exists()
+
+
+def test_the_recorder_is_shared_until_reset() -> None:
+    first = get_recorder()
+    assert isinstance(first, Recorder)
+    assert get_recorder() is first
+
+    reset_recorder()
+
+    assert get_recorder() is not first
+    assert not first.available
+
+
+def test_a_handle_outliving_its_recorder_is_silent(caplog: pytest.LogCaptureFixture) -> None:
+    """A beets import thread cannot be joined, so one can still record at shutdown."""
+    run = _open()
+    _restart()
+
+    _album(run, "album:1")
+    run.close("done")
+
+    assert _warnings(caplog) == []
+    assert _sql("SELECT outcome FROM run") == [(None,)]
+    assert _sql("SELECT * FROM item") == []
+
+
+@pytest.fixture
+def bootable(tmp_path: Path, beets_dir_in_tmp: Path) -> None:
+    (tmp_path / "music").mkdir()
+    beets_dir_in_tmp.mkdir()
+    (beets_dir_in_tmp / "config.yaml").write_text(
+        f"directory: {tmp_path / 'music'}\nlibrary: library.db\nplugins: []\n", encoding="utf-8"
+    )
+
+
+@pytest.mark.usefixtures("bootable")
+def test_boot_closes_interrupted_runs_then_prunes() -> None:
+    _open("Old")
+    _sql("UPDATE run SET started_at = 1")
+    _open("Cut short")
+    _restart()
+
+    with TestClient(app):
+        assert _sql("SELECT subject, outcome FROM run") == [("Cut short", "interrupted")]
+        served = get_recorder()
+        assert served.available
+
+    # Shutdown released the file, so the next start can take it.
+    assert not served.available
+    assert store._CONNECTIONS == {}
+
+
+@pytest.mark.usefixtures("bootable")
+def test_an_unusable_store_does_not_refuse_boot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    not_a_dir = tmp_path / "activity"
+    not_a_dir.write_bytes(b"")
+    monkeypatch.setattr(settings, "activity_dir", str(not_a_dir))
+
+    with TestClient(app) as client:
+        assert client.get("/api/health").status_code == 200
+        assert not get_recorder().available
+
+    assert len([w for w in _warnings(caplog) if "MUSICDROP_ACTIVITY_DIR" in w]) == 1

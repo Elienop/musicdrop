@@ -544,6 +544,21 @@ def activity_store_in_tmp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> It
 
 
 @pytest.fixture(autouse=True)
+def reset_recorder(activity_store_in_tmp: None) -> Iterator[None]:
+    """Drop the process-wide activity recorder around every test.
+
+    It is built on first use and keeps that test's activity folder. Dropped
+    before ``activity_store_in_tmp`` closes the file: a job thread a test left
+    running would otherwise log a failed write into the next one.
+    """
+    from app.activity import recorder
+
+    recorder.reset_recorder()
+    yield
+    recorder.reset_recorder()
+
+
+@pytest.fixture(autouse=True)
 def reset_masking() -> Iterator[None]:
     """Forget the credentials the masker learned around every test.
 

@@ -13,6 +13,8 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app import library_busy
 from app.activity import masking
+from app.activity.recorder import get_recorder, reset_recorder
+from app.activity.store import close_connections
 from app.api.acquisition import router as acquisition_router
 from app.api.albums import router as albums_router
 from app.api.artists import router as artists_router
@@ -282,6 +284,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         close_library(handle.lib)
         raise
 
+    # Before any job can start, so every run still open belongs to the process
+    # before this one. Neither call raises: the app runs without a history.
+    recorder = get_recorder()
+    recorder.close_interrupted()
+    recorder.prune()
+
     app.state.beets_library = handle
 
     # Settings + the swap lock back the Apply endpoint (Task 8). The lock
@@ -507,6 +515,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # a no-op, so the pre-Apply case is unchanged.
         live: LibraryHandle = app.state.beets_library
         close_library(live.lib)
+        # After the import drain above, so an import that finished in it is
+        # recorded. Reset first: a worker still running must find no recorder
+        # rather than a closed file, which it would report as a failed write.
+        reset_recorder()
+        close_connections()
         # Remove the broker before the event loop is torn down so that any
         # subsequent test that skips the lifespan (and therefore has no broker)
         # does not find a stale EventBroker whose loop is already closed.
