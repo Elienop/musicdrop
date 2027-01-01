@@ -518,6 +518,31 @@ def close_bank_connections() -> Iterator[None]:
     close_connections()
 
 
+@pytest.fixture(autouse=True)
+def activity_store_in_tmp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Keep the activity store out of the dev checkout, and close it after each test.
+
+    Autouse, unlike ``inbox_bank_dir``: every job writes history, and the
+    suite's ``beets_dir`` is the cwd-relative default, so an unpinned test would
+    write ``backend/data/beets/activity/activity.db``.
+
+    A SIBLING of ``tmp_path``, because many tests use ``tmp_path`` itself as the
+    music library or the Trash, where a store inside it is a finding. Nothing is
+    created there until a test opens the store.
+
+    The env var too: a ``Settings()`` a test builds, or a server it starts as a
+    subprocess, reads that and not the patched singleton.
+    """
+    from app.activity.store import close_connections
+
+    close_connections()
+    activity_dir = str(tmp_path.with_name(f"{tmp_path.name}-activity"))
+    monkeypatch.setattr(settings, "activity_dir", activity_dir)
+    monkeypatch.setenv("MUSICDROP_ACTIVITY_DIR", activity_dir)
+    yield
+    close_connections()
+
+
 @pytest.fixture
 def inbox_bank_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Point the bank the inbox routes ask at this test's own tmp dir.

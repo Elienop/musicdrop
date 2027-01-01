@@ -145,6 +145,12 @@ class Settings(BaseSettings):
     # playlists_dir. (env MUSICDROP_BANK_DIR)
     bank_dir: str = ""
 
+    # The activity history (app/activity/): one SQLite file recording what each
+    # job did. Empty string = default to <beets_dir>/activity, resolved like
+    # bank_dir. An unusable folder costs the history, never the boot.
+    # (env MUSICDROP_ACTIVITY_DIR)
+    activity_dir: str = ""
+
     # Plex sync (app/plex/). Empty plex_settings_dir = <beets_dir>/plex.
     # base URL + admin token + the music-library path AS PLEX SEES IT (for the
     # Docker mount difference) + the Plex music-section TITLE (empty works only
@@ -231,6 +237,9 @@ class AppStore(NamedTuple):
 
 
 BANK_STORE: Final = AppStore("bank_dir", "bank", "the import bank", "MUSICDROP_BANK_DIR")
+ACTIVITY_STORE: Final = AppStore(
+    "activity_dir", "activity", "the activity history", "MUSICDROP_ACTIVITY_DIR"
+)
 PLEX_STORE: Final = AppStore(
     "plex_settings_dir", "plex", "the Plex settings store", "MUSICDROP_PLEX_SETTINGS_DIR"
 )
@@ -256,6 +265,7 @@ EXPORT_STORE: Final = AppStore(
 #: The stores that default under the beets data dir.
 APP_STORES: Final = (
     BANK_STORE,
+    ACTIVITY_STORE,
     PLEX_STORE,
     SLSKD_STORE,
     YUBAL_STORE,

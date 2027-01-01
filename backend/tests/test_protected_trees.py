@@ -102,6 +102,7 @@ def test_every_directory_the_rule_is_about_joins_the_set(tmp_path: Path) -> None
             "the beets database's folder",
             "the playlist exports",
             "the import bank",
+            "the activity history",
             "the Plex settings store",
             "the slskd settings store",
             "the yubal settings store",
@@ -117,6 +118,7 @@ def test_every_directory_the_rule_is_about_joins_the_set(tmp_path: Path) -> None
         settings=Settings(
             playlists_export_dir=str(dirs["the playlist exports"]),
             bank_dir=str(dirs["the import bank"]),
+            activity_dir=str(dirs["the activity history"]),
             plex_settings_dir=str(dirs["the Plex settings store"]),
             slskd_settings_dir=str(dirs["the slskd settings store"]),
             yubal_settings_dir=str(dirs["the yubal settings store"]),
