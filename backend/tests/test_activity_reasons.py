@@ -9,7 +9,7 @@ import httpx
 import pytest
 import requests
 
-from app.activity.reasons import failure_reason
+from app.activity.reasons import failure_reason, wrapped_reason
 
 _URL = "http://someuser:fakepass@host/x?key=fake-token"
 
@@ -43,3 +43,26 @@ def _requests_status(code: int) -> requests.HTTPError:
 )
 def test_a_reason_is_the_status_or_else_the_class(exc: Exception, reason: str) -> None:
     assert failure_reason(exc) == reason
+
+
+@pytest.mark.parametrize(
+    ("text", "cause", "reason"),
+    [
+        ("fanart.tv error: {}", _httpx_status(401), "fanart.tv error: HTTP 401"),
+        (
+            "fanart.tv request failed: {}",
+            httpx.ReadTimeout(""),
+            "fanart.tv request failed: ReadTimeout",
+        ),
+        # Not quoted at the end: nothing of it can be told apart from our own words.
+        ("{} while asking fanart.tv", httpx.ConnectTimeout(_URL), "ConnectTimeout"),
+    ],
+    ids=["status", "empty-text", "quoted-elsewhere"],
+)
+def test_a_wrapped_failure_keeps_our_words_and_drops_the_clients(
+    text: str, cause: Exception, reason: str
+) -> None:
+    wrapped = RuntimeError(text.format(cause))
+
+    assert wrapped_reason(wrapped, cause) == reason
+    assert "fakepass" not in wrapped_reason(wrapped, cause)

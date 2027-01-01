@@ -517,8 +517,8 @@ def _source_error(text: str, cause: Exception) -> TransientSourceError:
 @pytest.mark.parametrize(
     ("cause", "reason"),
     [
-        (_refused(), "HTTP 401"),
-        (httpx.ConnectTimeout(f"timed out: {_SECRET_URL}"), "ConnectTimeout"),
+        (_refused(), "fanart.tv error: HTTP 401"),
+        (httpx.ConnectTimeout(f"timed out: {_SECRET_URL}"), "fanart.tv error: ConnectTimeout"),
         # Not a client's text: this one is ours and says what happened.
         (ValueError("not a public address"), "fanart.tv error: not a public address"),
     ],

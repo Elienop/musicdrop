@@ -425,8 +425,11 @@ async def test_limiter_slot_shares_the_bucket_the_resolve_chain_uses(
 @pytest.mark.parametrize(
     ("answer", "reason"),
     [
-        ({"return_value": httpx.Response(503)}, "HTTP 503"),
-        ({"side_effect": httpx.ConnectTimeout("timed out")}, "ConnectTimeout"),
+        ({"return_value": httpx.Response(503)}, "Deezer search failed: HTTP 503"),
+        (
+            {"side_effect": httpx.ConnectTimeout("timed out")},
+            "Deezer search failed: ConnectTimeout",
+        ),
         ({"return_value": httpx.Response(200, json=[])}, "Deezer search payload was not an object"),
     ],
     ids=["status", "no-answer", "our-own-words"],

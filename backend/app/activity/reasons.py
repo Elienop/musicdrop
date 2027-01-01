@@ -16,3 +16,15 @@ def failure_reason(exc: BaseException) -> str:
     # truth test: a ``requests`` response of 400 and up is falsy.
     status = getattr(getattr(exc, "response", None), "status_code", None)
     return type(exc).__name__ if status is None else f"HTTP {status}"
+
+
+def wrapped_reason(exc: BaseException, cause: BaseException) -> str:
+    """``exc``'s own words, with the text of the failed request it wraps swapped for its reason.
+
+    A source raises "fanart.tv error: <the client's text>" from the client's error.
+    The words in front are ours and say which service it was.
+    """
+    text, quoted = str(exc), str(cause)
+    if quoted and not text.endswith(quoted):
+        return failure_reason(cause)
+    return text.removesuffix(quoted) + failure_reason(cause)
