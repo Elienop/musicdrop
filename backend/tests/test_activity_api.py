@@ -241,6 +241,7 @@ def test_problems_only_hides_clean_runs(client: TestClient) -> None:
         ("failed item", "failed", "done"),
         ("stopped clean", "ok", "stopped"),
         ("failed as a whole", "ok", "failed"),
+        ("cut off by a restart", "ok", "interrupted"),
     ]
     for subject, result, outcome in ended:
         run = _open(subject)
@@ -252,12 +253,18 @@ def test_problems_only_hides_clean_runs(client: TestClient) -> None:
 
     page = _get(client, _RUNS, problems_only="true")
 
-    assert _subjects(page) == ["connection", "failed as a whole", "failed item", "needs attention"]
-    assert page["total"] == 4
-    assert _subjects(_get(client, _RUNS, problems_only="true", limit=1, offset=1)) == [
-        "failed as a whole"
+    assert _subjects(page) == [
+        "connection",
+        "cut off by a restart",
+        "failed as a whole",
+        "failed item",
+        "needs attention",
     ]
-    assert _get(client, _RUNS)["total"] == 7
+    assert page["total"] == 5
+    assert _subjects(_get(client, _RUNS, problems_only="true", limit=1, offset=1)) == [
+        "cut off by a restart"
+    ]
+    assert _get(client, _RUNS)["total"] == 8
 
 
 def test_an_open_run_reads_running(client: TestClient) -> None:
