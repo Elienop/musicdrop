@@ -239,6 +239,20 @@ def test_a_link_in_the_build_to_a_file_outside_it_is_never_served(
     assert 'id="root"' in resp.text
 
 
+@pytest.mark.parametrize("after", ["%00", "..%2Fdist/favicon.svg"])
+def test_an_answer_never_tells_whether_a_path_outside_the_build_exists(
+    tmp_path: Path, after: str
+) -> None:
+    """By what follows the path: a NUL, and a step back into the build."""
+    (tmp_path / "there").write_text("outside")
+    client = TestClient(_app(tmp_path))
+
+    there = client.get(f"/%2F{tmp_path}/there/{after}")
+    missing = client.get(f"/%2F{tmp_path}/other/{after}")
+
+    assert (there.status_code, there.content) == (missing.status_code, missing.content)
+
+
 @pytest.mark.parametrize("address", ["/loop", "/loop/artists", "/%2F{folder}/loop"])
 def test_an_address_that_meets_a_symlink_loop_opens_the_page(
     tmp_path: Path, caplog: pytest.LogCaptureFixture, address: str

@@ -82,24 +82,24 @@ def mount_static(app: FastAPI, static_dir: str) -> None:
         if path == "api" or path.startswith("api/"):
             raise HTTPException(status_code=404)
         try:
-            # ``strict=True``: anything that is not on the disk fails here, a symlink
-            # loop included. Without it Python 3.12 leaves what follows a loop
-            # unresolved, and a ``..`` after the loop reaches a link that points
-            # outside the build. Not ``Path.resolve``: in 3.12 that raises
-            # ``RuntimeError`` for a loop.
-            candidate = Path(os.path.realpath(root / path, strict=True))
-            # Starlette's own containment check (``StaticFiles.lookup_path``).
+            # Starlette's own lookup, in its order (``StaticFiles.get_path`` and
+            # ``lookup_path``): tidy the address as text, resolve it, check it is
+            # inside the build.
+            # ``normpath`` first: Python 3.12's ``realpath`` leaves what follows a
+            # symlink loop unresolved, so a ``..`` after a loop would reach a link
+            # that points outside the build.
+            # Not ``Path.resolve``: in 3.12 that raises ``RuntimeError`` for a loop.
+            # Not ``strict=True``: it stops at the first missing part, and the answer
+            # then tells whether a path outside the build exists.
+            candidate = Path(os.path.realpath(os.path.normpath(root / path)))
             # ``is_relative_to`` builds every parent of the path, which is
             # quadratic in the number of parts: seconds of processor time for one
             # long address.
             in_build = os.path.commonpath([candidate, root]) == str(root)
             is_build_file = in_build and candidate.is_file()
-        except OSError:
-            # Not on the disk, which is every page address; also a loop, a name too
-            # long to look up, a folder that may not be read. The page.
-            is_build_file = False
-        except ValueError:
-            # An embedded NUL: a 404, never a 500.
+        except (ValueError, OSError):
+            # Malformed path (embedded NUL, a name too long to look up, etc.) — a
+            # 404, never a 500.
             raise HTTPException(status_code=404) from None
         # Root-level build files (favicon.svg, robots.txt…) are served as
         # themselves; realpath containment rejects ../ traversal. index.html
