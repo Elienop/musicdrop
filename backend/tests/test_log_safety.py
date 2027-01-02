@@ -132,7 +132,7 @@ def test_an_access_record_keeps_its_five_arguments() -> None:
     status = 200
     record = a_record(
         '%s - "%s %s HTTP/%s" %d',
-        "1.2.3.4:5",
+        "1.2.3.4\x9b2K:5",  # as a forwarded-for header can put there
         "GET",
         f"/a?k={SECRET}",
         "1.1",
@@ -142,13 +142,13 @@ def test_an_access_record_keeps_its_five_arguments() -> None:
 
     safe = safe_record(record)
 
-    assert safe.args == ("1.2.3.4:5", "GET", "/a?k=***", "1.1", 200)
+    assert safe.args == ("1.2.3.4\\x9b2K:5", "GET", "/a?k=***", "1.1", 200)
     assert isinstance(safe.args, tuple)
     assert safe.args[4] is status
     line = AccessFormatter(
         '%(client_addr)s - "%(request_line)s" %(status_code)s', use_colors=False
     ).format(safe)
-    assert line == '1.2.3.4:5 - "GET /a?k=*** HTTP/1.1" 200 OK'
+    assert line == '1.2.3.4\\x9b2K:5 - "GET /a?k=*** HTTP/1.1" 200 OK'
 
 
 def test_the_colour_copy_is_dropped() -> None:
@@ -162,7 +162,7 @@ def test_the_colour_copy_is_dropped() -> None:
 
 
 def test_the_copy_keeps_no_raw_text_in_any_field() -> None:
-    """A formatter that writes every field of the record, as a JSON one does, prints no more."""
+    """Of the fields ``logging`` fills itself. One a caller adds with ``extra=`` is copied."""
     masking.note(SECRET)
     record = a_record("token %s", SECRET)
     attach_failure(record)

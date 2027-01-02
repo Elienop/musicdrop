@@ -316,7 +316,8 @@ def _tell_the_masker_beets_credentials() -> None:
     except Exception as exc:
         # The type only: the error can quote the value it failed on.
         logger.warning(
-            "masking: could not read the beets config before its plugins load (%s)",
+            "masking: could not read the beets config before its plugins load (%s),"
+            " so the keys in it are not blanked in the log",
             type(exc).__name__,
         )
 

@@ -452,7 +452,8 @@ def test_keys_that_cannot_be_read_do_not_stop_beets(
     close_library(setup.open_beets(setup.read_beets_config(str(beets_dir_in_tmp))).lib)
 
     assert [r.getMessage() for r in caplog.records if r.name == "app.beets.setup"] == [
-        f"masking: could not read the beets config before its plugins load ({error})"
+        f"masking: could not read the beets config before its plugins load ({error}),"
+        " so the keys in it are not blanked in the log"
     ]
 
 

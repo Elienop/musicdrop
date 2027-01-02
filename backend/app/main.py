@@ -272,7 +272,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         )
         raise
 
-    # The first moment beets' config, one of the sources, can be read.
+    # Every source. Opening beets has already told the masker beets' own credentials.
     masking.refresh()
 
     # Before ANYTHING is attached or started: refuse to come up on a refused

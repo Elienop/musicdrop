@@ -75,13 +75,16 @@ def safe_record(record: logging.LogRecord) -> logging.LogRecord:
 
 
 def protect_container_output() -> None:
-    """Put :func:`safe_record` on every handler that prints to the container output.
+    """Put :func:`safe_record` on the handlers that print to the container output.
 
     Those are uvicorn's two, which ``app`` shares, and ``logging.lastResort``, which
     beets' lines and every logger without a handler print through. On the handlers,
     because a logger's filter misses what its child loggers log.
 
-    Never on root's: a reader there, such as pytest's caplog, gets the original.
+    Never on root's: a reader there, such as pytest's caplog, gets the original. So
+    a handler put anywhere else prints unmasked: one from a ``--log-config``, or the
+    one Python adds to root when a plugin calls ``logging.warning`` or
+    ``logging.basicConfig`` on the module itself.
     Never undone: uvicorn logs a failed shutdown after the app has stopped.
     """
     handlers = [h for name in _PRINTING_LOGGERS for h in logging.getLogger(name).handlers]
