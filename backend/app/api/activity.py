@@ -1,8 +1,9 @@
-"""What the Settings -> Activity page reads: the history the jobs wrote.
+"""What the Settings -> Activity page reads: the history the jobs wrote, and the log.
 
-Every route answers 200 when the history cannot be read, with nothing in it; the
-summary's ``available`` says so. The reads run in the threadpool: they wait for
-the store's lock, which a job takes for each line it writes.
+Every route answers 200 when what it reads cannot be read, with nothing in it; the
+summary's ``available`` says so for the history, and the log page has its own. The
+reads run in the threadpool: they wait for the store's lock, which a job takes for
+each line it writes, or for the log's, which everything that logs takes.
 """
 
 from __future__ import annotations
@@ -15,6 +16,8 @@ from typing import Annotated, Final, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.concurrency import run_in_threadpool
 
+from app.activity.log_file import LINE_ID, log_file
+from app.activity.log_reads import read_log
 from app.activity.reads import ItemRow
 from app.activity.recorder import get_recorder
 from app.api.albums import get_library
@@ -24,6 +27,8 @@ from app.beets.library import LibraryHandle, albums_added_at
 from app.models.activity import (
     ActivityItem,
     ActivityItemPage,
+    ActivityLogLine,
+    ActivityLogPage,
     ActivityRun,
     ActivityRunPage,
     ActivitySummary,
@@ -80,6 +85,18 @@ async def activity_run_items(
     return page
 
 
+@router.get("/activity/log")
+async def activity_log(
+    before: Annotated[
+        str | None,
+        Query(pattern=f"^{LINE_ID}$", description="The `older` of the last page read."),
+    ] = None,
+    limit: _Limit = 50,
+    problems_only: bool = False,
+) -> ActivityLogPage:
+    return await run_in_threadpool(_log, before=before, limit=limit, problems_only=problems_only)
+
+
 def _summary() -> ActivitySummary:
     figures = get_recorder().read_figures(since=datetime.now(UTC) - _RECENT)
     return ActivitySummary(
@@ -118,6 +135,27 @@ def _items(
         return None
     added = _added(handle, page.items)
     return ActivityItemPage(total=page.total, items=[_item(item, added) for item in page.items])
+
+
+def _log(*, before: str | None, limit: int, problems_only: bool) -> ActivityLogPage:
+    handler = log_file()
+    if handler is None:
+        return ActivityLogPage(available=False, write_failed=False, lines=[], older=None)
+    try:
+        page = read_log(handler, before=before, limit=limit, problems_only=problems_only)
+    except OSError as exc:
+        logger.warning("Activity: the log could not be read (%r)", exc)
+        return ActivityLogPage(
+            available=False, write_failed=handler.write_failed, lines=[], older=None
+        )
+    return ActivityLogPage(
+        available=True,
+        write_failed=handler.write_failed,
+        lines=[
+            ActivityLogLine.model_validate({**row._asdict(), "at": row.id}) for row in page.rows
+        ],
+        older=page.older,
+    )
 
 
 def _added(handle: LibraryHandle, items: Iterable[ItemRow]) -> dict[int, float]:

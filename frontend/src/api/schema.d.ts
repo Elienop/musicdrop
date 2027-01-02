@@ -2386,6 +2386,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/activity/log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Activity Log */
+        get: operations["activity_log_api_activity_log_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2507,6 +2524,50 @@ export interface components {
             total: number;
             /** Items */
             items: components["schemas"]["ActivityItem"][];
+        };
+        /**
+         * ActivityLogLine
+         * @description One record of the log. ``text`` can hold several lines, as a traceback does.
+         *
+         *     ``at`` is when it was written. ``id`` is the same moment to the nanosecond, and
+         *     no two records share one.
+         */
+        ActivityLogLine: {
+            /** Id */
+            id: string;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /**
+             * Level
+             * @enum {string}
+             */
+            level: "INFO" | "WARNING" | "ERROR" | "CRITICAL";
+            /** Logger */
+            logger: string;
+            /** Text */
+            text: string;
+        };
+        /**
+         * ActivityLogPage
+         * @description One page of the log, newest first.
+         *
+         *     ``older`` is the ``before`` that asks for the next page, null on the last one.
+         *     ``available`` is false when no log is kept or it cannot be read.
+         *     ``write_failed`` is true when a line could not be written since MusicDrop
+         *     started, so the log is missing some.
+         */
+        ActivityLogPage: {
+            /** Available */
+            available: boolean;
+            /** Write Failed */
+            write_failed: boolean;
+            /** Lines */
+            lines: components["schemas"]["ActivityLogLine"][];
+            /** Older */
+            older: string | null;
         };
         /**
          * ActivityRun
@@ -15801,6 +15862,58 @@ export interface operations {
             };
             /** @description The history holds no such run. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    activity_log_api_activity_log_get: {
+        parameters: {
+            query?: {
+                /** @description The `older` of the last page read. */
+                before?: string | null;
+                limit?: number;
+                problems_only?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivityLogPage"];
+                };
+            };
+            /** @description Rejected by the host guard before the route ran: the Host header (or X-Forwarded-Host, when present) is not an allowed name (DNS-rebinding allowlist; bare IP literals, localhost, and MUSICDROP_ALLOWED_HOSTS pass). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorDetail"];
+                };
+            };
+            /** @description Rejected by the session gate before the route ran: no valid MusicDrop session cookie was presented (missing, tampered with, or expired). Sign in at POST /api/auth/login. */
+            401: {
                 headers: {
                     [name: string]: unknown;
                 };
