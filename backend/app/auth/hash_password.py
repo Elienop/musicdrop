@@ -3,7 +3,8 @@
     cd backend && uv run python -m app.auth.hash_password
 
 Prompts twice (hidden), prints the ``scrypt$...`` string to stdout, and exits
-non-zero on a mismatch, or on a password that is empty or only whitespace.
+non-zero on a mismatch, or on a password that is empty, only whitespace or not
+valid UTF-8.
 
 This is the OVERRIDE path, not the normal one: a server with no password shows a
 setup form on its own sign-in screen, which writes the hash to
@@ -44,23 +45,33 @@ from app.auth.passwords import hash_password
 _PROMPT = "Password: "
 _CONFIRM_PROMPT = "Confirm password: "
 _BLANK_REFUSAL = "refusing to hash a password that is empty or only whitespace"
+#: The sentence of the two writing routes (``app/api/auth.py``), copied so that this
+#: program does not load the web app.
+_UNENCODABLE_REFUSAL = "That password cannot be saved. Choose another."
 
 
 def main() -> int:
-    password = getpass(_PROMPT)
-    # ``.strip()``, so this refuses exactly what the two writing routes refuse
-    # (``app/api/auth.py::_reject_a_blank_password``). A whitespace-only password
-    # is the same mistake with a stray keystroke, and hashing one here produces a
-    # working credential nobody could retype on purpose. ``app/models/auth.py``
-    # and README both tell the operator the rules are the same; this is the line
-    # that makes that true.
-    if not password.strip():
-        print(_BLANK_REFUSAL, file=sys.stderr)
+    try:
+        password = getpass(_PROMPT)
+        # ``.strip()``, so this refuses exactly what the two writing routes refuse
+        # (``app/api/auth.py::_reject_a_blank_password``). A whitespace-only password
+        # is the same mistake with a stray keystroke, and hashing one here produces a
+        # working credential nobody could retype on purpose. ``app/models/auth.py``
+        # and README both tell the operator the rules are the same; this is the line
+        # that makes that true.
+        if not password.strip():
+            print(_BLANK_REFUSAL, file=sys.stderr)
+            return 2
+        if getpass(_CONFIRM_PROMPT) != password:
+            print("passwords do not match", file=sys.stderr)
+            return 2
+        stored = hash_password(password)
+    except UnicodeError:
+        # A byte that is not UTF-8. A terminal prompt cannot decode it; piped input can
+        # carry it as a lone surrogate, which ``hash_password`` cannot encode. The error
+        # holds the password, so it is not printed.
+        print(_UNENCODABLE_REFUSAL, file=sys.stderr)
         return 2
-    if getpass(_CONFIRM_PROMPT) != password:
-        print("passwords do not match", file=sys.stderr)
-        return 2
-    stored = hash_password(password)
     # stderr for the guidance, stdout for the value alone, so
     # `... > hash.txt` and `MUSICDROP_PASSWORD_HASH=$(...)` both do the
     # obvious thing.
