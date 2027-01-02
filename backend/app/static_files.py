@@ -81,7 +81,11 @@ def mount_static(app: FastAPI, static_dir: str) -> None:
             raise HTTPException(status_code=404)
         try:
             candidate = (root / path).resolve()
-            is_build_file = candidate.is_relative_to(root) and candidate.is_file()
+            # Starlette's own containment check (``StaticFiles.lookup_path``).
+            # ``is_relative_to`` builds every parent of the path, which is
+            # quadratic in the number of parts, and this runs on the event loop.
+            in_build = os.path.commonpath([candidate, root]) == str(root)
+            is_build_file = in_build and candidate.is_file()
         except (ValueError, OSError):
             # Malformed path (embedded NUL, a name too long to look up, etc.) — a
             # 404, never a 500.

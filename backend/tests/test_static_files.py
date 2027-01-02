@@ -7,6 +7,7 @@ catch-all is registered.
 """
 
 import logging
+import time
 from pathlib import Path
 
 import pytest
@@ -150,6 +151,22 @@ def test_an_address_too_long_for_the_file_system_is_not_an_error(
     assert caplog.text == ""
     # 404 while ``Path.is_file`` raises for it, as in Python 3.12. The page is as good.
     assert resp.status_code in (200, 404)
+
+
+def test_an_address_of_many_short_parts_is_answered_quickly(tmp_path: Path) -> None:
+    """The page route runs on the event loop, so its time is every other request's wait.
+
+    A containment check that builds each parent folder grows with the square of the
+    number of parts. Processor time, so a busy machine does not fail this.
+    """
+    client = TestClient(_app(tmp_path))
+
+    started = time.process_time()
+    resp = client.get("/" + "a/" * 32_000)
+    spent = time.process_time() - started
+
+    assert resp.status_code in (200, 404)
+    assert spent < 1
 
 
 def test_a_long_non_ascii_artist_address_opens_the_page(tmp_path: Path) -> None:
