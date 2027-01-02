@@ -223,6 +223,22 @@ def test_a_file_outside_the_build_is_never_served(tmp_path: Path, address: str) 
     assert 'id="root"' in resp.text
 
 
+@pytest.mark.parametrize("address", ["/link_out", "/loop/..%2Flink_out"])
+def test_a_link_in_the_build_to_a_file_outside_it_is_never_served(
+    tmp_path: Path, address: str
+) -> None:
+    """Asked for by name, and by stepping back over a symlink loop."""
+    (tmp_path / "outside.txt").write_text("outside")
+    app = _app(tmp_path)
+    (tmp_path / "dist" / "link_out").symlink_to(tmp_path / "outside.txt")
+    (tmp_path / "dist" / "loop").symlink_to("loop")
+
+    resp = TestClient(app).get(address)
+
+    assert resp.status_code == 200
+    assert 'id="root"' in resp.text
+
+
 @pytest.mark.parametrize("address", ["/loop", "/loop/artists", "/%2F{folder}/loop"])
 def test_an_address_that_meets_a_symlink_loop_opens_the_page(
     tmp_path: Path, caplog: pytest.LogCaptureFixture, address: str
