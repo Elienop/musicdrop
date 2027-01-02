@@ -242,9 +242,6 @@ function ItemList({
  * The line never moves the button: the page's own (`default`) is centred, so
  * the line goes under it; a job's (`sm`) is at the left, so it goes beside it.
  *
- * `onRead` is for a list that grows only when told to. One that grows with the
- * read itself is ready for it in `read`, which gets the pressed button too.
- *
  * Give it another `key` when the list it belongs to becomes another view:
  * TanStack drops `onRead` once this is unmounted, and a late answer must not
  * bring the old view back.
@@ -263,11 +260,11 @@ export function ShowMore({
   /** Not now: the rows on screen are still another view's, and so is `left`, or
    * the list is being read again. */
   disabled?: boolean;
-  read: (button: HTMLElement) => Promise<unknown>;
-  onRead?: (button: HTMLElement) => void;
+  read: () => Promise<unknown>;
+  onRead: (button: HTMLElement) => void;
 }>) {
   const reading = useMutation({
-    mutationFn: (button: HTMLElement) => read(button),
+    mutationFn: (_button: HTMLElement) => read(),
   });
   const busy = disabled || reading.isPending;
   const words = left === undefined ? "Show older" : "Show more";
@@ -288,7 +285,7 @@ export function ShowMore({
         onClick={(event) => {
           if (busy) return;
           reading.mutate(event.currentTarget, {
-            onSuccess: (_, button) => onRead?.(button),
+            onSuccess: (_, button) => onRead(button),
           });
         }}
       >

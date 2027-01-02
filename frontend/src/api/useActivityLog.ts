@@ -33,9 +33,8 @@ export function useActivityLog({ problemsOnly }: { problemsOnly: boolean }) {
       ),
     initialPageParam: null as string | null,
     getNextPageParam: (page) => page.older ?? undefined,
-    refetchOnMount: "always",
-    // The filter changes the key without a mount, which `refetchOnMount` does
-    // not cover: a list left less than 30 s ago would come back as it was.
+    // Read on every opening, and when the filter brings back a list left
+    // less than the app's 30 s ago: that changes the key without a mount.
     staleTime: 0,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,

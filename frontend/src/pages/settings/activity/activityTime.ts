@@ -11,6 +11,19 @@ export function clockSeconds(iso: string): string {
   return new Date(iso).toLocaleTimeString(undefined, { timeStyle: "medium" });
 }
 
+/** When a log line was written: the time alone today, and the day with it on
+ * any other day, since the log can hold several. */
+export function lineTime(iso: string, now: Date = new Date()): string {
+  if (daysAgo(Date.parse(iso), now) === 0) return clockSeconds(iso);
+  return new Date(iso).toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+}
+
 /** When a job started: "Today 14:02", "Yesterday 22:10", then the date. */
 export function startedLabel(iso: string, now: Date = new Date()): string {
   const days = daysAgo(Date.parse(iso), now);

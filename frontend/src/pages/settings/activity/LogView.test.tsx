@@ -4,7 +4,7 @@ import { http, HttpResponse } from "msw";
 import { describe, expect, test } from "vitest";
 
 import { LogView } from "@/pages/settings/activity/LogView";
-import { clockSeconds } from "@/pages/settings/activity/activityTime";
+import { lineTime } from "@/pages/settings/activity/activityTime";
 import {
   failNextLogRead,
   holdNextLogRead,
@@ -49,7 +49,7 @@ describe("a line", () => {
     else expect(label).toHaveClass(tone);
     const time = row!.querySelector("time");
     expect(time).toHaveAttribute("dateTime", line.at);
-    expect(time).toHaveTextContent(clockSeconds(line.at).replaceAll(/\s/g, " "));
+    expect(time).toHaveTextContent(lineTime(line.at).replaceAll(/\s/g, " "));
     expect(within(row!).getByText(/app\.beets\.lyrics$/)).toBeInTheDocument();
     expect(textOf(row)).toBe("No lyrics");
   });

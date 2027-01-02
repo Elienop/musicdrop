@@ -4,6 +4,7 @@ import { formatTimestamp } from "@/lib/format";
 import { elapsedLabel } from "@/pages/import/importStatus";
 import {
   clockSeconds,
+  lineTime,
   clockTime,
   elapsed,
   formatElapsed,
@@ -40,6 +41,26 @@ test("clockSeconds adds the second", () => {
   const at = new Date(2027, 0, 1, 14, 2, 7);
   expect(clockSeconds(at.toISOString())).toBe(
     at.toLocaleTimeString(undefined, { timeStyle: "medium" }),
+  );
+});
+
+test("lineTime is the time alone today, and the day with it on any other day", () => {
+  const now = new Date(2027, 0, 2, 9, 0);
+  const today = new Date(2027, 0, 2, 8, 2, 7).toISOString();
+  // Less than a day back, and still another day.
+  const before = new Date(2027, 0, 1, 23, 59, 58);
+  expect(lineTime(today, now)).toBe(clockSeconds(today));
+  expect(lineTime(before.toISOString(), now)).toBe(
+    before.toLocaleString(undefined, {
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      second: "2-digit",
+    }),
+  );
+  expect(lineTime(before.toISOString(), now)).not.toBe(
+    clockSeconds(before.toISOString()),
   );
 });
 

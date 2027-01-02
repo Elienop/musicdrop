@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SEGMENT_SEP } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { clockSeconds } from "@/pages/settings/activity/activityTime";
+import { lineTime } from "@/pages/settings/activity/activityTime";
 import { countText } from "@/pages/settings/activity/activityWords";
 import { ProblemsSwitch } from "@/pages/settings/activity/ProblemsSwitch";
 import { ShowMore } from "@/pages/settings/activity/RunItems";
@@ -146,12 +146,8 @@ function LogPages({
               noun="lines"
               size="default"
               disabled={log.isRefetching}
-              read={(button) => {
-                // Before the read: the new lines render from the cache, and
-                // whether `onRead` runs ahead of that is TanStack's timing.
-                expectMore(button);
-                return log.fetchNextPage({ throwOnError: true });
-              }}
+              read={() => log.fetchNextPage({ throwOnError: true })}
+              onRead={expectMore}
             />
           )}
         </div>
@@ -175,7 +171,7 @@ function LogLine({ line }: Readonly<{ line: ActivityLogLine }>) {
         <span className={level.tone}>{level.word}</span>
         {SEGMENT_SEP}
         <time dateTime={line.at} className="whitespace-nowrap">
-          {clockSeconds(line.at)}
+          {lineTime(line.at)}
         </time>
         {SEGMENT_SEP}
         {line.logger}
