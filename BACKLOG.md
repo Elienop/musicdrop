@@ -932,13 +932,13 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     HTML and sets no `no-cache`.
     **Closed 2027-01-02 on `fix/small-cleanup`:** a symlink loop under a page address
     answered 500 (Python 3.12's `resolve()` raises `RuntimeError` for one); the route now
-    uses `os.path.realpath(..., strict=True)` and such an address gets the page. The strict
-    lookup also closes an older gap the security seat found: on Python 3.12 `realpath`
-    leaves what follows a loop unresolved, so an address that stepped back over a loop
+    looks the address up in Starlette's own order (`os.path.normpath`, then
+    `os.path.realpath`) and such an address gets the page. Tidying the address first also
+    closes an older gap the security seat found: on Python 3.12 `realpath` leaves what
+    follows a loop unresolved, so an address that stepped back over a loop
     (`/loop/..%2Flink`) was served a file outside the build, with no sign-in, when the
     build folder held a link pointing out of it. The image's build has no such link; only
-    a hand-made static folder was exposed. One answer changed with it: a name too long to
-    look up now gets the page, was a 404. Saving slskd or Plex settings with a lone
+    a hand-made static folder was exposed. Saving slskd or Plex settings with a lone
     surrogate answered 500; the eight text fields of those two bodies now refuse it with a
     422 and nothing is saved.
     What that leaves:
@@ -957,10 +957,29 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
       in). Remedy: type the value on the page. A settings file edited by hand to hold
       such a byte makes every route of that service answer 500 until the file is fixed
       (both seats, measured for slskd; Plex shares the loading code, read).
-    - Three odd disk states still end a page request in a 500 (security seat, measured
-      before the strict lookup): a chain of 1,200 links, a loop inside `/assets`
-      (Starlette's own code), and a build file the app may not read. A visitor can create
-      none of them.
+    - The lookup is deliberately NOT strict (`realpath(..., strict=True)`). That was
+      tried on the same branch and taken out: a strict lookup stops at the first missing
+      part, so one request without a sign-in told whether a path outside the build
+      exists (security seat, measured on the real app: a made-up album folder and the
+      installed beets version were confirmed by asking names). A test pins that two
+      such addresses get the same answer.
+    - Left open by that choice, on Python 3.12 only: a link whose OWN text steps back
+      over a loop is served the outside file (`out`, a link in the build that points out
+      of it, plus `self -> self/../out`). It needs two hand-made links, one of them in
+      the build folder; the image has none. `main` before this branch served it too.
+    - A patient visitor can still tell real names from made-up ones outside the build by
+      TIME, as before this branch and as through `/assets`: about 1,900 short parts after
+      the path, 60 requests a name, right 85 % of the time (security seat, on one
+      machine, no network between). Answering the page without asking the disk when the
+      tidied address lies outside the build would silence this route (seat, tried on a
+      copy); it is a new mechanism, `/assets` would go on telling, and it is not built.
+    - Answers that changed with the tidying: a NUL that a later `..` removes, or that
+      follows a loop, is no longer a 404, and `..` after a link follows the text, not the
+      link's target.
+    - Two odd disk states still end a page request in a 500 (security seat): a chain of
+      1,200 links, and a loop inside `/assets` (Starlette's own code). A build file the
+      app may not read answers 200 with no body and a traceback in the log. A visitor
+      can create none of them.
   - ~~**The command-line hasher.**~~ **Closed 2027-01-02 on `fix/small-cleanup`.**
     `python -m app.auth.hash_password` ended in a traceback, with no hash printed, for a
     password that is not valid UTF-8 text. It now prints the web routes' sentence on
@@ -7008,9 +7027,10 @@ Added by the 2026-08-28 sweeps:
   during the Log work now answer properly: a page address that runs into a symlink loop
   gets the page (was 500); the command-line password hasher refuses a password that is not
   UTF-8 in one line (was a traceback); slskd and Plex settings that hold a lone surrogate
-  are refused with a 422 (was 500). The page route's lookup is strict, which also stops an
-  address that steps back over a symlink loop from reaching a link that points outside
-  the build. The 1,001-row Soulseek test has a 15 s limit of its own.
+  are refused with a 422 (was 500). The page route tidies the address before it looks it
+  up, which also stops an address that steps back over a symlink loop from reaching a
+  link that points outside the build. The 1,001-row Soulseek test has a 15 s limit of its
+  own.
   What is left is under "What the Log leaves open" and the load entry in Open bugs.
 - **Settings → Activity: the Log (PR #314 = v0.65.0, 2027-01-02).** The second half of
   Next up 9. What MusicDrop wrote to its log, newest first, 50 lines a page, with *Problems
