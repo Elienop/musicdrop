@@ -78,13 +78,13 @@ describe("a line", () => {
     expect(within(row!).queryByRole("button")).not.toBeInTheDocument();
   });
 
-  test.each([7, 40])("%i lines show the first and the last, and open", async (count) => {
+  test.each([7, 40])("%i lines show the first and the last with the gap marked, and open", async (count) => {
     const all = Array.from({ length: count }, (_, i) => `  line ${i + 1}`);
     serveLog([logLine(1, { text: all.join("\n") })]);
     const user = userEvent.setup();
     renderLog();
     const [row] = await rows();
-    expect(textOf(row)).toBe(`  line 1\n  line ${count}`);
+    expect(textOf(row)).toBe(`  line 1\n…\n  line ${count}`);
 
     const show = within(row!).getByRole("button", { name: `Show all (${count} lines)` });
     expect(show).toHaveAttribute("aria-expanded", "false");
@@ -104,7 +104,7 @@ describe("a line", () => {
     expect(hide).toHaveAttribute("aria-expanded", "true");
     expect(hide).toHaveFocus();
     await user.click(hide);
-    expect(textOf(row)).toBe(`  line 1\n  line ${count}`);
+    expect(textOf(row)).toBe(`  line 1\n…\n  line ${count}`);
   });
 });
 
@@ -212,8 +212,8 @@ describe("Refresh", () => {
     await user.click(screen.getByRole("button", REFRESH));
     await waitFor(async () => expect(await rows()).toHaveLength(3));
     expect((await rows()).map((row) => textOf(row))).toEqual([
-      "record 3 line 1\nrecord 3 line 9",
-      "record 2 line 1\nrecord 2 line 9",
+      "record 3 line 1\n…\nrecord 3 line 9",
+      "record 2 line 1\n…\nrecord 2 line 9",
       text(1),
     ]);
   });

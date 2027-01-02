@@ -166,8 +166,9 @@ function LogLine({ line }: Readonly<{ line: ActivityLogLine }>) {
   const level = LEVELS[line.level];
   const all = line.text.split("\n");
   const long = all.length > OPEN_LINES;
-  // The last line of a traceback is the exception and its reason.
-  const text = long && !open ? `${all[0]}\n${all.at(-1)}` : line.text;
+  // The last line of a traceback is the exception and its reason. The "…" says
+  // lines are left out between the two.
+  const text = long && !open ? `${all[0]}\n…\n${all.at(-1)}` : line.text;
   return (
     <>
       <p
