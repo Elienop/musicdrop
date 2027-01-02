@@ -347,9 +347,7 @@ def test_a_password_that_cannot_be_encoded_is_refused(
 
     assert caplog.text == ""
     assert resp.status_code == 422
-    assert resp.json() == {
-        "detail": "The password has a character that cannot be stored. Choose another one."
-    }
+    assert resp.json() == {"detail": "That password cannot be saved. Choose another."}
     assert "set-cookie" not in resp.headers
     assert not password_hash_file.exists()
     # The turn was given back, and setup is still open.

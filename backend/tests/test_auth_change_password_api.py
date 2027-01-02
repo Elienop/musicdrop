@@ -326,7 +326,7 @@ def test_a_blank_new_password_is_refused(blank: str, password_hash_file: Path) -
             _OLD,
             "made-up-typed-word\\ud800",
             422,
-            "The password has a character that cannot be stored. Choose another one.",
+            "That password cannot be saved. Choose another.",
         ),
     ],
     ids=["current", "new"],

@@ -134,9 +134,7 @@ _WRONG_CURRENT_PASSWORD_DETAIL: Final = "The current password is incorrect."
 _BUSY_DETAIL: Final = "Another sign-in is already in progress. Try again in a moment."
 _NO_SECRET_DETAIL: Final = "The session signing secret is unavailable."
 _BLANK_PASSWORD_DETAIL: Final = "A password cannot be empty or only whitespace."
-_UNENCODABLE_PASSWORD_DETAIL: Final = (
-    "The password has a character that cannot be stored. Choose another one."
-)
+_UNENCODABLE_PASSWORD_DETAIL: Final = "That password cannot be saved. Choose another."
 _ENV_ALREADY_CONFIGURED_DETAIL: Final = (
     "A password is already configured on this server from "
     "MUSICDROP_PASSWORD_HASH. Unset that variable and restart MusicDrop to let "
