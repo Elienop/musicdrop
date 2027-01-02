@@ -902,11 +902,12 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     measured). Zero-width characters are left in place. The test that walks the logger names
     does not see a name passed to `getLogger` through a tuple.
   - **Anything that can reach the port can write lines without signing in, and so push older
-    lines out.** Security seat, measured on a sealed scratch server. Two ways are left. A
+    lines out.** Security seat, measured on a sealed scratch server. Three ways are left. A
     refused websocket handshake with an 8,000-character address adds about 20 KB, because
     uvicorn logs it with the address and the sign-in, host and origin guards look at http
     requests only; about 500 of them replace the whole log in under a second. A malformed
-    request adds an 85-byte warning. Two more were closed on this branch and log nothing now:
+    request adds an 85-byte warning, and one that asks to upgrade to anything but a
+    websocket adds 83 bytes. Two more were closed on this branch and log nothing now:
     a page address too long for the file system, and a sign-in whose password cannot be
     encoded (not re-measured for speed after that). The container output gets every line,
     but Docker keeps it only until the container is recreated, and `docker-compose.yml`
@@ -915,6 +916,17 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     only: a handshake then costs 271 bytes with none of the caller's text (MusicDrop has no
     websocket route), at the cost of two warnings per handshake. It changes how the image
     starts, so it waits for the owner's word.
+  - **Beside the Log, older than it (security seat, 2027-01-02; none built).** The page
+    route (`app/static_files.py`) is `async def`, so it asks the disk on the event loop: a
+    folder that does not answer (a sleeping network share) holds every other request while
+    it waits. Simulated with a folder taking 2 s per question, the health check waited 4 s;
+    Starlette's own `/assets` asks in a worker thread, and a plain `def` would too, at the
+    cost of one worker thread per page request. A symlink loop on the disk under an address
+    ends in a 500, because Python 3.12's `resolve()` raises `RuntimeError` for it. Saving
+    slskd or Plex settings with a lone surrogate answers 500 (signed in; nothing typed is
+    logged and nothing is saved). FastAPI now has `app.frontend()` for a built frontend; it
+    is not a drop-in, since it sends the page only to requests that accept HTML and sets no
+    `no-cache`.
   - **The command-line hasher.** `python -m app.auth.hash_password` ends in a traceback,
     with no hash printed, when the password is not valid UTF-8 text (measured 2027-01-02
     with one stray byte, under a UTF-8 and a C locale; terminal only, and older than this
