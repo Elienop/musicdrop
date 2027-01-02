@@ -8,6 +8,12 @@ import logging
 from beets import logging as beets_logging
 
 
+def beets_logger() -> logging.Logger:
+    """beets' own logger, the parent of every plugin's."""
+    logger: logging.Logger = beets_logging.getLogger("beets")
+    return logger
+
+
 def wire_beets_log_output() -> None:
     """Give beets' logger, for good, the handler its lines already came out through.
 
@@ -24,6 +30,6 @@ def wire_beets_log_output() -> None:
     ``--log-config``'s on root, or this one from an earlier start: each line would
     print twice.
     """
-    logger = beets_logging.getLogger("beets")
+    logger = beets_logger()
     if logging.lastResort is not None and not logger.hasHandlers():
         logger.addHandler(logging.lastResort)

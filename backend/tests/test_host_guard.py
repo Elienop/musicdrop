@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import queue
+import re
 import socket
 import subprocess
 import sys
@@ -371,6 +372,16 @@ class _UvicornChild:
         self._reader.join(timeout=30)
 
 
+def _shipped_command() -> list[str]:
+    """The image's own start command, on loopback and on a port the system picks."""
+    dockerfile = Path(__file__).resolve().parents[2] / "Dockerfile"
+    (cmd,) = re.findall(r"^CMD (\[.*\])$", dockerfile.read_text(), re.MULTILINE)
+    program, *args = json.loads(cmd)
+    args[args.index("--host") + 1] = "127.0.0.1"
+    args[args.index("--port") + 1] = "0"
+    return [sys.executable, "-m", program, *args]
+
+
 @contextmanager
 def _real_uvicorn(
     beets_dir: Path,
@@ -378,7 +389,7 @@ def _real_uvicorn(
     static_dir: Path | None = None,
     extra_env: dict[str, str] | None = None,
 ) -> Iterator[_UvicornChild]:
-    """Boot ``app.main:app`` under real uvicorn, exactly as the Dockerfile CMD does.
+    """Boot ``app.main:app`` under real uvicorn, with the Dockerfile CMD's own arguments.
 
     No ``--log-level`` and no ``--log-config``, because ``Dockerfile:69`` passes
     neither: what these tests are for is the output an operator gets from the
@@ -404,7 +415,7 @@ def _real_uvicorn(
     }
     backend = Path(__file__).resolve().parents[1]
     proc = subprocess.Popen(
-        [sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "0"],
+        _shipped_command(),
         # Not ``backend``: ``Settings()`` reads ``.env`` from the cwd.
         cwd=beets_dir.parent,
         env={**env, "PYTHONPATH": str(backend)},

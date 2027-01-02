@@ -9,6 +9,7 @@ history to say "no match" while a source was down.
 from __future__ import annotations
 
 import functools
+import logging
 import threading
 from collections.abc import Iterable, Sequence
 from pathlib import Path
@@ -139,6 +140,11 @@ def test_a_source_that_answers_an_error_is_reported_by_its_status(
     assert told == [("MusicBrainz", "HTTP 503")]
 
 
+def _own_reports(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    """What the watcher itself logged: that it failed on a line."""
+    return [r for r in caplog.records if r.name == "app.beets.metadata_failures"]
+
+
 def _handlers() -> list[beets_logging.Handler]:
     return list(beets_logging.getLogger("beets").handlers)
 
@@ -172,7 +178,7 @@ def test_a_failure_on_any_thread_is_reported() -> None:
 
 
 def test_other_lines_on_the_logger_are_not_failures(
-    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     told: list[str] = []
     log = beets_logging.getLogger("beets")
@@ -186,7 +192,7 @@ def test_other_lines_on_the_logger_are_not_failures(
         log.error("Error in '{}.{}': {}", "Down", "candidates", OSError("the control"))
 
     assert told == ["Down"]
-    assert capsys.readouterr().err == ""  # passed over, not failed on
+    assert _own_reports(caplog) == []  # passed over, not failed on
 
 
 @pytest.mark.usefixtures("down_source")
@@ -210,14 +216,21 @@ def test_the_watch_ends_on_every_way_out() -> None:
 
 
 @pytest.mark.usefixtures("down_source")
-def test_a_failing_callback_does_not_fail_the_lookup(capsys: pytest.CaptureFixture[str]) -> None:
+def test_a_failing_callback_does_not_fail_the_lookup(
+    caplog: pytest.LogCaptureFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
     def broken(_source: str, _error: str) -> None:
         raise ValueError("a bug in the callback")
 
     with metadata_failures.watching(broken):
         _search()
 
-    assert "a bug in the callback" in capsys.readouterr().err  # logging's own report
+    [report] = _own_reports(caplog)
+    assert report.levelno == logging.ERROR
+    assert report.exc_info
+    assert str(report.exc_info[1]) == "a bug in the callback"
+    # Not logging's own report: it goes past every handler, so nothing masks it.
+    assert "--- Logging error ---" not in capsys.readouterr().err
 
 
 def test_no_match_after_a_source_failure_says_so(

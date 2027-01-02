@@ -128,7 +128,11 @@ def _parse(stored: str) -> _ScryptHash:
 
 
 def hash_password(password: str) -> str:
-    """A fresh ``scrypt$...`` string for ``password``, with a random salt."""
+    """A fresh ``scrypt$...`` string for ``password``, with a random salt.
+
+    Raises :class:`UnicodeEncodeError` for a lone surrogate: nobody could type that
+    password again.
+    """
     salt = secrets.token_bytes(_SALT_BYTES)
     digest = hashlib.scrypt(
         password.encode("utf-8"),
@@ -167,7 +171,9 @@ def verify_password(candidate: str, stored: str) -> bool:
     """
     parsed = _parse(stored)
     derived = hashlib.scrypt(
-        candidate.encode("utf-8"),
+        # A lone surrogate, which JSON can spell, is not UTF-8. Passed through, it is a
+        # wrong guess like any other: no stored password holds one (``hash_password``).
+        candidate.encode("utf-8", "surrogatepass"),
         salt=parsed.salt,
         n=parsed.n,
         r=parsed.r,

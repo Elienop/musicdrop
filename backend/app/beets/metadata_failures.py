@@ -17,6 +17,7 @@ that import's run.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from logging import ERROR, LogRecord
@@ -27,6 +28,8 @@ from beets import logging as beets_logging
 from beets.metadata_plugins import MetadataSourcePlugin
 
 from app.activity.reasons import failure_reason
+
+logger = logging.getLogger(__name__)
 
 
 def _source_failure(record: LogRecord) -> tuple[str, str] | None:
@@ -63,9 +66,10 @@ class _SourceFailures(beets_logging.Handler):
             if failure is not None:
                 self._on_failure(*failure)
         except Exception:
-            # What ``logging`` asks of a handler: report it, and never raise into
-            # the code that logged, which here is beets' lookup.
-            self.handleError(record)
+            # Never raise into the code that logged, which here is beets' lookup.
+            # Not ``handleError``: it writes the error and the record to stderr
+            # itself, past the handlers that blank credentials.
+            logger.exception("a metadata source failed, and the import could not be told")
 
 
 @contextmanager

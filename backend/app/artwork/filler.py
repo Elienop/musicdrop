@@ -41,7 +41,7 @@ from collections.abc import Callable
 from app.artwork.normalize import normalize_artist_name
 from app.artwork.service import ArtistImageService
 
-_log = logging.getLogger("musicdrop.artwork")
+_log = logging.getLogger("app.artwork")
 
 #: Quiet gap after the last completed fill before notifying, and the hard cap on
 #: how long a continuous stream of fills may defer that notification. Mirrors

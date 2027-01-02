@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import logging
 import os
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Final
 
@@ -141,7 +142,7 @@ async def surrogate_safe_http_exception_handler(request: Request, exc: Exception
 _ECHOED_INPUT_KEY: Final = "input"
 
 
-def _without_the_echoed_input(errors: object) -> object:
+def _without_the_echoed_input(errors: Sequence[object]) -> list[object]:
     """Each 422 row minus :data:`_ECHOED_INPUT_KEY`, leaving at least ``loc``/``msg``/``type``.
 
     Dropped app-wide rather than for a named list of fields. Two of the routes
@@ -169,8 +170,6 @@ def _without_the_echoed_input(errors: object) -> object:
     message puts it in ``msg`` (measured: ``"Value error, blank name: '  '"``).
     What it removes is the verbatim echo pydantic adds to each row by default.
     """
-    if not isinstance(errors, list):
-        return errors
     return [
         {key: value for key, value in row.items() if key != _ECHOED_INPUT_KEY}
         if isinstance(row, dict)
@@ -190,11 +189,15 @@ async def surrogate_safe_validation_exception_handler(request: Request, exc: Exc
     The echo itself now goes (:func:`_without_the_echoed_input`); the scrub stays
     on what is left, because ``loc`` can carry a client-supplied key — pydantic
     puts the offending key in it when the field being validated is a mapping.
+
+    Dropped BEFORE the encoding. A body not labelled as JSON is echoed as raw bytes,
+    which ``jsonable_encoder`` decodes as strict UTF-8, and an error raised here is
+    logged with the whole body in it, a typed password included.
     """
     if not isinstance(exc, RequestValidationError):
         raise exc
     safe = RequestValidationError(
-        scrub_content(_without_the_echoed_input(jsonable_encoder(exc.errors()))),
+        scrub_content(jsonable_encoder(_without_the_echoed_input(exc.errors()))),
         body=exc.body,
         endpoint_ctx=exc.endpoint_ctx,
     )

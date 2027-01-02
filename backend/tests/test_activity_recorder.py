@@ -890,4 +890,5 @@ def test_an_unusable_store_does_not_refuse_boot(
         assert client.get("/api/health").status_code == 200
         assert not get_recorder().available
 
-    assert len([w for w in _warnings(caplog) if "MUSICDROP_ACTIVITY_DIR" in w]) == 1
+    lost = [w.split(" at ")[0] for w in _warnings(caplog) if "MUSICDROP_ACTIVITY_DIR" in w]
+    assert sorted(lost) == ["the activity history", "the activity log"]

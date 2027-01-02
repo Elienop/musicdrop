@@ -223,7 +223,7 @@
             }
           },
           "422": {
-            "description": "The password was empty or only whitespace. There is deliberately no other policy \u2014 no minimum length, no character classes.",
+            "description": "The password was empty or only whitespace, or has a character that cannot be stored. There is deliberately no other policy \u2014 no minimum length, no character classes.",
             "content": {
               "application/json": {
                 "schema": {
@@ -343,7 +343,7 @@
             }
           },
           "422": {
-            "description": "The new password was empty or only whitespace. There is deliberately no other policy \u2014 no minimum length, no character classes.",
+            "description": "The new password was empty or only whitespace, or has a character that cannot be stored. There is deliberately no other policy \u2014 no minimum length, no character classes.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11674,6 +11674,100 @@
           }
         }
       }
+    },
+    "/api/activity/log": {
+      "get": {
+        "tags": [
+          "activity"
+        ],
+        "summary": "Activity Log",
+        "operationId": "activity_log_api_activity_log_get",
+        "parameters": [
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{9}Z$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The `older` of the last page read.",
+              "title": "Before"
+            },
+            "description": "The `older` of the last page read."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "problems_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Problems Only"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivityLogPage"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Rejected by the host guard before the route ran: the Host header (or X-Forwarded-Host, when present) is not an allowed name (DNS-rebinding allowlist; bare IP literals, localhost, and MUSICDROP_ALLOWED_HOSTS pass).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Rejected by the session gate before the route ran: no valid MusicDrop session cookie was presented (missing, tampered with, or expired). Sign in at POST /api/auth/login.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -11921,6 +12015,86 @@
         ],
         "title": "ActivityItemPage",
         "description": "One page of a job's items, in the order they happened."
+      },
+      "ActivityLogLine": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "At"
+          },
+          "level": {
+            "type": "string",
+            "enum": [
+              "INFO",
+              "WARNING",
+              "ERROR",
+              "CRITICAL"
+            ],
+            "title": "Level"
+          },
+          "logger": {
+            "type": "string",
+            "title": "Logger"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "at",
+          "level",
+          "logger",
+          "text"
+        ],
+        "title": "ActivityLogLine",
+        "description": "One record of the log. ``text`` can hold several lines, as a traceback does.\n\n``at`` is when it was written. ``id`` is the same moment to the nanosecond, and\nno two records share one."
+      },
+      "ActivityLogPage": {
+        "properties": {
+          "available": {
+            "type": "boolean",
+            "title": "Available"
+          },
+          "write_failed": {
+            "type": "boolean",
+            "title": "Write Failed"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/ActivityLogLine"
+            },
+            "type": "array",
+            "title": "Lines"
+          },
+          "older": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Older"
+          }
+        },
+        "type": "object",
+        "required": [
+          "available",
+          "write_failed",
+          "lines",
+          "older"
+        ],
+        "title": "ActivityLogPage",
+        "description": "One page of the log, newest first.\n\n``older`` is the ``before`` that asks for the next page, null on the last one.\n``available`` is false when no log is kept or it cannot be read.\n``write_failed`` is true when a line could not be written since MusicDrop\nstarted, so the log is missing some."
       },
       "ActivityRun": {
         "properties": {

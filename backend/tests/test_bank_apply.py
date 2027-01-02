@@ -458,10 +458,13 @@ def test_fifo_order_is_decided_at(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
             datetime(2026, 6, 12, 12, 0, 0, tzinfo=UTC),  # B decided EARLIER
         ]
     )
-    monkeypatch.setattr(store, "_now", lambda: next(times))
-    store.decide_item(bank, item_a.id, BankDecision(action="asis"))
-    store.decide_item(bank, item_b.id, BankDecision(action="asis"))
-    monkeypatch.undo()  # the runner's own set_status timestamps need the real clock
+    # Scoped: the runner's own set_status timestamps need the real clock, and a
+    # bare ``monkeypatch.undo()`` would also undo conftest's pin of the activity
+    # folder, so the job below would write its history into the dev checkout.
+    with monkeypatch.context() as clock:
+        clock.setattr(store, "_now", lambda: next(times))
+        store.decide_item(bank, item_a.id, BankDecision(action="asis"))
+        store.decide_item(bank, item_b.id, BankDecision(action="asis"))
 
     order: list[str | list[str]] = []
     real_start = reg.start

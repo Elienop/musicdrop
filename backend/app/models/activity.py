@@ -1,6 +1,6 @@
-"""The activity history on the wire (``GET /api/activity/...``).
+"""The activity history and the log on the wire (``GET /api/activity/...``).
 
-``kind``, ``trigger``, ``result`` and ``outcome`` are plain text here, though the
+In the history, ``kind``, ``trigger``, ``result`` and ``outcome`` are plain text here, though the
 recorder writes from fixed lists (``app/activity/recorder.py``): after going back
 to an older version the history holds words that version does not know, and a
 closed list would fail every page with one on it.
@@ -9,6 +9,7 @@ closed list would fail every page with one on it.
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel
 
@@ -93,3 +94,32 @@ class ActivityItemPage(BaseModel):
 
     total: int
     items: list[ActivityItem]
+
+
+class ActivityLogLine(BaseModel):
+    """One record of the log. ``text`` can hold several lines, as a traceback does.
+
+    ``at`` is when it was written. ``id`` is the same moment to the nanosecond, and
+    no two records share one.
+    """
+
+    id: str
+    at: datetime
+    level: Literal["INFO", "WARNING", "ERROR", "CRITICAL"]
+    logger: str
+    text: str
+
+
+class ActivityLogPage(BaseModel):
+    """One page of the log, newest first.
+
+    ``older`` is the ``before`` that asks for the next page, null on the last one.
+    ``available`` is false when no log is kept or it cannot be read.
+    ``write_failed`` is true when a line could not be written since MusicDrop
+    started, so the log is missing some.
+    """
+
+    available: bool
+    write_failed: bool
+    lines: list[ActivityLogLine]
+    older: str | None

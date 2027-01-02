@@ -6,6 +6,7 @@ row older, which no job can do.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import sqlite3
 import time
@@ -21,6 +22,8 @@ from fastapi.testclient import TestClient
 
 import app.api.activity as activity_api
 from app.activity import masking, store
+from app.activity.log_file import LOG_DIR_NAME, LOG_FILE_NAME, LogFile, log_file, open_log_file
+from app.activity.log_reads import LogPage, read_log
 from app.activity.recorder import (
     ItemKind,
     Recorder,
@@ -38,6 +41,7 @@ from app.models.bank import BankStatus
 
 _RUNS = "/api/activity/runs"
 _SUMMARY = "/api/activity/summary"
+_LOG = "/api/activity/log"
 
 Json = dict[str, Any]  # Any: a decoded response body
 
@@ -782,10 +786,172 @@ def test_every_read_holds_the_stores_lock(url: str, client: TestClient) -> None:
     assert set(held) == {True}
 
 
+# --- the log --------------------------------------------------------------------
+
+
+@pytest.fixture
+def log(caplog: pytest.LogCaptureFixture) -> LogFile:
+    """An open log that also gets ``app``'s INFO lines, as under uvicorn."""
+    caplog.set_level(logging.INFO, "app")
+    open_log_file(Path(settings.activity_dir))
+    handler = log_file()
+    assert handler is not None
+    return handler
+
+
+def _log_texts(page: Json) -> list[str]:
+    return [line["text"] for line in page["lines"]]
+
+
+@pytest.mark.usefixtures("log")
+def test_a_log_page_has_exactly_these_fields(client: TestClient) -> None:
+    before = datetime.now(UTC)
+    logging.getLogger("app.x").error("it failed\nwith two lines")
+    after = datetime.now(UTC)
+
+    page = _get(client, _LOG)
+
+    (line,) = page["lines"]
+    line_id, at = line["id"], datetime.fromisoformat(line["at"])
+    assert page == {
+        "available": True,
+        "write_failed": False,
+        "lines": [
+            {
+                "id": line_id,
+                "at": line["at"],
+                "level": "ERROR",
+                "logger": "app.x",
+                "text": "it failed\nwith two lines",
+            }
+        ],
+        "older": None,
+    }
+    assert before <= at <= after
+    # The id has three digits more than a time on the wire can hold.
+    assert at == datetime.fromisoformat(f"{line_id[:-4]}Z")
+
+
+@pytest.mark.usefixtures("log")
+def test_the_log_pages_and_filters(client: TestClient) -> None:
+    for n in range(120):
+        logging.getLogger("app.x").log(logging.INFO if n % 2 else logging.WARNING, "line %d", n)
+
+    first = _get(client, _LOG)
+    second = _get(client, _LOG, before=first["older"])
+    last = _get(client, _LOG, before=second["older"])
+    assert _log_texts(first) == [f"line {n}" for n in range(119, 69, -1)]
+    assert _log_texts(second) == [f"line {n}" for n in range(69, 19, -1)]
+    assert _log_texts(last) == [f"line {n}" for n in range(19, -1, -1)]
+    assert last["older"] is None
+
+    problems = _get(client, _LOG, problems_only="true", limit=2)
+    assert _log_texts(problems) == ["line 118", "line 116"]
+    more = _get(client, _LOG, problems_only="true", limit=2, before=problems["older"])
+    assert _log_texts(more) == ["line 114", "line 112"]
+    assert len(_get(client, _LOG, limit=200)["lines"]) == 120
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "limit=201",
+        "limit=0",
+        "before=",
+        "before=junk",
+        "before=2027-01-02T03:04:05Z",
+        "before=2027-01-02T03:04:05.000000001Zjunk",
+        "before=junk2027-01-02T03:04:05.000000001Z",
+    ],
+)
+@pytest.mark.usefixtures("log")
+def test_a_wrong_log_parameter_is_422(query: str, client: TestClient) -> None:
+    assert client.get(f"{_LOG}?{query}").status_code == 422
+
+
+_NO_LOG: Json = {"available": False, "write_failed": False, "lines": [], "older": None}
+
+
+def test_no_open_log_answers_200_unavailable(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    assert _get(client, _LOG) == _NO_LOG
+    assert _warnings(caplog) == []
+
+
+def test_a_log_that_cannot_be_read_answers_200_unavailable(
+    client: TestClient, log: LogFile, caplog: pytest.LogCaptureFixture
+) -> None:
+    logging.getLogger("app.x").info("a line")
+    (Path(settings.activity_dir) / LOG_DIR_NAME / f"{LOG_FILE_NAME}.1").mkdir()
+
+    assert _get(client, _LOG) == _NO_LOG
+
+    log.write_failed = True
+    assert _get(client, _LOG) == {**_NO_LOG, "write_failed": True}
+    warnings = _warnings(caplog)
+    assert len(warnings) == 2
+    assert "log could not be read" in warnings[0]
+    assert "IsADirectoryError" in warnings[0]
+
+
+def test_a_line_with_a_time_no_clock_gave_answers_200_unavailable(
+    client: TestClient, log: LogFile, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Only a file changed by hand holds one."""
+    logging.getLogger("app.x").info("a line")
+    live = Path(settings.activity_dir) / LOG_DIR_NAME / LOG_FILE_NAME
+    with live.open("a", encoding="utf-8") as by_hand:
+        by_hand.write("2027-13-01T00:00:00.000000000Z INFO app.x: month thirteen\n")
+
+    assert _get(client, _LOG) == _NO_LOG
+
+    warnings = _warnings(caplog)
+    assert len(warnings) == 1
+    assert "log could not be read" in warnings[0]
+
+
+def test_a_failed_write_shows_on_the_page(
+    client: TestClient, log: LogFile, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    logging.getLogger("app.x").warning("kept")
+    with monkeypatch.context() as broken:
+        # A name that cannot be encoded fails as any write does.
+        broken.setattr(log, "format", lambda _record: "\ud800")
+        logging.getLogger("app.x").warning("lost")
+
+    page = _get(client, _LOG)
+
+    assert (page["available"], page["write_failed"]) == (True, True)
+    assert _log_texts(page) == ["kept"]
+
+
+@pytest.mark.usefixtures("log")
+def test_the_log_is_read_outside_the_event_loop(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It waits for a lock that every line being logged takes, and reads up to 10 MB."""
+    on_the_loop: list[bool] = []
+
+    def spied(handler: LogFile, **asked: Any) -> LogPage:  # Any: passed on as it came
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            on_the_loop.append(False)
+        else:
+            on_the_loop.append(True)
+        return read_log(handler, **asked)
+
+    monkeypatch.setattr(activity_api, "read_log", spied)
+    _get(client, _LOG)
+
+    assert on_the_loop == [False]
+
+
 # --- who may read it, and what it never says ----------------------------------
 
 
-@pytest.mark.parametrize("url", [_SUMMARY, _RUNS, f"{_RUNS}/1/items?result=ok"])
+@pytest.mark.parametrize("url", [_SUMMARY, _RUNS, f"{_RUNS}/1/items?result=ok", _LOG])
 def test_the_routes_need_a_session(url: str, client: TestClient) -> None:
     _item(_open(), "album")
     assert client.get(url).status_code == 200

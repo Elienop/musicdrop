@@ -75,20 +75,29 @@ def mount_static(app: FastAPI, static_dir: str) -> None:
             }
         },
     )
-    async def spa_fallback(path: str) -> FileResponse:
+    # Plain ``def``: FastAPI runs it in a worker thread, so a disk that does not answer
+    # (a sleeping network share) holds this request and not every other one.
+    def spa_fallback(path: str) -> FileResponse:
         # /api is API territory — unmatched API paths must stay JSON 404s.
         if path == "api" or path.startswith("api/"):
             raise HTTPException(status_code=404)
         try:
             candidate = (root / path).resolve()
+            # Starlette's own containment check (``StaticFiles.lookup_path``).
+            # ``is_relative_to`` builds every parent of the path, which is
+            # quadratic in the number of parts: seconds of processor time for one
+            # long address.
+            in_build = os.path.commonpath([candidate, root]) == str(root)
+            is_build_file = in_build and candidate.is_file()
         except (ValueError, OSError):
-            # Malformed path (embedded NUL etc.) — a 404, never a 500.
+            # Malformed path (embedded NUL, a name too long to look up, etc.) — a
+            # 404, never a 500.
             raise HTTPException(status_code=404) from None
         # Root-level build files (favicon.svg, robots.txt…) are served as
         # themselves; resolve() containment rejects ../ traversal. index.html
         # is deliberately EXCLUDED so its literal URL gets the same no-cache
         # policy as / (a cached shell would point at vanished hashed chunks).
-        if path and path != "index.html" and candidate.is_file() and candidate.is_relative_to(root):
+        if path and path != "index.html" and is_build_file:
             return FileResponse(candidate)
         # Everything else is a client-side route: hand over index.html and
         # never let browsers cache it (it references hashed assets).

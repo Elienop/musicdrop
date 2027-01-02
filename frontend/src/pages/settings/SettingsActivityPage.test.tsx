@@ -14,6 +14,7 @@ import type {
 import { SEGMENT_SEP } from "@/lib/format";
 import { SettingsActivityPage } from "@/pages/settings/SettingsActivityPage";
 import { clockTime } from "@/pages/settings/activity/activityTime";
+import { logLine, serveLog } from "@/test/activityLog";
 import { server } from "@/test/msw-server";
 
 const SUMMARY_URL = `${window.location.origin}/api/activity/summary`;
@@ -1360,5 +1361,87 @@ describe("nothing to list", () => {
     );
     await user.click(screen.getByRole("button", { name: "Retry" }));
     expect(await findRun(/^Import/)).toBeInTheDocument();
+  });
+});
+
+describe("the switch between History and Log", () => {
+  const view = (name: string) =>
+    within(screen.getByRole("group", { name: "View" })).getByRole("button", { name });
+
+  test("?view=log opens the Log, with its own line and none of the history's requests", async () => {
+    const asked = serve({ runs: [makeRun()] });
+    serveLog([logLine(1)]);
+    renderPage("/settings/activity?view=log");
+    expect(await screen.findByText("Line 1")).toBeInTheDocument();
+    expect(view("Log")).toHaveAttribute("aria-pressed", "true");
+    expect(view("History")).toHaveAttribute("aria-pressed", "false");
+    expect(
+      screen.getByText("What MusicDrop wrote to its log, newest first."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/kept for 90 days/)).not.toBeInTheDocument();
+    expect(asked.runs).toEqual([]);
+  });
+
+  test.each(["/settings/activity", "/settings/activity?view=other"])(
+    "%s opens the history and does not read the log",
+    async (entry) => {
+      serve({ runs: [makeRun()] });
+      const asked = serveLog([logLine(1)]);
+      renderPage(entry);
+      await findRun(/^Import/);
+      expect(view("History")).toHaveAttribute("aria-pressed", "true");
+      expect(
+        screen.getByText("What each job did, kept for 90 days."),
+      ).toBeInTheDocument();
+      expect(asked).toEqual([]);
+    },
+  );
+
+  test("keeps Problems only, drops the length, and Back returns to what was there", async () => {
+    const problems = [makeItem({ result: "failed", status: "failed" })];
+    serve({ runs: [makeRun({ problems })] });
+    serveLog([logLine(1, { level: "ERROR" })]);
+    const user = userEvent.setup();
+    const router = renderPage("/settings/activity?problems=1&shown=60");
+    await findRun(/^Import/);
+
+    await user.click(view("Log"));
+    expect(await screen.findByText("Line 1")).toBeInTheDocument();
+    expect(router.state.location.search).toBe("?problems=1&view=log");
+    expect(screen.getByRole("switch", { name: "Problems only" })).toBeChecked();
+    expect(view("Log")).toHaveFocus();
+
+    await act(() => router.navigate(-1));
+    expect(await findRun(/^Import/)).toBeInTheDocument();
+    expect(router.state.location.search).toBe("?problems=1&shown=60");
+
+    await act(() => router.navigate(1));
+    await user.click(view("History"));
+    expect(router.state.location.search).toBe("?problems=1");
+  });
+
+  test("pressing the view on screen, or the filter, adds no step to Back", async () => {
+    serve({});
+    serveLog([logLine(1)]);
+    const user = userEvent.setup();
+    const router = renderPage("/settings/activity?view=log");
+    await screen.findByText("Line 1");
+    await user.click(view("Log"));
+    await user.click(screen.getByRole("switch", { name: "Problems only" }));
+    expect(await screen.findByText("No problems")).toBeInTheDocument();
+    expect(router.state.location.search).toBe("?view=log&problems=1");
+    await act(() => router.navigate(-1));
+    expect(screen.getByText("elsewhere")).toBeInTheDocument();
+  });
+
+  test("the Log works while the history is unavailable", async () => {
+    serve({ summary: { ...quiet, available: false } });
+    serveLog([logLine(1)]);
+    const user = userEvent.setup();
+    renderPage();
+    await screen.findByText(/History is unavailable/);
+    await user.click(view("Log"));
+    expect(await screen.findByText("Line 1")).toBeInTheDocument();
+    expect(screen.queryByText(/History is unavailable/)).not.toBeInTheDocument();
   });
 });

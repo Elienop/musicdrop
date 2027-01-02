@@ -18,9 +18,12 @@ real OWASP parameters are not left untested by the shortcut.
 from __future__ import annotations
 
 import base64
+import hashlib
+import logging
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 import anyio
 import httpx
@@ -31,7 +34,12 @@ from fastapi.testclient import TestClient
 from app.auth.session import SESSION_COOKIE_NAME, SESSION_MAX_AGE_SECONDS
 from app.config import settings
 from app.main import app as real_app
-from tests.conftest import TEST_SESSION_SECRET, low_cost_stored_hash, session_cookie_value
+from tests.conftest import (
+    TEST_SESSION_SECRET,
+    low_cost_stored_hash,
+    served_as_uvicorn_does,
+    session_cookie_value,
+)
 
 _PASSWORD = "correct horse battery staple"
 _LOGIN = "/api/auth/login"
@@ -554,6 +562,43 @@ def test_a_refused_login_releases_its_turn(configured: None) -> None:
     client = _anonymous()
     assert client.post(_LOGIN, json={"password": "wrong"}).status_code == 401
     assert auth_module._VERIFY_LIMITER.borrowed_tokens == 0
+    assert client.post(_LOGIN, json={"password": _PASSWORD}).status_code == 200
+
+
+def test_a_password_that_cannot_be_encoded_is_a_wrong_password(
+    configured: None, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """JSON can spell a lone surrogate, and no password that was ever set holds one.
+
+    One derive each, so it takes its turn and its time like any other wrong guess.
+    """
+    from app.api import auth as auth_module
+
+    derives: list[int] = []
+    scrypt = hashlib.scrypt
+
+    def counting_scrypt(password: bytes, **parameters: Any) -> bytes:  # Any: passed through
+        derives.append(auth_module._VERIFY_LIMITER.borrowed_tokens)
+        return scrypt(password, **parameters)
+
+    monkeypatch.setattr("app.auth.passwords.hashlib.scrypt", counting_scrypt)
+    client = served_as_uvicorn_does(real_app)
+    client.cookies.clear()
+
+    wrong = client.post(_LOGIN, json={"password": "wrong"})
+    with caplog.at_level(logging.WARNING):
+        # Raw, because httpx cannot send the character itself.
+        resp = client.post(
+            _LOGIN,
+            content=b'{"password": "made-up-typed-word\\ud800"}',
+            headers={"content-type": "application/json"},
+        )
+
+    assert caplog.text == ""
+    assert (resp.status_code, resp.json()) == (wrong.status_code, wrong.json())
+    assert resp.status_code == 401
+    assert "set-cookie" not in resp.headers
+    assert derives == [1, 1]
     assert client.post(_LOGIN, json={"password": _PASSWORD}).status_code == 200
 
 

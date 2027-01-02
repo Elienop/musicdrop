@@ -31,7 +31,7 @@ from fastapi.testclient import TestClient
 from app.auth.passwords import verify_password
 from app.auth.session import SESSION_COOKIE_NAME
 from app.main import app as real_app
-from tests.conftest import low_cost_stored_hash
+from tests.conftest import low_cost_stored_hash, served_as_uvicorn_does
 
 pytestmark = pytest.mark.usefixtures("beets_dir_in_tmp")
 
@@ -310,6 +310,50 @@ def test_a_blank_new_password_is_refused(blank: str, password_hash_file: Path) -
     resp = client.post(_CHANGE, json={"current_password": _OLD, "new_password": blank})
 
     assert resp.status_code == 422
+    assert password_hash_file.read_text(encoding="utf-8") == before
+
+
+@pytest.mark.parametrize(
+    ("current", "new", "status", "detail"),
+    [
+        (
+            "made-up-typed-word\\ud800",
+            _NEW,
+            403,
+            "The current password is incorrect.",
+        ),
+        (
+            _OLD,
+            "made-up-typed-word\\ud800",
+            422,
+            "That password cannot be saved. Choose another.",
+        ),
+    ],
+    ids=["current", "new"],
+)
+def test_a_password_that_cannot_be_encoded_changes_nothing(
+    current: str,
+    new: str,
+    status: int,
+    detail: str,
+    password_hash_file: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """JSON can spell a lone surrogate. As the current password it is a wrong one."""
+    _stored(password_hash_file, _OLD)
+    client = served_as_uvicorn_does(real_app)
+    before = password_hash_file.read_text(encoding="utf-8")
+
+    with caplog.at_level(logging.WARNING):
+        resp = client.post(
+            _CHANGE,
+            content=f'{{"current_password": "{current}", "new_password": "{new}"}}',
+            headers={"content-type": "application/json"},
+        )
+
+    assert caplog.text == ""
+    assert resp.status_code == status
+    assert resp.json() == {"detail": detail}
     assert password_hash_file.read_text(encoding="utf-8") == before
 
 

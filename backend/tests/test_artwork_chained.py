@@ -70,7 +70,7 @@ async def test_a_transient_error_stays_on_one_log_line(caplog: pytest.LogCapture
         async def resolve(self, name: str, *, mbid: str | None = None) -> ResolvedImage | None:
             raise TransientSourceError("boom\r\nERROR:    forged \x1b[2K")
 
-    with caplog.at_level(logging.WARNING, logger="musicdrop.artwork"):
+    with caplog.at_level(logging.WARNING, logger="app.artwork"):
         assert await ChainedArtistImageSource([_Hostile(), _Hit(IMG)]).resolve("A") == IMG
 
     [line] = [r.getMessage() for r in caplog.records]

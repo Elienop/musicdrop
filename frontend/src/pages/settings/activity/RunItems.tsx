@@ -231,7 +231,8 @@ function ItemList({
 }
 
 /**
- * "Show more (70 left)", named for what it adds.
+ * "Show more (70 left)", named for what it adds. Without `left` it is "Show
+ * older", for a list whose length the server does not say.
  *
  * It reads the longer list first and only then calls `onRead`, so a read that
  * fails changes nothing on screen: the rows, this button and the focus on it
@@ -254,9 +255,10 @@ export function ShowMore({
   onRead,
 }: Readonly<{
   noun: string;
-  left: number;
+  left?: number;
   size: "default" | "sm";
-  /** The rows on screen are still another view's, and so is `left`. */
+  /** Not now: the rows on screen are still another view's, and so is `left`, or
+   * the list is being read again. */
   disabled?: boolean;
   read: () => Promise<unknown>;
   onRead: (button: HTMLElement) => void;
@@ -265,6 +267,8 @@ export function ShowMore({
     mutationFn: (_button: HTMLElement) => read(),
   });
   const busy = disabled || reading.isPending;
+  const words = left === undefined ? "Show older" : "Show more";
+  const count = left === undefined ? "" : ` (${countText(left)} left)`;
   return (
     <div
       className={cn(
@@ -275,7 +279,7 @@ export function ShowMore({
       <Button
         variant="outline"
         size={size}
-        aria-label={`Show more ${noun} (${countText(left)} left)`}
+        aria-label={`${words} ${noun}${count}`}
         aria-disabled={busy || undefined}
         className="aria-disabled:opacity-50"
         onClick={(event) => {
@@ -285,7 +289,7 @@ export function ShowMore({
           });
         }}
       >
-        {`Show more (${countText(left)} left)`}
+        {`${words}${count}`}
       </Button>
       {reading.isError && (
         <p role="alert" className="text-destructive text-sm">
