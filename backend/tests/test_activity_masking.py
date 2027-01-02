@@ -20,6 +20,7 @@ from app.activity import masking
 from app.activity.masking import MASK, mask
 from app.artwork.spotify import SpotifyArtistImageSource
 from app.auth.source import write_password_hash
+from app.beets.library import close_library
 from app.config import settings
 from app.main import app
 from app.plex import client as plex_client
@@ -383,6 +384,76 @@ def test_a_key_apply_installed_before_it_failed_is_masked(
 
     assert client.post("/api/config/apply").status_code == 500
     assert is_masked("fake-google-key")
+
+
+def _write_beets_config(beets_dir: Path, lyrics: str) -> None:
+    beets_dir.mkdir(exist_ok=True)
+    (beets_dir / "config.yaml").write_text(
+        f"directory: {beets_dir.parent / 'music'}\nlibrary: library.db\nplugins: []\n{lyrics}",
+        encoding="utf-8",
+    )
+
+
+def test_the_masker_knows_the_config_keys_before_plugins_load(
+    beets_dir_in_tmp: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """beets logs a plugin that fails to load, with its traceback."""
+    from app.beets import setup
+
+    _write_beets_config(beets_dir_in_tmp, "lyrics:\n  google_API_key: fake-google-key\n")
+    (beets_dir_in_tmp / "plex").mkdir()
+    (beets_dir_in_tmp / "plex" / "plex.json").write_text('{"token": "fake-plex-token"}')
+    seen: list[str] = []
+    monkeypatch.setattr(
+        "app.beets.setup.plugins.load_plugins", lambda: seen.append(mask("fake-google-key"))
+    )
+
+    close_library(setup.open_beets(setup.read_beets_config(str(beets_dir_in_tmp))).lib)
+
+    assert seen == [MASK]
+    # beets' config only: the other sources are read through ``settings.beets_dir``,
+    # which for a direct ``open_beets`` can be the dev checkout's own.
+    assert not is_masked("fake-plex-token")
+    masking.refresh()
+    assert is_masked("fake-plex-token")  # the control: the token was there to be read
+
+
+def test_apply_tells_the_masker_the_new_keys_before_plugins_load(
+    client: TestClient, beets_library_config_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with beets_library_config_path.open("a", encoding="utf-8") as config:
+        config.write("lyrics:\n  google_API_key: fake-google-key\n")
+    seen: list[str] = []
+    monkeypatch.setattr(
+        "app.beets.setup.plugins.load_plugins", lambda: seen.append(mask("fake-google-key"))
+    )
+
+    assert client.post("/api/config/apply").status_code == 200
+
+    assert seen == [MASK]
+
+
+@pytest.mark.parametrize(
+    ("lyrics", "error"),
+    [
+        ("lyrics: &a\n  again: *a\n", "RecursionError"),
+        (f"lyrics:\n  google_API_key: 0x{'f' * 5000}\n", "ValueError"),
+    ],
+    ids=["an-alias-to-itself", "a-number-too-long-to-print"],
+)
+def test_keys_that_cannot_be_read_do_not_stop_beets(
+    beets_dir_in_tmp: Path, caplog: pytest.LogCaptureFixture, lyrics: str, error: str
+) -> None:
+    """beets itself opens with both."""
+    from app.beets import setup
+
+    _write_beets_config(beets_dir_in_tmp, lyrics)
+
+    close_library(setup.open_beets(setup.read_beets_config(str(beets_dir_in_tmp))).lib)
+
+    assert [r.getMessage() for r in caplog.records if r.name == "app.beets.setup"] == [
+        f"masking: could not read the beets config before its plugins load ({error})"
+    ]
 
 
 def test_boot_loads_the_credentials(tmp_path: Path, beets_dir_in_tmp: Path) -> None:

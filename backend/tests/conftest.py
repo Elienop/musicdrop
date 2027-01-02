@@ -37,6 +37,7 @@ import base64
 import contextlib
 import fcntl
 import hashlib
+import logging
 import os
 import signal
 import socket
@@ -570,6 +571,20 @@ def reset_masking() -> Iterator[None]:
     masking.reset()
     yield
     masking.reset()
+
+
+@pytest.fixture(autouse=True)
+def reset_log_output() -> Iterator[None]:
+    """Take MusicDrop's filter off ``logging.lastResort`` after every test.
+
+    A lifespan puts it there, and the handler is the process's own. uvicorn's
+    handlers need no reset: the suite never configures uvicorn's logging.
+    """
+    from app.activity.log_safety import safe_record
+
+    yield
+    if logging.lastResort is not None:
+        logging.lastResort.removeFilter(safe_record)  # type: ignore[arg-type]  # as in log_safety
 
 
 @pytest.fixture

@@ -13,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app import library_busy
 from app.activity import masking
+from app.activity.log_safety import protect_container_output
 from app.activity.recorder import get_recorder, reset_recorder
 from app.activity.store import close_connections
 from app.api.acquisition import router as acquisition_router
@@ -225,6 +226,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     wire_app_log_namespace()
     # And beets' own records, which an import would otherwise silence.
     wire_beets_log_output()
+    # Before beets opens: a plugin that fails to load is logged with its traceback.
+    protect_container_output()
     # Open the beets library once at startup (a SQLite connection we keep for
     # the process lifetime) and close it on shutdown. setup_beets always returns
     # a handle — missing BEETSDIR / config.yaml are created from the starter —

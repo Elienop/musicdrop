@@ -24,6 +24,8 @@ from beets.exceptions import UserError
 from beets.library import Library
 from beets.plugins import BeetsPlugin
 
+from app.activity import masking
+from app.beets.declared_credentials import declared_credential_values
 from app.beets.import_operation import loaded_file_operation
 from app.beets.library import LibraryHandle, close_library
 from app.beets.store_layout import StoreLayoutError, effective_config_paths
@@ -272,6 +274,7 @@ def open_beets(read: BeetsConfigRead) -> LibraryHandle:
     if read.fresh is not None:
         _install_config(read.fresh)
 
+    _tell_the_masker_beets_credentials()
     plugins.load_plugins()
     # A lookup that ran while ``load_plugins`` was still filling the list (e.g.
     # a request thread during Apply) cached a partial answer; drop it.
@@ -294,6 +297,28 @@ def open_beets(read: BeetsConfigRead) -> LibraryHandle:
         file_mtime_at_load=read.file_mtime_at_load,
         file_operation=loaded_file_operation(),
     )
+
+
+def _tell_the_masker_beets_credentials() -> None:
+    """Make the installed config's credentials known before a plugin can quote one.
+
+    beets logs a plugin that fails to load with its traceback (2.15.0
+    ``beets/plugins.py:553-554``). Not ``masking.refresh``, which also reads the
+    saved Plex, slskd and yubal settings, through ``settings.beets_dir`` and not
+    the directory being opened; the callers run it afterwards.
+
+    Never raises: beets opens with a config this cannot read, such as a YAML alias
+    that holds itself.
+    """
+    try:
+        for value in declared_credential_values():
+            masking.note(value)
+    except Exception as exc:
+        # The type only: the error can quote the value it failed on.
+        logger.warning(
+            "masking: could not read the beets config before its plugins load (%s)",
+            type(exc).__name__,
+        )
 
 
 def _read_config() -> confuse.Configuration | None:

@@ -36,6 +36,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
+from app.activity.log_safety import protect_container_output, safe_record
+
 APP = Path(__file__).resolve().parent.parent / "app"
 
 #: ``info`` ONLY. uvicorn's config drops ``debug`` too, but that is what DEBUG
@@ -289,3 +293,168 @@ def test_beets_output_is_left_alone_when_something_already_takes_it() -> None:
         assert logger.handlers == before
     finally:
         logging.getLogger().removeHandler(taker)
+
+
+#: Starts the real app under uvicorn's own config and then runs ``{body}``. The
+#: controls start the same app with the protection taken out, so a probe that
+#: stopped printing could not pass for one that prints nothing secret.
+_SECRET_PROBE = """
+import logging.config
+from uvicorn.config import LOGGING_CONFIG
+
+logging.config.dictConfig(LOGGING_CONFIG)
+
+from beets import logging as beets_logging
+from fastapi.testclient import TestClient
+
+from app import main
+from app.activity import masking
+
+if not {protected}:
+    main.protect_container_output = lambda: None
+
+def chained(text):
+    try:
+        raise OSError(text)
+    except OSError as cause:
+        raise RuntimeError("the request failed") from cause
+
+with TestClient(main.app):
+    {body}
+"""
+
+_SECRET = "fake-container-secret"
+
+#: One line from each way out: uvicorn's two handlers, and ``lastResort`` both as
+#: the handler beets was given and as what a library with none falls back to.
+_LOG_THE_SECRET = f"""
+    url = "http://host/x?key={_SECRET}"
+    masking.note("{_SECRET}")
+    logging.getLogger("app.x").warning("LINE-app %s", url)
+    try:
+        chained(url)
+    except RuntimeError:
+        logging.getLogger("uvicorn.error").exception("LINE-uvicorn")
+    logging.getLogger("uvicorn.access").info(
+        '%s - "%s %s HTTP/%s" %d', "1.2.3.4:5", "GET", "/LINE-access?key={_SECRET}", "1.1", 200
+    )
+    beets_logging.getLogger("beets").error("LINE-beets {{}}", OSError(url))
+    logging.getLogger("httpx").warning("LINE-httpx %s", url)
+"""
+
+_LINES = ("LINE-app", "LINE-uvicorn", "LINE-access", "LINE-beets", "LINE-httpx")
+
+
+def _secret_probe(body: str, *, protected: bool) -> str:
+    return _SECRET_PROBE.format(body=body.strip(), protected=protected)
+
+
+def test_a_known_credential_reaches_no_container_stream(tmp_path: Path) -> None:
+    out = _container_output(_secret_probe(_LOG_THE_SECRET, protected=True), tmp_path)
+
+    assert _SECRET not in out, out
+    for line in _LINES:
+        assert out.count(line) == 1, out
+    # The traceback's cause is where uvicorn's line quotes the address.
+    assert "    OSError: http://host/x?key=***" in out.splitlines(), out
+    printed = [line for line in out.splitlines() if line.partition("LINE-")[1]]
+    assert all("key=***" in line for line in printed if "LINE-uvicorn" not in line), out
+
+
+def test_without_the_protection_every_line_prints_the_credential(tmp_path: Path) -> None:
+    """The control for the test above: the same probe, the protection taken out."""
+    out = _container_output(_secret_probe(_LOG_THE_SECRET, protected=False), tmp_path)
+
+    assert out.count(_SECRET) == len(_LINES), out
+    assert "***" not in out
+
+
+_LOG_A_FORGED_LINE = r"""
+    try:
+        raise ValueError("x\r\nERROR:    forged\x1b[31m")
+    except ValueError as exc:
+        logging.getLogger("uvicorn.error").exception("LINE-uvicorn")
+        beets_logging.getLogger("beets").error("LINE-beets {}", exc)
+"""
+
+
+@pytest.mark.parametrize("protected", [True, False], ids=["protected", "control"])
+def test_a_forged_line_is_indented_in_the_container_output(tmp_path: Path, protected: bool) -> None:
+    out = _container_output(_secret_probe(_LOG_A_FORGED_LINE, protected=protected), tmp_path)
+
+    forged = [line for line in out.splitlines() if "ERROR:    forged" in line]
+    if protected:
+        assert forged == [r"    ERROR:    forged\x1b[31m"] * 2, out
+        assert "\x1b" not in out
+    else:
+        assert forged == ["ERROR:    forged\x1b[31m"] * 2, out
+
+
+#: A plugin that reads its own key and quotes it in the error that stops it loading.
+_BROKEN_PLUGIN = """
+from beets import config
+from beets.plugins import BeetsPlugin
+
+class BrokenProbe(BeetsPlugin):
+    def __init__(self):
+        super().__init__()
+        raise OSError("no answer from http://host/?key=" + config["lyrics"]["google_API_key"].get())
+"""
+
+
+@pytest.mark.parametrize("protected", [True, False], ids=["protected", "control"])
+def test_a_plugin_that_fails_at_boot_does_not_print_its_key(
+    tmp_path: Path, protected: bool
+) -> None:
+    """beets logs the traceback while the app is starting, before any other line here."""
+    beets_dir = tmp_path / "beets"
+    (tmp_path / "plugins").mkdir()
+    (tmp_path / "plugins" / "brokenprobe.py").write_text(_BROKEN_PLUGIN, encoding="utf-8")
+    beets_dir.mkdir()
+    (beets_dir / "config.yaml").write_text(
+        f"directory: {tmp_path / 'music'}\nlibrary: library.db\n"
+        f"pluginpath: {tmp_path / 'plugins'}\nplugins: [brokenprobe]\n"
+        f"lyrics:\n  google_API_key: {_SECRET}\n",
+        encoding="utf-8",
+    )
+
+    out = _container_output(_secret_probe("pass", protected=protected), tmp_path)
+
+    assert out.count("** error loading plugin brokenprobe") == 1, out
+    shown = "***" if protected else _SECRET
+    assert f"OSError: no answer from http://host/?key={shown}" in out, out
+    assert (_SECRET in out) is not protected, out
+
+
+def test_the_protection_goes_once_on_each_printing_handler_and_not_on_root(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Root's handlers are not MusicDrop's: under pytest they are caplog's."""
+    assert logging.lastResort is not None
+    assert logging.lastResort.filters == []  # an earlier test's was taken off again
+    names = ("uvicorn", "uvicorn.error", "uvicorn.access", "app", None)
+    handlers = {name: logging.NullHandler() for name in names}
+    for name, handler in handlers.items():
+        logger = logging.getLogger(name)
+        monkeypatch.setattr(logger, "handlers", [*logger.handlers, handler])
+
+    protect_container_output()
+    protect_container_output()
+
+    last_resort: list[object] = [*logging.lastResort.filters]
+    assert last_resort == [safe_record]
+    filters: dict[str | None, list[object]] = {n: [*h.filters] for n, h in handlers.items()}
+    assert filters == {
+        "uvicorn": [safe_record],
+        "uvicorn.error": [safe_record],
+        "uvicorn.access": [safe_record],
+        "app": [safe_record],
+        None: [],
+    }
+
+
+def test_the_protection_survives_a_logging_setup_without_a_last_resort(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(logging, "lastResort", None)
+    protect_container_output()

@@ -31,6 +31,9 @@ _UNSAFE: Final = re.compile(
     r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069\ud800-\udfff]"
 )
 
+#: Where uvicorn's handlers sit, and the one logger MusicDrop puts them on too.
+_PRINTING_LOGGERS: Final = ("uvicorn", "uvicorn.error", "uvicorn.access", "app")
+
 
 def clean(text: str) -> str:
     """``text`` with credentials blanked, then each unsafe character shown as its escape.
@@ -69,6 +72,24 @@ def safe_record(record: logging.LogRecord) -> logging.LogRecord:
     # The unmasked text ``Formatter.format`` left on the copy above.
     safe.__dict__.pop("message", None)
     return safe
+
+
+def protect_container_output() -> None:
+    """Put :func:`safe_record` on every handler that prints to the container output.
+
+    Those are uvicorn's two, which ``app`` shares, and ``logging.lastResort``, which
+    beets' lines and every logger without a handler print through. On the handlers,
+    because a logger's filter misses what its child loggers log.
+
+    Never on root's: a reader there, such as pytest's caplog, gets the original.
+    Never undone: uvicorn logs a failed shutdown after the app has stopped.
+    """
+    handlers = [h for name in _PRINTING_LOGGERS for h in logging.getLogger(name).handlers]
+    if logging.lastResort is not None:
+        handlers.append(logging.lastResort)
+    for handler in handlers:
+        # Adds nothing to a handler that has it already.
+        handler.addFilter(safe_record)  # type: ignore[arg-type]  # mypy targets 3.11; 3.12 takes a record
 
 
 def _escape(match: re.Match[str]) -> str:
