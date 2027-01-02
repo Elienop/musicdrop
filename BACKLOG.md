@@ -644,10 +644,10 @@ entry carries a dated correction block where the pass changed it._
    (TRaSH Guides: one dataset with subfolders). Say that instead of implying the split is the
    recommended shape.
 
-9. **Settings gets a Lidarr-style Tasks / Jobs / Logs section** (owner, 2026-09-19; taken up
+9. ~~**Settings gets a Lidarr-style Tasks / Jobs / Logs section**~~ (owner, 2026-09-19; taken up
    2027-01-01: *"a log or info that would help track what happened and what failed, helps also
-   diagnose issues or tripped connections"*). **BUILT: the history in PR #313 (2027-01-02),
-   the Log on `feat/activity-log` (2027-01-02).** The owner chose one page,
+   diagnose issues or tripped connections"*). **SHIPPED 2027-01-02: the history in PR #313 =
+   v0.64.0, the Log in PR #314 = v0.65.0.** The owner chose one page,
    **Settings → Activity**, with two halves:
    - **History (built).** One entry per job, newest first: problems listed (ten at first),
      successes folded behind a count, *Problems only*, 30 jobs per page, kept 90 days. Every job writes to it
@@ -865,7 +865,7 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
 
 ## Open bugs / hardening
 
-- **What the Log leaves open (2027-01-02, `feat/activity-log`, from the writers and the review
+- **What the Log leaves open (2027-01-02, PR #314, from the writers and the review
   seats).** Recorded, not built. One operator behind one password; the text that is not
   theirs is what another service or a download's tags put into a line.
   - **Output that never passes through logging is printed as it is:** a plugin's own `print`,
@@ -1350,7 +1350,8 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   - **Low: the "More lyrics actions" tooltip opens after every pick from that menu**, because
     the menu hands focus back to its button. Measured at 375 px: it sits above the button and
     does not cover the count. *Add to playlist* has the same pattern, so this is app-wide.
-  - **Low, cosmetic, for the owner's eye: the arrows in the Lyrics column sit on two lines.**
+  - **Low, cosmetic, seen by the owner 2027-01-01 and left as it is (*"its fine"*): the arrows
+    in the Lyrics column sit on two lines.** Not to be changed unasked.
     The glyphs share one line since 2026-12-31: the dash, the lyrics icon inside a button,
     and the bare icon, which carries `mr-5` for the arrow it does not have (UI seat). So on
     an album where every track has lyrics text the icon sits at the start of the word
@@ -1495,7 +1496,7 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     out of both paths). Code option for our line, tested in a scratch copy: log the error type
     and status instead of its text (key-bearing lines 24 to 0, same warnings, same outcomes);
     the cost is that a network failure no longer says why. It would also close the LRCLib
-    password on that line. **The log line is closed 2027-01-02 (`feat/activity-log`)**
+    password on that line. **The log line is closed 2027-01-02 (PR #314)**
     without that cost: known credentials are blanked by value in every line MusicDrop's
     handlers print and in the log file (code seat, measured under uvicorn's own logging
     config: key and password each printed once before, neither after). The redacted pane and
@@ -2565,7 +2566,7 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   listing gained a row it did not have while the refusal stood", which over-clears when an
   unrelated download lands. Search words: refusal, expiry, dismiss, stale sentence.
 - ~~**`logger.exception`'s traceback re-opens log injection for beets' own errors.**~~
-  **Closed 2027-01-02 (`feat/activity-log`)**: every later line of a record is indented four
+  **Closed 2027-01-02 (PR #314)**: every later line of a record is indented four
   spaces in the container output and in the log file, and control characters are shown as
   escapes, so a forged line cannot start at column 0 (code seat, measured: a forged
   `WARNING:` line at column 0 before, indented after). A crash traceback is now also kept in
@@ -6946,7 +6947,7 @@ Added by the 2026-08-28 sweeps:
 
 ## Recently shipped
 
-- **Settings → Activity: the Log (`feat/activity-log`, 2027-01-02).** The second half of
+- **Settings → Activity: the Log (PR #314 = v0.65.0, 2027-01-02).** The second half of
   Next up 9. What MusicDrop wrote to its log, newest first, 50 lines a page, with *Problems
   only*, *Refresh* and long records folded to their first and last line. Kept in five files
   of about 2 MB under the activity folder. Known credentials are blanked in those files, on
