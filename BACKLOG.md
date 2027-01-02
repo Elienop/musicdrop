@@ -908,9 +908,9 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     text, since the image starts uvicorn with `--ws none` (before, a handshake with an
     8,000-character address added about 20 KB and about 500 replaced the whole log in under
     a second). That slows it and does not stop it: about 37,000 of them still replace the
-    log, in 23 s from one client on loopback. A malformed request adds an 85-byte warning.
-    Both warnings show under *Problems only*, and the second advises installing a WebSocket
-    library, which is not needed. Two more ways were closed on this branch and log nothing
+    log, in 23 s from one client on loopback. The two upgrade warnings show under
+    *Problems only*, and the second advises installing a WebSocket library, which is not
+    needed. A malformed request adds an 85-byte warning. Two more ways were closed on this branch and log nothing
     now: a page address too long for the file system, and a sign-in whose password cannot
     be encoded. The container output gets every line, a handshake's address included
     (uvicorn's request line prints it, as it does any page request's), but Docker keeps it
@@ -924,9 +924,10 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     pool: then only `/api/health`, `/api/version` and the event stream answer, and the
     image's health check stays green (measured with a simulated silent folder). Only an
     address that names a folder outside the build gets there; a normal page address is
-    looked up inside the build only. Starlette cleans the path before it asks the disk
-    (`starlette/staticfiles.py`, `lookup_path`); the page route could too, and a few odd
-    addresses would then answer differently. Not built. A symlink loop on the disk under
+    looked up inside the build only. Starlette refuses an absolute address before it asks
+    the disk (`starlette/staticfiles.py`, `lookup_path`), but still looks up one that starts
+    with `..%2F`, so copying it closes half (code seat, measured by recording the lookups);
+    `/assets` has that half too. Not built. A symlink loop on the disk under
     an address ends in a 500, because Python 3.12's `resolve()` raises `RuntimeError` for
     it. Saving slskd or Plex settings with a lone surrogate answers 500 (signed in; nothing
     typed is logged and nothing is saved). FastAPI now has `app.frontend()` for a built

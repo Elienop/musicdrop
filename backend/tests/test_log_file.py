@@ -422,5 +422,7 @@ def test_a_refused_websocket_handshake_costs_little_and_keeps_its_text_out(
         added = _read(activity_dir)[before:]
 
     assert answer.split()[1] != b"101", answer
+    # uvicorn's own sentence: what was read does hold the handshake's lines.
+    assert "Unsupported upgrade request." in added
     assert "stranger" not in added
     assert len(added) < 1_000, added
