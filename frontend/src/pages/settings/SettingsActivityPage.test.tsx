@@ -240,8 +240,8 @@ describe("the jobs", () => {
     expect(within(section).queryByText("Album 1")).not.toBeInTheDocument();
   });
 
-  test("the fifty-first problem is one Show more away", async () => {
-    const problems = Array.from({ length: 51 }, (_, i) =>
+  test("a job shows its first ten problems, and each Show more adds fifty", async () => {
+    const problems = Array.from({ length: 120 }, (_, i) =>
       makeItem({
         label: `Problem ${i + 1}`,
         result: "attention",
@@ -252,9 +252,9 @@ describe("the jobs", () => {
       runs: [
         makeRun({
           id: 9,
-          counts: { sent_to_review: 51 },
+          counts: { sent_to_review: 120 },
           problems: problems.slice(0, 50),
-          problem_total: 51,
+          problem_total: 120,
         }),
       ],
       items: () => problems,
@@ -263,19 +263,90 @@ describe("the jobs", () => {
     renderPage();
 
     const section = await findRun(/^Import/);
-    expect(section).toHaveTextContent("51 problems");
+    expect(section).toHaveTextContent("120 problems");
+    const shown = () =>
+      within(section)
+        .getAllByRole("listitem")
+        .map((row) => row.querySelector("bdi")?.textContent);
+    const first = (count: number) =>
+      problems.slice(0, count).map((item) => item.label);
+    expect(shown()).toEqual(first(10));
+    expect(asked.items).toEqual([]);
+
     await user.click(
-      within(section).getByRole("button", { name: "Show more problems (1 left)" }),
+      within(section).getByRole("button", {
+        name: "Show more problems (110 left)",
+      }),
     );
-    expect(await within(section).findByText("Problem 51")).toBeInTheDocument();
-    expect(asked.items).toEqual(["9 problem 0+100"]);
+    expect(await within(section).findByText("Problem 60")).toBeInTheDocument();
+    expect(shown()).toEqual(first(60));
+    expect(within(section).getByText("Problem 11").closest("li")).toHaveFocus();
+
+    await user.click(
+      within(section).getByRole("button", {
+        name: "Show more problems (60 left)",
+      }),
+    );
+    expect(await within(section).findByText("Problem 110")).toBeInTheDocument();
+    expect(shown()).toEqual(first(110));
+    expect(within(section).getByText("Problem 61").closest("li")).toHaveFocus();
+
+    await user.click(
+      within(section).getByRole("button", {
+        name: "Show more problems (10 left)",
+      }),
+    );
+    expect(await within(section).findByText("Problem 120")).toBeInTheDocument();
     expect(
       within(section).queryByRole("button", { name: /Show more/ }),
     ).not.toBeInTheDocument();
-    expect(within(section).getByText("Problem 51").closest("li")).toHaveFocus();
+    expect(within(section).getByText("Problem 111").closest("li")).toHaveFocus();
+    // One read per press, and none for the list the page then shows.
+    expect(asked.items).toEqual([
+      "9 problem 0+60",
+      "9 problem 0+110",
+      "9 problem 0+160",
+    ]);
   });
 
-  test("problems that cannot be read leave the first fifty and the button", async () => {
+  test("ten problems are all shown, with no button", async () => {
+    const problems = Array.from({ length: 10 }, () =>
+      makeItem({ result: "failed", status: "failed" }),
+    );
+    serve({ runs: [makeRun({ problems })] });
+    renderPage();
+    const section = await findRun(/^Import/);
+    expect(within(section).getAllByRole("listitem")).toHaveLength(10);
+    expect(
+      within(section).queryByRole("button", { name: /Show more/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  test("an unknown status first seen on the eleventh problem stays off the successes line", async () => {
+    const problems = Array.from({ length: 11 }, (_, i) =>
+      makeItem({
+        label: `Problem ${i + 1}`,
+        result: "failed",
+        status: i < 10 ? "failed" : "never_answered",
+      }),
+    );
+    serve({
+      runs: [
+        makeRun({
+          counts: { imported: 3, failed: 10, never_answered: 1 },
+          problems,
+        }),
+      ],
+    });
+    renderPage();
+    const section = await findRun(/^Import/);
+    expect(within(section).queryByText("Problem 11")).not.toBeInTheDocument();
+    expect(within(section).getByText(/albums imported/)).toHaveTextContent(
+      /^3 albums imported$/,
+    );
+  });
+
+  test("problems that cannot be read leave the first ten and the button", async () => {
     const problems = Array.from({ length: 50 }, (_, i) =>
       makeItem({ label: `Problem ${i + 1}`, result: "failed", status: "failed" }),
     );
@@ -286,14 +357,14 @@ describe("the jobs", () => {
 
     const section = await findRun(/^Import/);
     await user.click(
-      within(section).getByRole("button", { name: "Show more problems (10 left)" }),
+      within(section).getByRole("button", { name: "Show more problems (50 left)" }),
     );
     expect(await within(section).findByRole("alert")).toHaveTextContent(
       "Couldn’t load more.",
     );
-    expect(within(section).getByText("Problem 50")).toBeInTheDocument();
+    expect(within(section).getAllByRole("listitem")).toHaveLength(10);
     const more = within(section).getByRole("button", {
-      name: "Show more problems (10 left)",
+      name: "Show more problems (50 left)",
     });
     expect(more).toHaveFocus();
     // At the left edge, so the message beside it moves nothing.
@@ -1111,6 +1182,52 @@ describe("a running job", () => {
     // Once: its lines cannot change any more.
     await act(() => vi.advanceTimersByTimeAsync(9_000));
     expect(asked.items).toHaveLength(reads + 1);
+  });
+
+  test("its problems stay at ten until Show more, and stay open when it ends", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const problems = Array.from({ length: 14 }, (_, i) =>
+      makeItem({ label: `Problem ${i + 1}`, result: "failed", status: "failed" }),
+    );
+    const run = makeRun({
+      id: 7,
+      outcome: "running",
+      finished_at: null,
+      problems: problems.slice(0, 9),
+    });
+    const runs = [run];
+    const asked = serve({ runs, items: () => problems });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    renderPage();
+    const section = await findRun(/^Import/);
+    const rows = () => within(section).getAllByRole("listitem");
+    expect(rows()).toHaveLength(9);
+
+    runs[0] = { ...run, problems, problem_total: 14 };
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    const more = await within(section).findByRole("button", {
+      name: "Show more problems (4 left)",
+    });
+    expect(rows()).toHaveLength(10);
+    await user.click(more);
+    expect(await within(section).findByText("Problem 14")).toBeInTheDocument();
+    expect(within(section).getByText("Problem 11").closest("li")).toHaveFocus();
+    expect(asked.items).toEqual(["7 problem 0+60"]);
+
+    // The last read, for the job's end, fails: what came with the job is left.
+    let failed = 0;
+    server.use(
+      http.get(ITEMS_URL, () => {
+        failed += 1;
+        return new HttpResponse(null, { status: 500 });
+      }),
+    );
+    runs[0] = { ...runs[0], outcome: "done", finished_at: today(48) };
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    await waitFor(() => expect(section).not.toHaveTextContent("Running"));
+    await waitFor(() => expect(failed).toBeGreaterThan(0));
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(rows()).toHaveLength(14);
   });
 
   test("a running job reads Running and is polled", async () => {

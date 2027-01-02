@@ -35,8 +35,9 @@ import {
 } from "@/pages/settings/activity/activityWords";
 import { useFocusFirstNew } from "@/pages/settings/activity/useFocusFirstNew";
 
-/** Lines shown at first and added per press. Also how many problems the server
- * sends along with a job. */
+/** Problems a job shows at first. The server sends more of them with the job. */
+const FIRST_PROBLEMS = 10;
+/** Successes shown at first, and lines a press adds to either list. */
 const LINES = 50;
 
 /** How one result looks. The words beside it always say the same. */
@@ -293,20 +294,22 @@ export function ShowMore({
   );
 }
 
-/** A job's problems, always open. The first fifty come with the job; only
- * "Show more" asks for the rest. */
+/** A job's problems: the first ten are always open, and "Show more" reads the
+ * longer list from the server, also when its rows came with the job. Those rows
+ * stand in if that list is lost later, when its last read fails as the job ends. */
 export function RunProblems({ run }: Readonly<{ run: ActivityRun }>) {
-  const [limit, setLimit] = useState(LINES);
+  const [limit, setLimit] = useState(FIRST_PROBLEMS);
   const readLonger = useReadLonger();
   const running = run.outcome === "running";
-  const longer = limit > LINES;
+  const longer = limit > FIRST_PROBLEMS;
   const query = useRunItems(run.id, {
     result: "problem",
     limit,
     enabled: longer,
     running,
   });
-  const items = (longer ? query.data?.rows : undefined) ?? run.problems;
+  const items =
+    (longer ? query.data?.rows : undefined) ?? run.problems.slice(0, limit);
   const { listRef, expectMore } = useFocusFirstNew(items.length);
   const left = run.problem_total - items.length;
   const next = items.length + LINES;
@@ -392,6 +395,7 @@ export function RunSuccesses({ run }: Readonly<{ run: ActivityRun }>) {
   const items = query.data?.rows ?? [];
   const { listRef, expectMore } = useFocusFirstNew(items.length);
 
+  // All that came with the job, not only the ones on screen.
   const problems = new Set(run.problems.map((item) => item.status));
   const line = foldedLine(run.counts, problems, { running });
   const name = foldedName(run.counts, problems, { running });
