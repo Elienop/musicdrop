@@ -96,6 +96,57 @@ def test_the_walk_can_actually_see_the_calls_it_is_judging() -> None:
     assert ("logger", "info", 1) in _calls(planted)
 
 
+#: The loggers outside ``app.*`` that app code may name, each with its reason.
+_ALLOWED_LOGGERS = {
+    "app": "the family's own root, which ``main.wire_app_log_namespace`` wires",
+    "uvicorn.error": "the operator's boot logger: it prints before that wiring has run",
+}
+
+
+def _logger_names(tree: ast.AST) -> list[tuple[str, int]]:
+    """Every string literal passed to ``logging.getLogger``, as (name, lineno).
+
+    beets' own ``getLogger`` (imported as ``beets_logging``) is not stdlib's and
+    is not judged here.
+    """
+    return [
+        (node.args[0].value, node.lineno)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and ast.unparse(node.func) == "logging.getLogger"
+        and node.args
+        and isinstance(node.args[0], ast.Constant)
+        and isinstance(node.args[0].value, str)
+    ]
+
+
+def _outside_the_namespace(tree: ast.AST) -> list[tuple[str, int]]:
+    return [
+        (name, lineno)
+        for name, lineno in _logger_names(tree)
+        if not name.startswith("app.") and name not in _ALLOWED_LOGGERS
+    ]
+
+
+def test_every_app_logger_is_in_the_app_namespace() -> None:
+    """Handlers go on the ``app`` logger, so a name outside it misses them."""
+    offenders = [
+        f"{path.relative_to(APP.parent)}:{lineno} {name}"
+        for path, tree in _sources()
+        for name, lineno in _outside_the_namespace(tree)
+    ]
+    assert offenders == [], (
+        "name these loggers ``app.*`` (``__name__`` is), or add the name and its "
+        "reason to ``_ALLOWED_LOGGERS``:\n  " + "\n  ".join(offenders)
+    )
+
+    # The controls: the walk sees the real calls, and flags a name outside.
+    seen = {name for _, tree in _sources() for name, _ in _logger_names(tree)}
+    assert "app.artwork" in seen, seen
+    planted = ast.parse('log = logging.getLogger("musicdrop.x")\n')
+    assert _outside_the_namespace(planted) == [("musicdrop.x", 1)]
+
+
 #: The child that measures the namespace. In a SUBPROCESS because
 #: ``dictConfig`` is destructive — non-incremental it closes every existing
 #: handler, which under pytest are the capture handlers the rest of the run

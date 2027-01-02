@@ -23,7 +23,7 @@ def _png(width: int, height: int) -> bytes:
 
 
 def _records(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
-    return [record for record in caplog.records if record.name == "musicdrop.artwork"]
+    return [record for record in caplog.records if record.name == "app.artwork"]
 
 
 def test_a_repeated_condition_reports_once(caplog: pytest.LogCaptureFixture) -> None:
@@ -32,7 +32,7 @@ def test_a_repeated_condition_reports_once(caplog: pytest.LogCaptureFixture) -> 
     288-336 records. Unthrottled, the one fact an operator needs is buried in
     its own repetitions.
     """
-    with caplog.at_level(logging.WARNING, logger="musicdrop.artwork"):
+    with caplog.at_level(logging.WARNING, logger="app.artwork"):
         for _ in range(50):
             warn_throttled("cache-write", "dir is unwritable: %s", "EACCES")
 
@@ -43,7 +43,7 @@ def test_a_repeated_condition_reports_once(caplog: pytest.LogCaptureFixture) -> 
 def test_distinct_conditions_each_report(caplog: pytest.LogCaptureFixture) -> None:
     """Throttling is per CONDITION, so a second, different fault is never
     silenced by the first — that would trade spam for a blind spot."""
-    with caplog.at_level(logging.WARNING, logger="musicdrop.artwork"):
+    with caplog.at_level(logging.WARNING, logger="app.artwork"):
         warn_throttled("cache-write", "unwritable")
         warn_throttled("cache-read", "unreadable")
         warn_throttled("cache-write", "unwritable again")
@@ -58,7 +58,7 @@ def test_the_condition_reports_again_after_the_interval(
     to still be visible, or the log stops being evidence of the CURRENT state."""
     clock = {"now": 1000.0}
     monkeypatch.setattr("app.artwork.degrade.time.monotonic", lambda: clock["now"])
-    with caplog.at_level(logging.WARNING, logger="musicdrop.artwork"):
+    with caplog.at_level(logging.WARNING, logger="app.artwork"):
         warn_throttled("cache-write", "first")
         clock["now"] += LOG_THROTTLE_SECONDS - 0.01
         warn_throttled("cache-write", "suppressed")
@@ -73,7 +73,7 @@ def test_reset_clears_the_throttle() -> None:
     suppresses the next test's assertion and the suite goes order-dependent."""
     warn_throttled("cache-write", "first")
     reset_log_throttle()
-    logger = logging.getLogger("musicdrop.artwork")
+    logger = logging.getLogger("app.artwork")
     seen: list[str] = []
     handler = logging.Handler()
     handler.emit = lambda record: seen.append(record.getMessage())  # type: ignore[method-assign]  # test probe
@@ -94,7 +94,7 @@ def test_derive_returns_a_thumb_for_a_real_image() -> None:
 
 
 def test_derive_degrades_to_the_original_and_says_so(caplog: pytest.LogCaptureFixture) -> None:
-    with caplog.at_level(logging.WARNING, logger="musicdrop.artwork"):
+    with caplog.at_level(logging.WARNING, logger="app.artwork"):
         data, mime = derive_thumb_or_degrade(b"not-an-image", "image/png", subject="album 7")
 
     assert (data, mime) == (b"not-an-image", "image/png")

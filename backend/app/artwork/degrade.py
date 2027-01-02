@@ -22,7 +22,7 @@ from typing import Final
 from app.artwork.images import FALLBACK_CONTENT_TYPE, header_safe_content_type
 from app.artwork.thumbs import THUMB_MIME, ThumbError, make_thumb
 
-_log = logging.getLogger("musicdrop.artwork")
+_log = logging.getLogger("app.artwork")
 
 LOG_THROTTLE_SECONDS: Final = 60.0
 

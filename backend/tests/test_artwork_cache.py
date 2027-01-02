@@ -76,7 +76,7 @@ def _artwork_records(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord
     Asserting on ``caplog.records`` wholesale makes a test hostage to any
     unrelated WARNING any other logger happens to emit during it.
     """
-    return [record for record in caplog.records if record.name == "musicdrop.artwork"]
+    return [record for record in caplog.records if record.name == "app.artwork"]
 
 
 def test_get_miss_when_empty(cache: ArtistImageCache) -> None:
@@ -335,7 +335,7 @@ def test_get_survives_a_non_utf8_mime_sidecar(
     (mime_path,) = tmp_path.glob("*.mime")
     mime_path.write_bytes(b"\xff\xfe")
 
-    with caplog.at_level(logging.WARNING, logger="musicdrop.artwork"):
+    with caplog.at_level(logging.WARNING, logger="app.artwork"):
         got = cache.get("ABBA")
 
     assert isinstance(got, CachedImage)
@@ -355,7 +355,7 @@ def test_get_treats_unreadable_bytes_as_nothing_cached(
 
     with (
         unittest.mock.patch.object(Path, "read_bytes", side_effect=OSError(5, "I/O error")),
-        caplog.at_level(logging.WARNING, logger="musicdrop.artwork"),
+        caplog.at_level(logging.WARNING, logger="app.artwork"),
     ):
         got = cache.get("ABBA")
 
@@ -420,13 +420,13 @@ def test_get_thumb_degrade_leaves_an_operator_visible_trace(
     underlying exception's type name), and must not change what is served.
     """
     cache.store_positive("ABBA", b"corrupt-not-an-image", "image/png")
-    with caplog.at_level(logging.WARNING, logger="musicdrop.artwork"):
+    with caplog.at_level(logging.WARNING, logger="app.artwork"):
         thumb = cache.get_thumb("ABBA")
 
     assert thumb is not None
     assert thumb.data == b"corrupt-not-an-image"
     assert thumb.content_type == "image/png"
-    (record,) = [r for r in caplog.records if r.name == "musicdrop.artwork"]
+    (record,) = [r for r in caplog.records if r.name == "app.artwork"]
     assert record.levelno == logging.WARNING
     assert "ABBA" in record.getMessage()
     assert "UnidentifiedImageError" in record.getMessage()
@@ -836,7 +836,7 @@ def test_a_failed_write_back_leaves_the_strand_exactly_as_it_was(
     key = cache._key("ABBA")
     before = _strand(cache, "ABBA", b"stranded", "image/png")
 
-    with caplog.at_level(logging.WARNING, logger="musicdrop.artwork"):
+    with caplog.at_level(logging.WARNING, logger="app.artwork"):
         got = cache.get("ABBA")  # must not raise
 
     assert isinstance(got, CachedImage)
@@ -1420,7 +1420,7 @@ def test_a_refused_unlink_is_reported_once_not_per_slot(
         raise PermissionError(13, "Permission denied")
 
     monkeypatch.setattr(Path, "unlink", boom)
-    with caplog.at_level(logging.WARNING, logger="musicdrop.artwork"):
+    with caplog.at_level(logging.WARNING, logger="app.artwork"):
         assert cache.clear_auto("ABBA") is False
 
     assert len(_artwork_records(caplog)) == 1

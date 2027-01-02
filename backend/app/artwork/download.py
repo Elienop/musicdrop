@@ -21,7 +21,7 @@ from fastapi.concurrency import run_in_threadpool
 from app.artwork.images import FALLBACK_CONTENT_TYPE, MAX_IMAGE_BYTES, header_safe_content_type
 from app.artwork.source import ResolvedImage, TransientSourceError
 
-_log = logging.getLogger("musicdrop.artwork")
+_log = logging.getLogger("app.artwork")
 
 # One message for EVERY blocked-host / connection failure. Collapsing them is
 # deliberate: distinct "connection refused" vs "no route" vs "blocked host"

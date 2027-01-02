@@ -62,13 +62,13 @@ def test_degrade_leaves_an_operator_visible_trace(
     to be findable — silently serving full-size covers forever looks exactly
     like the thumb feature never shipping.
     """
-    with caplog.at_level(logging.WARNING, logger="musicdrop.artwork"):
+    with caplog.at_level(logging.WARNING, logger="app.artwork"):
         got = CoverThumbCache(tmp_path).get(7, '"1-1"', lambda: (b"garbage", "image/png"))
 
     assert got is not None
     assert got.data == b"garbage"
     assert got.content_type == "image/png"
-    (record,) = [r for r in caplog.records if r.name == "musicdrop.artwork"]
+    (record,) = [r for r in caplog.records if r.name == "app.artwork"]
     assert record.levelno == logging.WARNING
     assert "album 7" in record.getMessage()
     assert "UnidentifiedImageError" in record.getMessage()

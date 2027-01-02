@@ -25,7 +25,7 @@ from beets.library import Library
 
 from app.models.completeness import AlbumMissingReport, MissingReleaseTrack, ReportStatus
 
-_log = logging.getLogger("musicdrop.completeness")
+_log = logging.getLogger("app.beets.completeness")
 
 # Immutable release data keyed by mb_albumid. beets caches nothing (missing.py
 # has a TODO); AlbumInfo holds no live config/plugin refs so it is safe to keep

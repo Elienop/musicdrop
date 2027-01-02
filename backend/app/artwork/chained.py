@@ -13,7 +13,7 @@ import logging
 
 from app.artwork.source import ArtistImageSource, ResolvedImage, TransientSourceError
 
-_log = logging.getLogger("musicdrop.artwork")
+_log = logging.getLogger("app.artwork")
 
 
 class ChainedArtistImageSource:
