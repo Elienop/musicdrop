@@ -644,10 +644,10 @@ entry carries a dated correction block where the pass changed it._
    (TRaSH Guides: one dataset with subfolders). Say that instead of implying the split is the
    recommended shape.
 
-9. **Settings gets a Lidarr-style Tasks / Jobs / Logs section** (owner, 2026-09-19; taken up
+9. ~~**Settings gets a Lidarr-style Tasks / Jobs / Logs section**~~ (owner, 2026-09-19; taken up
    2027-01-01: *"a log or info that would help track what happened and what failed, helps also
-   diagnose issues or tripped connections"*). **BUILT: the history in PR #313 (2027-01-02),
-   the Log on `feat/activity-log` (2027-01-02).** The owner chose one page,
+   diagnose issues or tripped connections"*). **SHIPPED 2027-01-02: the history in PR #313 =
+   v0.64.0, the Log in PR #314 = v0.65.0.** The owner chose one page,
    **Settings → Activity**, with two halves:
    - **History (built).** One entry per job, newest first: problems listed (ten at first),
      successes folded behind a count, *Problems only*, 30 jobs per page, kept 90 days. Every job writes to it
@@ -865,7 +865,7 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
 
 ## Open bugs / hardening
 
-- **What the Log leaves open (2027-01-02, `feat/activity-log`, from the writers and the review
+- **What the Log leaves open (2027-01-02, PR #314, from the writers and the review
   seats).** Recorded, not built. One operator behind one password; the text that is not
   theirs is what another service or a download's tags put into a line.
   - **Output that never passes through logging is printed as it is:** a plugin's own `print`,
@@ -927,16 +927,66 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     looked up inside the build only. Starlette refuses an absolute address before it asks
     the disk (`starlette/staticfiles.py`, `lookup_path`), but still looks up one that starts
     with `..%2F`, so copying it closes half (code seat, measured by recording the lookups);
-    `/assets` has that half too. Not built. A symlink loop on the disk under
-    an address ends in a 500, because Python 3.12's `resolve()` raises `RuntimeError` for
-    it. Saving slskd or Plex settings with a lone surrogate answers 500 (signed in; nothing
-    typed is logged and nothing is saved). FastAPI now has `app.frontend()` for a built
+    `/assets` has that half too. Not built. FastAPI now has `app.frontend()` for a built
     frontend; it is not a drop-in, since it sends the page only to requests that accept
     HTML and sets no `no-cache`.
-  - **The command-line hasher.** `python -m app.auth.hash_password` ends in a traceback,
-    with no hash printed, when the password is not valid UTF-8 text (measured 2027-01-02
-    with one stray byte, under a UTF-8 and a C locale; terminal only, and older than this
-    branch). The two web routes answer 422 for the same password since this branch.
+    **Closed 2027-01-02 on `fix/small-cleanup`:** a symlink loop under a page address
+    answered 500 (Python 3.12's `resolve()` raises `RuntimeError` for one); the route now
+    looks the address up in Starlette's own order (`os.path.normpath`, then
+    `os.path.realpath`) and such an address gets the page. Tidying the address first also
+    closes an older gap the security seat found: on Python 3.12 `realpath` leaves what
+    follows a loop unresolved, so an address that stepped back over a loop
+    (`/loop/..%2Flink`) was served a file outside the build, with no sign-in, when the
+    build folder held a link pointing out of it. The image's build has no such link; only
+    a hand-made static folder was exposed. Saving slskd or Plex settings with a lone
+    surrogate answered 500; the eight text fields of those two bodies now refuse it with a
+    422 and nothing is saved.
+    What that leaves:
+    - The 422 shows Pydantic's own sentence (*Input should be a valid string, unable to
+      parse raw data as a unicode string*), as yubal's address and a Folder source's name
+      already did. A sentence of ours would need a validator function.
+    - The refusal comes from giving the field a length limit of zero
+      (`StringConstraints(min_length=0)`, `app/models/slskd.py`): Pydantic 2.13.4 refuses
+      the character only on a field with a length, pattern or trimming rule, and accepts
+      it on a plain `str` (measured). That is its behaviour, not a promise found in its
+      docs; the eight tests fail if it changes.
+    - A slskd or Plex setting given in the ENVIRONMENT with a byte that is not UTF-8
+      makes a save that leaves that field alone answer 500, until one save replaces that
+      field; once a settings file exists the environment value is no longer used. For the
+      webhook secret every webhook call answers 500 until then too (refused, nobody gets
+      in). Remedy: type the value on the page. A settings file edited by hand to hold
+      such a byte makes every route of that service answer 500 until the file is fixed
+      (both seats, measured for slskd; Plex shares the loading code, read).
+    - The lookup is deliberately NOT strict (`realpath(..., strict=True)`). That was
+      tried on the same branch and taken out: a strict lookup stops at the first missing
+      part, so one request without a sign-in told whether a path outside the build
+      exists (security seat, measured on the real app: a made-up album folder and the
+      installed beets version were confirmed by asking names). A test pins that two
+      such addresses get the same answer.
+    - Left open by that choice, on Python 3.12 only: a link whose OWN text steps back
+      over a loop is served the outside file (`out`, a link in the build that points out
+      of it, plus `self -> self/../out`). It needs two hand-made links, one of them in
+      the build folder; the image has none. `main` before this branch served it too.
+    - A patient visitor can still tell real names from made-up ones outside the build by
+      TIME, as before this branch and as through `/assets`: about 1,900 short parts after
+      the path, 60 requests a name, right 85 % of the time (security seat, on one
+      machine, no network between). Answering the page without asking the disk when the
+      tidied address lies outside the build would silence this route (seat, tried on a
+      copy); it is a new mechanism, `/assets` would go on telling, and it is not built.
+    - Answers that changed with the tidying: a NUL that a later `..` removes, or that
+      follows a loop, is no longer a 404, and `..` after a link follows the text, not the
+      link's target.
+    - Two odd disk states still end a page request in a 500 (security seat): a chain of
+      1,200 links, and a loop inside `/assets` (Starlette's own code). A build file the
+      app may not read answers 200 with no body and a traceback in the log. A visitor
+      can create none of them.
+  - ~~**The command-line hasher.**~~ **Closed 2027-01-02 on `fix/small-cleanup`.**
+    `python -m app.auth.hash_password` ended in a traceback, with no hash printed, for a
+    password that is not valid UTF-8 text. It now prints the web routes' sentence on
+    stderr, nothing on stdout, and exits 2 (checked on a real pseudo terminal under a
+    UTF-8 and a C locale, and with piped input). Left: Ctrl-D at the prompt still ends in
+    an `EOFError` traceback (older; it shows no password), and with stderr closed
+    (`2>&-`) the messages land on stdout, as the older ones already did.
   - **Size and modes.** Five files are at most about 10.3 MB: the size check counts the new
     record in characters, so a file can end about 60 KB over. The files take the process's
     umask (0644 under the usual one) inside a folder created 0700; a `log/` folder that
@@ -1350,7 +1400,8 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   - **Low: the "More lyrics actions" tooltip opens after every pick from that menu**, because
     the menu hands focus back to its button. Measured at 375 px: it sits above the button and
     does not cover the count. *Add to playlist* has the same pattern, so this is app-wide.
-  - **Low, cosmetic, for the owner's eye: the arrows in the Lyrics column sit on two lines.**
+  - **Low, cosmetic, seen by the owner 2027-01-01 and left as it is (*"its fine"*): the arrows
+    in the Lyrics column sit on two lines.** Not to be changed unasked.
     The glyphs share one line since 2026-12-31: the dash, the lyrics icon inside a button,
     and the bare icon, which carries `mr-5` for the arrow it does not have (UI seat). So on
     an album where every track has lyrics text the icon sits at the start of the word
@@ -1495,7 +1546,7 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     out of both paths). Code option for our line, tested in a scratch copy: log the error type
     and status instead of its text (key-bearing lines 24 to 0, same warnings, same outcomes);
     the cost is that a network failure no longer says why. It would also close the LRCLib
-    password on that line. **The log line is closed 2027-01-02 (`feat/activity-log`)**
+    password on that line. **The log line is closed 2027-01-02 (PR #314)**
     without that cost: known credentials are blanked by value in every line MusicDrop's
     handlers print and in the log file (code seat, measured under uvicorn's own logging
     config: key and password each printed once before, neither after). The redacted pane and
@@ -2136,6 +2187,19 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   plexapi exposes an account's share filter as an opaque string, `MyPlexUser.filterMusic`
   (`myplex.py:1236`; `app/plex/service.py` already loads `account.users()`). Display only: the
   sync must keep asking Plex as the user rather than evaluating the filter itself.
+- **Low: under heavy load the frontend suite fails in more than one place** (2027-01-02,
+  frontend writer on `fix/small-cleanup`, measured with busy loops on a 32-core machine). The
+  Soulseek test that draws 1,001 rows took 3 s in a quiet coverage run and up to 10 s with
+  24 cores taken, so it has its own 15 s limit since that branch (it was the one that
+  stopped a scan's coverage step on 2026-12-31). Next to fall, at 24 cores taken and not at
+  8 or 16: two *Show more* tests in `SettingsActivityPage.test.tsx`, on Testing Library's
+  1,000 ms wait for a row. Not changed: one test at a time is not the answer there. What
+  works today is running the coverage step with fewer workers when the machine is busy
+  (`--maxWorkers=6` passed everything at load 45, where the plain run had 11 failures in 10
+  files and none of them in the Soulseek file). Making the coverage target choose its
+  worker count from the load is a new mechanism and is not built. No CI log still
+  available shows a vitest timeout (code seat: the last 100 failed runs searched, about 30
+  of those logs gone).
 - **Frontend test environment: jsdom waits for vitest again** (2026-12-29, measured on
   Dependabot's frontend group of 16 updates). jsdom 31.3.0 renamed `lib/generated/idl/utils.js`
   to `webidl2js-api.js`; vitest 5.1.2 loads the old name by path (its `dist/chunks/index.*.js`),
@@ -2565,7 +2629,7 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   listing gained a row it did not have while the refusal stood", which over-clears when an
   unrelated download lands. Search words: refusal, expiry, dismiss, stale sentence.
 - ~~**`logger.exception`'s traceback re-opens log injection for beets' own errors.**~~
-  **Closed 2027-01-02 (`feat/activity-log`)**: every later line of a record is indented four
+  **Closed 2027-01-02 (PR #314)**: every later line of a record is indented four
   spaces in the container output and in the log file, and control characters are shown as
   escapes, so a forged line cannot start at column 0 (code seat, measured: a forged
   `WARNING:` line at column 0 before, indented after). A crash traceback is now also kept in
@@ -3184,6 +3248,19 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   closed when no secret is set. It is filed now because slice 1 changed its *role*: it
   used to be one lock among many equals, and is now the single exception in a locked
   house.
+
+- **Low, likelier than it sounds: a Plex token pasted with an invisible character is saved,
+  then Test and the lists answer 500** (2027-01-02, security seat on `fix/small-cleanup`,
+  measured; older than that branch). A zero-width space or curly quotes are valid text,
+  so the save answers 200. Python's `http/client.py` then cannot put the token in a
+  header (`UnicodeEncodeError`, a `ValueError`), and Test plus the users, sections and
+  playlists lists each answer 500 with a traceback; the token is not in the log. slskd
+  shows its normal "Couldn't reach" line for the same token, because its code catches
+  `ValueError` (`app/slskd/service.py`). Seat's remedy, tried on a private copy (314 Plex
+  tests passed): add `ValueError` to the six `except (PlexApiException,
+  RequestException)` lines in `app/plex/service.py` and `app/plex/playlists_pull.py`.
+  Not taken on that branch: a Plex SYNC with such a token was not tested, so six lines
+  may not be all of it. Same family as the entry below.
 
 - **`POST /api/plex/test` reports success for a server that sent nothing, and 500s on one
   that sent the wrong thing (2026-08-30, found while re-deriving the auth justifications
@@ -6946,7 +7023,16 @@ Added by the 2026-08-28 sweeps:
 
 ## Recently shipped
 
-- **Settings → Activity: the Log (`feat/activity-log`, 2027-01-02).** The second half of
+- **Small cleanup after Activity (`fix/small-cleanup`, 2027-01-02).** Three crashes recorded
+  during the Log work now answer properly: a page address that runs into a symlink loop
+  gets the page (was 500); the command-line password hasher refuses a password that is not
+  UTF-8 in one line (was a traceback); slskd and Plex settings that hold a lone surrogate
+  are refused with a 422 (was 500). The page route tidies the address before it looks it
+  up, which also stops an address that steps back over a symlink loop from reaching a
+  link that points outside the build. The 1,001-row Soulseek test has a 15 s limit of its
+  own.
+  What is left is under "What the Log leaves open" and the load entry in Open bugs.
+- **Settings → Activity: the Log (PR #314 = v0.65.0, 2027-01-02).** The second half of
   Next up 9. What MusicDrop wrote to its log, newest first, 50 lines a page, with *Problems
   only*, *Refresh* and long records folded to their first and last line. Kept in five files
   of about 2 MB under the activity folder. Known credentials are blanked in those files, on

@@ -221,3 +221,50 @@ def test_a_file_outside_the_build_is_never_served(tmp_path: Path, address: str) 
     resp = TestClient(_app(tmp_path)).get(address.format(folder=tmp_path))
     assert resp.status_code == 200
     assert 'id="root"' in resp.text
+
+
+@pytest.mark.parametrize("address", ["/link_out", "/loop/..%2Flink_out"])
+def test_a_link_in_the_build_to_a_file_outside_it_is_never_served(
+    tmp_path: Path, address: str
+) -> None:
+    """Asked for by name, and by stepping back over a symlink loop."""
+    (tmp_path / "outside.txt").write_text("outside")
+    app = _app(tmp_path)
+    (tmp_path / "dist" / "link_out").symlink_to(tmp_path / "outside.txt")
+    (tmp_path / "dist" / "loop").symlink_to("loop")
+
+    resp = TestClient(app).get(address)
+
+    assert resp.status_code == 200
+    assert 'id="root"' in resp.text
+
+
+@pytest.mark.parametrize("after", ["%00", "..%2Fdist/favicon.svg"])
+def test_an_answer_never_tells_whether_a_path_outside_the_build_exists(
+    tmp_path: Path, after: str
+) -> None:
+    """By what follows the path: a NUL, and a step back into the build."""
+    (tmp_path / "there").write_text("outside")
+    client = TestClient(_app(tmp_path))
+
+    there = client.get(f"/%2F{tmp_path}/there/{after}")
+    missing = client.get(f"/%2F{tmp_path}/other/{after}")
+
+    assert (there.status_code, there.content) == (missing.status_code, missing.content)
+
+
+@pytest.mark.parametrize("address", ["/loop", "/loop/artists", "/%2F{folder}/loop"])
+def test_an_address_that_meets_a_symlink_loop_opens_the_page(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, address: str
+) -> None:
+    """Inside the build and outside it: not a build file, so the page, like any other."""
+    client = served_as_uvicorn_does(_app(tmp_path))
+    for folder in (tmp_path, tmp_path / "dist"):
+        (folder / "loop").symlink_to("loop")
+
+    with caplog.at_level(logging.WARNING):
+        resp = client.get(address.format(folder=tmp_path))
+
+    assert caplog.text == ""
+    assert resp.status_code == 200
+    assert 'id="root"' in resp.text

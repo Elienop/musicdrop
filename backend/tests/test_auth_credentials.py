@@ -18,6 +18,7 @@ from typing import Any
 
 import pytest
 
+from app.api.auth import _UNENCODABLE_PASSWORD_DETAIL
 from app.auth.gate import auth_posture, boot_auth_posture
 from app.auth.hash_password import main
 from app.auth.passwords import (
@@ -284,7 +285,7 @@ def test_a_racing_writer_wins_and_the_loser_adopts_its_secret(
 # --------------------------------------------------------------------------
 
 
-def _run_cli(stdin: str, cwd: Path) -> subprocess.CompletedProcess[str]:
+def _run_cli(stdin: str, cwd: Path, *, io_encoding: str = "") -> subprocess.CompletedProcess[str]:
     """Run the generator CLI with ``stdin`` piped in.
 
     ``start_new_session=True`` is NOT optional and NOT tidiness. ``getpass``
@@ -295,14 +296,17 @@ def _run_cli(stdin: str, cwd: Path) -> subprocess.CompletedProcess[str]:
     ``setsid`` detaches the child, ``/dev/tty`` then fails to open, and getpass
     falls back to the pipe. Verified both ways under ``script(1)``: without it
     the child reports a tty, with it the child has none.
+
+    ``io_encoding`` is the child's ``PYTHONIOENCODING``; empty leaves it to the locale.
     """
     return subprocess.run(
         [sys.executable, "-m", "app.auth.hash_password"],
         input=stdin,
         capture_output=True,
         text=True,
+        errors="surrogateescape",
         cwd=cwd,
-        env={**os.environ, "PYTHONWARNINGS": "ignore"},
+        env={**os.environ, "PYTHONWARNINGS": "ignore", "PYTHONIOENCODING": io_encoding},
         timeout=120,
         check=False,
         start_new_session=True,
@@ -347,6 +351,27 @@ def test_the_cli_refuses_an_empty_password() -> None:
     assert out.returncode == 2
     assert out.stdout.strip() == ""
     assert "empty or only whitespace" in out.stderr
+
+
+@pytest.mark.parametrize(
+    "io_encoding",
+    [
+        # The prompt itself cannot read it, as on every terminal.
+        pytest.param("utf-8:strict", id="refused-by-the-prompt"),
+        # Piped under a C locale the byte is read as a lone surrogate, and the hash fails.
+        pytest.param("utf-8:surrogateescape", id="refused-by-the-hash"),
+    ],
+)
+def test_the_cli_refuses_a_password_that_is_not_utf_8(io_encoding: str) -> None:
+    backend = Path(__file__).resolve().parents[1]
+    out = _run_cli("made-up\udce9word\n" * 2, backend, io_encoding=io_encoding)
+    assert out.returncode == 2
+    assert out.stdout == ""
+    # The web routes' sentence, last.
+    # On a line of its own: the prompt before it has no line break yet.
+    assert out.stderr.endswith(f"\n{_UNENCODABLE_PASSWORD_DETAIL}\n")
+    assert "Traceback" not in out.stderr
+    assert "made-up" not in out.stderr
 
 
 @pytest.mark.parametrize("blank", ["", "   ", "\t "])

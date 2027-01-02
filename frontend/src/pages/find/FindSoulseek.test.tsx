@@ -915,7 +915,9 @@ describe("the results", () => {
     expect(download).not.toHaveAttribute("aria-disabled");
     await user.click(download);
     await waitFor(() => expect(calls.downloads).toHaveLength(1));
-  });
+    // Drawing 1,001 rows is the work here, not a wait: about 1 s alone, 3 s in
+    // the full coverage run, 10 s at worst measured there on a busy machine.
+  }, 15_000);
 
   test("a folder read again lists its full contents and keeps ticks on files still there", async () => {
     const calls = serve({

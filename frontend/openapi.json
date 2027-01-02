@@ -17811,7 +17811,8 @@
           "base_url": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "minLength": 0
               },
               {
                 "type": "null"
@@ -17822,7 +17823,8 @@
           "library_path": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "minLength": 0
               },
               {
                 "type": "null"
@@ -17833,7 +17835,8 @@
           "library_section": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "minLength": 0
               },
               {
                 "type": "null"
@@ -17844,7 +17847,8 @@
           "token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "minLength": 0
               },
               {
                 "type": "null"
@@ -19012,7 +19016,8 @@
           "base_url": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "minLength": 0
               },
               {
                 "type": "null"
@@ -19023,7 +19028,8 @@
           "downloads_prefix": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "minLength": 0
               },
               {
                 "type": "null"
@@ -19045,7 +19051,8 @@
           "token": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "minLength": 0
               },
               {
                 "type": "null"
@@ -19056,7 +19063,8 @@
           "webhook_secret": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "minLength": 0
               },
               {
                 "type": "null"

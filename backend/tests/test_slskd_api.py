@@ -1,12 +1,16 @@
+import json
+import logging
 from pathlib import Path
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from app.api.slskd import get_slskd_store
 from app.main import app
 from app.slskd import service
 from tests._activity_rows import item_rows, the_run
+from tests.conftest import served_as_uvicorn_does
 
 
 def test_settings_round_trip_redacts_secrets(
@@ -54,6 +58,32 @@ def test_settings_round_trip_redacts_secrets(
     assert "webhook_secret" not in body
     assert "apikey" not in r.text
     assert "hooksecret" not in r.text
+
+
+@pytest.mark.parametrize("field", ["base_url", "token", "downloads_prefix", "webhook_secret"])
+def test_a_lone_surrogate_is_refused_and_nothing_is_saved(
+    client: TestClient, caplog: pytest.LogCaptureFixture, field: str
+) -> None:
+    """JSON can spell one. Saved, it would break whatever uses the setting.
+
+    The kept value has a space at each end: the check must not trim what it lets through.
+    """
+    client.put("/api/slskd/settings", json={field: " kept "})
+    before = get_slskd_store().get()
+    assert getattr(before, field) == " kept "
+
+    with caplog.at_level(logging.WARNING):
+        resp = served_as_uvicorn_does(app).put(
+            "/api/slskd/settings",
+            content=json.dumps({field: "made-up\udce9word"}),
+            headers={"content-type": "application/json"},
+        )
+
+    assert caplog.text == ""
+    assert resp.status_code == 422
+    assert [row["loc"] for row in resp.json()["detail"]] == [["body", field]]
+    assert "made-up" not in resp.text
+    assert get_slskd_store().get() == before
 
 
 def test_put_blank_token_keeps_existing(client: TestClient) -> None:
