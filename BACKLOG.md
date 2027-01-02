@@ -646,11 +646,11 @@ entry carries a dated correction block where the pass changed it._
 
 9. **Settings gets a Lidarr-style Tasks / Jobs / Logs section** (owner, 2026-09-19; taken up
    2027-01-01: *"a log or info that would help track what happened and what failed, helps also
-   diagnose issues or tripped connections"*). **HISTORY BUILT 2027-01-01 on
-   `feat/activity-history`; the Log tab is still to build.** The owner chose one page,
+   diagnose issues or tripped connections"*). **HISTORY BUILT, PR #313
+   (2027-01-02); the Log tab is still to build.** The owner chose one page,
    **Settings → Activity**, with two halves:
-   - **History (built).** One entry per job, newest first: problems listed, successes folded
-     behind a count, *Problems only*, 30 jobs per page, kept 90 days. Every job writes to it
+   - **History (built).** One entry per job, newest first: problems listed (ten at first),
+     successes folded behind a count, *Problems only*, 30 jobs per page, kept 90 days. Every job writes to it
      (`backend/app/activity/`): imports by hand, the slskd inbox and review decisions, lyrics,
      artist art, reorganize, Disk sync, Plex sync, and a search, download or Test button that
      fails on another service. What it leaves open is under Open bugs.
@@ -6833,6 +6833,16 @@ Added by the 2026-08-28 sweeps:
   post-Apply hop change; this page was left as found. Same fix, one page.
 
 ## Recently shipped
+
+- **Settings → Activity: a history of what each job did (PR #313, 2027-01-02).** The first
+  half of Next up 9. One entry per job, newest first, for imports (by hand, the slskd inbox,
+  review decisions), lyrics, artist art, reorganize, Disk sync and Plex sync; a search,
+  download or Test button that fails on another service is a connection problem. A job's
+  problems open ten at first and twenty per *Show more*, its successes sit behind a count,
+  and *Problems only* hides the clean jobs. Kept 90 days in `activity.db`; a failed request
+  is stored as its status or the kind of error, and known credentials are blanked out. With
+  it: the YouTube Music search became a POST, and an answered search is kept for the
+  session. The Log tab is next. What it leaves open is under Open bugs.
 
 - **A track with a lyrics file beside it counts as having lyrics (PR #311, 2026-12-31).** Next up 16
   is built as presence: an import records the file on the track as it carries it, and the
