@@ -82,7 +82,9 @@ def mount_static(app: FastAPI, static_dir: str) -> None:
         if path == "api" or path.startswith("api/"):
             raise HTTPException(status_code=404)
         try:
-            candidate = (root / path).resolve()
+            # Not ``Path.resolve``: in Python 3.12 that raises ``RuntimeError`` for a
+            # symlink loop. ``realpath`` leaves one in the path, and ``is_file`` says no.
+            candidate = Path(os.path.realpath(root / path))
             # Starlette's own containment check (``StaticFiles.lookup_path``).
             # ``is_relative_to`` builds every parent of the path, which is
             # quadratic in the number of parts: seconds of processor time for one
@@ -94,7 +96,7 @@ def mount_static(app: FastAPI, static_dir: str) -> None:
             # 404, never a 500.
             raise HTTPException(status_code=404) from None
         # Root-level build files (favicon.svg, robots.txt…) are served as
-        # themselves; resolve() containment rejects ../ traversal. index.html
+        # themselves; realpath containment rejects ../ traversal. index.html
         # is deliberately EXCLUDED so its literal URL gets the same no-cache
         # policy as / (a cached shell would point at vanished hashed chunks).
         if path and path != "index.html" and is_build_file:
