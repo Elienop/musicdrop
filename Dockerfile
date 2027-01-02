@@ -66,4 +66,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
 ENTRYPOINT ["/entrypoint.sh"]
 # One worker by design: beets runs in-process and serial; extra workers
 # would each open the library and duplicate the embedded beets state.
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "3030"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "3030", "--ws", "none"]
+# --ws none: the app has no websocket route, and uvicorn otherwise writes the whole
+# address of a handshake it refuses into the Log. Nobody has to sign in to send one,
+# so about 500 long ones pushed out everything the Log held.

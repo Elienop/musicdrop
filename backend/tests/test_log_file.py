@@ -9,6 +9,7 @@ import io
 import logging
 import os
 import re
+import socket
 import stat
 from collections.abc import Iterator
 from pathlib import Path
@@ -33,6 +34,7 @@ from app.activity.log_safety import INDENT
 from app.beets.log_output import beets_logger
 from app.config import settings
 from app.main import app
+from tests.test_host_guard import _real_uvicorn
 
 _HEAD = re.compile(rf"^(?P<id>{LINE_ID}) (?P<level>[A-Z]+) (?P<logger>\S+): ", re.MULTILINE)
 
@@ -389,3 +391,36 @@ def test_the_file_holds_what_the_start_and_the_stop_log(
     content = _read(bootable)
     assert content.count("the activity history at ") == 1
     assert content.count("stopping") == 1
+
+
+def test_a_refused_websocket_handshake_costs_little_and_keeps_its_text_out(
+    tmp_path: Path, activity_dir: Path
+) -> None:
+    """Nobody signs in for a handshake, so a long address must not push the log out.
+
+    Under the image's own start command: what uvicorn logs depends on its arguments.
+    """
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("<!doctype html>")
+    environment = {"MUSICDROP_ACTIVITY_DIR": str(activity_dir)}
+
+    with _real_uvicorn(tmp_path / "beets", static_dir=dist, extra_env=environment) as child:
+        port = child.port()
+        before = len(_read(activity_dir))
+        with socket.socket() as caller:
+            caller.settimeout(30)
+            caller.connect(("127.0.0.1", port))
+            caller.sendall(
+                b"GET /" + b"stranger" * 1_000 + b" HTTP/1.1\r\n"
+                b"Host: 127.0.0.1\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n"
+                b"Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+                b"X-Header: stranger\r\n\r\n"
+            )
+            answer = caller.recv(1_000)
+        # uvicorn logs a handshake before it answers, so its lines are in the file by now.
+        added = _read(activity_dir)[before:]
+
+    assert answer.split()[1] != b"101", answer
+    assert "stranger" not in added
+    assert len(added) < 1_000, added
