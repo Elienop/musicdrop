@@ -66,6 +66,8 @@ def safe_record(record: logging.LogRecord) -> logging.LogRecord:
     safe.exc_info = safe.exc_text = safe.stack_info = None
     # uvicorn prints this in place of the message when colours are on.
     safe.__dict__.pop("color_message", None)
+    # The unmasked text ``Formatter.format`` left on the copy above.
+    safe.__dict__.pop("message", None)
     return safe
 
 

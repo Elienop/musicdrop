@@ -159,3 +159,16 @@ def test_the_colour_copy_is_dropped() -> None:
 
     assert "color_message" not in safe.__dict__
     assert record.__dict__["color_message"] == "coloured"
+
+
+def test_the_copy_keeps_no_raw_text_in_any_field() -> None:
+    """A formatter that writes every field of the record, as a JSON one does, prints no more."""
+    masking.note(SECRET)
+    record = a_record("token %s", SECRET)
+    attach_failure(record)
+    record.stack_info = f"Stack (most recent call last):\n  {SECRET}"
+
+    safe = safe_record(record)
+
+    assert [key for key, value in vars(safe).items() if SECRET in str(value)] == []
+    assert SECRET in str(vars(record))
