@@ -359,6 +359,23 @@ describe("states", () => {
     ).toBeTruthy();
   });
 
+  test("lines lost after the first page was read are said too", async () => {
+    const state = { write_failed: false };
+    serveLog(logLines(60), state);
+    const user = userEvent.setup();
+    renderLog();
+    await rows();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    state.write_failed = true;
+    await user.click(screen.getByRole("button", OLDER));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /^Some lines could not be saved\./,
+    );
+    expect(await rows()).toHaveLength(60);
+  });
+
   test.each(["/?view=log", "/?view=log&problems=1"])(
     "%s with nothing in it and lines lost says only that lines were lost",
     async (route) => {

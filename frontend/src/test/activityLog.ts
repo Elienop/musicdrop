@@ -15,7 +15,8 @@ export function logLine(
 ): ActivityLogLine {
   const second = `2027-01-02T09:30:00.${String(n).padStart(9, "0")}`;
   return {
-    id: `${second}+00:00`,
+    // As the route writes and accepts it.
+    id: `${second}Z`,
     // Six digits of the nine, so neighbours share it.
     at: `${second.slice(0, -3)}Z`,
     level: "INFO",

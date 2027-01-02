@@ -14,6 +14,8 @@ export type ActivityLogPage = components["schemas"]["ActivityLogPage"];
  *
  * Lines must not move under someone reading them, so nothing reads it again on
  * its own: no timer, not the window's focus, not the connection coming back.
+ * The one exception is a library delete that ends while this is open: it
+ * invalidates every query (`useDeleteLibrary`), this one with them.
  * Opening it does, and so does `refetch`, which reads every page on screen in
  * order, each from where the new one before it ends.
  *
