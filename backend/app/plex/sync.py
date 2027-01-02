@@ -65,8 +65,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from plexapi.exceptions import NotFound
+from plexapi.exceptions import BadRequest, NotFound
 
+from app.activity.reasons import failure_reason
+from app.activity.recorder import NULL_RUN, RunHandle
 from app.models.plex import (
     MISSING_TRACKS_CAP,
     PlexMatchCounts,
@@ -90,6 +92,8 @@ _ACCOUNT_ERROR = "Couldn't sync to this Plex account."
 _NOT_CONFIGURED_ERROR = "Plex is not configured."
 _SYNC_FAILED_ERROR = "Plex sync failed."
 _MARKER_PREFIX = "MusicDrop-id:"
+#: What the history calls Plex on a connection line.
+_SERVICE = "Plex"
 
 # How many ratingKeys one visibility lookup names. It bounds THIS lookup's URL
 # only: plexapi joins a key list into ONE path, ``/library/metadata/k1,k2,...``
@@ -877,6 +881,7 @@ def sync_playlist_to_targets(
     priors: dict[str, PlexTargetState],
     artwork: PlexArtwork | None = None,
     include_owner: bool = True,
+    run: RunHandle = NULL_RUN,
 ) -> dict[str, PlexTargetState]:
     """Reconcile the playlist on the owner's account and each target user.
 
@@ -898,6 +903,10 @@ def sync_playlist_to_targets(
     state (its ``rating_key`` and ``artwork_hash``), so each target reconciles
     against its OWN copy by identity; a missing entry means create fresh (the
     ``playlist_id`` summary marker still guards against title collisions).
+
+    ``run`` is the history of this sync: every track Plex lacks or hides, past
+    the ``MISSING_TRACKS_CAP`` the states stop at, and every account that
+    failed. The caller opens and closes it.
     """
     if not (config.base_url and config.token):
         raise PlexNotConfigured(_NOT_CONFIGURED_ERROR)
@@ -910,9 +919,14 @@ def sync_playlist_to_targets(
     except PlexConnectionError:
         raise
     except Exception as exc:
+        # The error raised below is fixed text, so only the history says why.
+        run.connection(_SERVICE, _reason(exc))
         raise PlexConnectionError(_SYNC_FAILED_ERROR) from exc
 
+    plans: dict[str, _TargetPlan] = {}
+
     def _reconcile_for(server: Any, key: str, plan: _TargetPlan) -> PlexTargetState:
+        plans[key] = plan
         return _reconcile_on(
             server,
             title,
@@ -936,19 +950,103 @@ def sync_playlist_to_targets(
     if include_owner:
         admin_plan = _plan_for(resolution, None)
         results["admin"] = _safe_reconcile(
-            lambda: _reconcile_for(admin, "admin", admin_plan), priors.get("admin")
+            lambda: _reconcile_for(admin, "admin", admin_plan),
+            priors.get("admin"),
+            account="admin",
+            run=run,
         )
     for uid in target_user_ids:
-        results[uid] = _safe_reconcile(_run_for(uid), priors.get(uid))
+        results[uid] = _safe_reconcile(_run_for(uid), priors.get(uid), account=uid, run=run)
+    _record_tracks(run, resolution, plans)
     return results
 
 
+def _reason(exc: Exception) -> str:
+    """Why, for the history: our own sentence, else the failure's class or status.
+    Never for the UI: see ``_safe_reconcile``."""
+    return str(exc) if isinstance(exc, PlexConnectionError) else failure_reason(exc)
+
+
+def _request_failed(exc: Exception) -> bool:
+    """Whether Plex did not answer, or answered a request with an error status.
+
+    No answer is an ``OSError``: plexapi lets the errors of ``requests`` through,
+    and ``RequestException`` is one. An error status is plexapi's ``BadRequest``
+    (its ``Unauthorized`` too; ``server.py:749-758``). A 404 is ``NotFound``,
+    which also says "no such account" or "no such row": Plex answered. So it had
+    for every :class:`PlexConnectionError` a reconcile raises. Anything else is an
+    answer that could not be read, or a bug of ours.
+    """
+    return isinstance(exc, (OSError, BadRequest))
+
+
+def _account_label(key: str) -> str:
+    """An account by its state-map key: no name is known here without asking Plex."""
+    return "Owner's account" if key == "admin" else f"Account {key}"
+
+
+def _record_failed_account(run: RunHandle, account: str, reason: str) -> None:
+    run.item(
+        f"account:{account}",
+        kind="account",
+        label=_account_label(account),
+        result="failed",
+        status="account_failed",
+        detail=reason,
+    )
+
+
+def _record_tracks(
+    run: RunHandle, resolution: PlexResolution, plans: dict[str, _TargetPlan]
+) -> None:
+    """One item per track Plex lacks or hides, however many accounts missed it.
+
+    Gathered over all accounts first: a second ``item()`` for a track would
+    replace the first. An account with no plan failed before Plex said what it
+    may see, so it is not counted among those that missed a track.
+
+    Every other track is only counted. That includes one whose second listing
+    Plex would not hold (``duplicate_collapsed``): it is matched and in the copy.
+    """
+    missed = {miss.item_id: miss for miss in resolution.missing}
+    missed_by: defaultdict[int, set[str]] = defaultdict(set)
+    for account, plan in plans.items():
+        for miss in plan.missing:
+            missed.setdefault(miss.item_id, miss)
+            missed_by[miss.item_id].add(account)
+    for item_id, miss in missed.items():
+        run.item(
+            f"track:{item_id}",
+            kind="track",
+            label=" · ".join(filter(None, (miss.albumartist, miss.title))) or f"Track {item_id}",
+            result="attention",
+            status="not_shared" if miss.reason == "not_shared" else "not_matched",
+            detail=_accounts_detail(missed_by[item_id]),
+            item_id=item_id,
+        )
+    run.count("matched", len({match.spec.item_id for match in resolution.matches} - missed.keys()))
+
+
+def _accounts_detail(accounts: set[str]) -> str | None:
+    if len(accounts) > 1:
+        return f"{len(accounts)} accounts"
+    return next((_account_label(account) for account in accounts), None)
+
+
 def _safe_reconcile(
-    run: Callable[[], PlexTargetState], prior: PlexTargetState | None = None
+    reconcile: Callable[[], PlexTargetState],
+    prior: PlexTargetState | None = None,
+    *,
+    account: str,
+    run: RunHandle,
 ) -> PlexTargetState:
     try:
-        return run()
+        state = reconcile()
     except Exception as exc:
+        reason = _reason(exc)
+        if _request_failed(exc):
+            run.connection(_SERVICE, reason)
+        _record_failed_account(run, account, reason)
         # PlexConnectionError is OUR type, raised with text already written for
         # the user (``_NOT_APPLIED_ERROR``), so it rides through: this catch is
         # every target's only exit, and flattening it would tell the user their
@@ -972,6 +1070,10 @@ def _safe_reconcile(
             artwork_hash=prior.artwork_hash if prior is not None else None,
             error=error,
         )
+    if state.status == "failed":
+        # Refused without an error: Plex answered, and the copy is a smart playlist.
+        _record_failed_account(run, account, state.error or _ACCOUNT_ERROR)
+    return state
 
 
 def delete_playlist_on_targets(

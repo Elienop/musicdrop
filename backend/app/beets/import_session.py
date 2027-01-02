@@ -18,8 +18,8 @@ import queue
 import stat
 import tarfile
 import threading
-from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -39,6 +39,7 @@ from beets.util import FilesystemError, normpath
 
 from app.bank import store as bank_store
 from app.bank.fingerprint import folder_fingerprint
+from app.beets import metadata_failures
 from app.beets.delete import _stems_in_use
 from app.beets.duplicates import _fuzzy_part
 from app.beets.existing_album import to_existing_album
@@ -206,9 +207,31 @@ class ImportBridge:
     The worker (running beets) pushes a ``ParkedAlbum`` to ``_out`` and blocks on
     a per-album reply slot. A consumer drains ``_out``, presents the candidate,
     and calls ``push_choice`` to unblock the worker with an ``ImportChoice``.
+
+    The callbacks tell the owner what happened AS it happens, on the worker
+    thread, with no consumer having to read: ``on_outcome`` after each outcome is
+    queued, ``on_known_skip`` for each folder skipped as already imported,
+    ``on_failed_request(reason)`` when the import is ending on a failed request,
+    and ``on_source_failure(source, reason)`` when a metadata source did not answer.
+    That last one runs on whichever thread beets logged the failure from, which
+    is often one of its lookup pool's. They must be quick and must not raise.
+    None (a Trash restore) = nobody asked.
     """
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        on_outcome: Callable[[AlbumOutcome], None] | None = None,
+        on_known_skip: Callable[[], None] | None = None,
+        on_source_failure: Callable[[str, str], None] | None = None,
+        on_failed_request: Callable[[str], None] | None = None,
+    ) -> None:
+        self._on_outcome = on_outcome
+        self._on_known_skip = on_known_skip
+        # Public: the session watches beets for failures only when this is set.
+        self.on_source_failure = on_source_failure
+        # Public too: the runner calls it, which has the exception and not the session.
+        self.on_failed_request = on_failed_request
         self._out: queue.Queue[ParkedAlbum] = queue.Queue()
         self._outcomes: queue.Queue[AlbumOutcome] = queue.Queue()
         self._replies: dict[int, _ReplySlot[ImportChoice]] = {}
@@ -329,9 +352,12 @@ class ImportBridge:
         """Record what the worker did with one album (non-blocking).
 
         Called for EVERY album choose_match processes — auto-applied, skipped, or
-        parked — so the consumer can render the full live feed. Never blocks.
+        parked — so the consumer can render the full live feed. Never waits for a
+        consumer: ``on_outcome`` is a quick local write.
         """
         self._outcomes.put_nowait(outcome)
+        if self._on_outcome is not None:
+            self._on_outcome(outcome)
 
     # ----- consumer side -----
 
@@ -453,6 +479,8 @@ class ImportBridge:
         """Count one folder beets skipped as already imported (worker side)."""
         with self._lock:
             self._known_skips += 1
+        if self._on_known_skip is not None:
+            self._on_known_skip()
 
     def known_skips(self) -> int:
         with self._lock:
@@ -1569,9 +1597,7 @@ class WebImportSession(ImportSession):
 
         if not candidates:
             # Nothing to choose from: skip (an empty match can't be applied).
-            self.bridge.note_outcome(
-                self._outcome(index, task, recommendation, AlbumOutcomeStatus.skipped)
-            )
+            self.bridge.note_outcome(self._no_match_outcome(index, task, recommendation))
             if self._banks():
                 # Bank the folder as no_match: zero candidates, so the banked
                 # decisions are as-is / as-tracks / ignore (parked stays None —
@@ -1856,9 +1882,7 @@ class WebImportSession(ImportSession):
             )
             return Action.TRACKS
         if not candidates:
-            self.bridge.note_outcome(
-                self._outcome(index, task, recommendation, AlbumOutcomeStatus.skipped)
-            )
+            self.bridge.note_outcome(self._no_match_outcome(index, task, recommendation))
             return Action.SKIP
         self._note_outcome_awaiting_album_id(
             self._outcome(
@@ -1883,9 +1907,12 @@ class WebImportSession(ImportSession):
         gated on what that flush recorded as landed.
 
         Lyric sidecars are carried for beets' pipeline alone: every other move
-        in the app has its own answer for them.
+        in the app has its own answer for them. Metadata-source failures are
+        watched for over the same stretch, when somebody asked to hear of them.
         """
-        with carrying(self._sidecars):
+        told = self.bridge.on_source_failure
+        watch = nullcontext() if told is None else metadata_failures.watching(told)
+        with carrying(self._sidecars), watch:
             super().run()
         self._flush_album_ids()
         self._seed_replace_from_directive()
@@ -2116,6 +2143,15 @@ class WebImportSession(ImportSession):
             recommendation=recommendation,
             confidence=confidence,
             status=status,
+            track_count=len(task.items or []),
+        )
+
+    def _no_match_outcome(
+        self, index: int, task: ImportTask, recommendation: Recommendation
+    ) -> AlbumOutcome:
+        """Feed outcome for an album no metadata source offered a release for."""
+        return self._outcome(index, task, recommendation, AlbumOutcomeStatus.skipped).model_copy(
+            update={"reason": "no_match"}
         )
 
     def _dup_outcome(self, index: int, task: ImportTask) -> AlbumOutcome:

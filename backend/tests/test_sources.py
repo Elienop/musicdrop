@@ -83,6 +83,7 @@ def _layout(
     settings = Settings(
         beets_dir=str(beets_dir),
         bank_dir="",
+        activity_dir="",
         plex_settings_dir="",
         slskd_settings_dir="",
         yubal_settings_dir="",

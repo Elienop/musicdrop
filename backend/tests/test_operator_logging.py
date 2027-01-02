@@ -30,6 +30,7 @@ read.
 from __future__ import annotations
 
 import ast
+import logging
 import os
 import subprocess
 import sys
@@ -123,18 +124,8 @@ with TestClient(app):
 """
 
 
-def test_the_app_namespace_reaches_a_real_uvicorns_output(tmp_path: Path) -> None:
-    """An ``app.*`` INFO record must arrive, level-tagged, under uvicorn's config.
-
-    The BEFORE half is the control, and it is the whole point: without the
-    wiring the INFO record is not merely unformatted, it produces no output at
-    all, so an assertion on the AFTER half alone would pass on a formatter that
-    was already there.
-
-    Level, not logger name: uvicorn's own formatter is ``%(levelprefix)s
-    %(message)s``, so app records read exactly like uvicorn's — which is the
-    same trade ``operator_logger`` already makes.
-    """
+def _container_output(probe: str, tmp_path: Path) -> str:
+    """What ``probe`` writes, run in a process that is not pytest's."""
     backend = Path(__file__).resolve().parents[1]
     env = {
         **os.environ,
@@ -147,7 +138,7 @@ def test_the_app_namespace_reaches_a_real_uvicorns_output(tmp_path: Path) -> Non
         "PYTHONPATH": str(backend),
     }
     done = subprocess.run(
-        [sys.executable, "-c", _PROBE],
+        [sys.executable, "-c", probe],
         # Not ``backend``: ``Settings()`` reads ``.env`` from the cwd.
         cwd=tmp_path,
         env=env,
@@ -157,8 +148,93 @@ def test_the_app_namespace_reaches_a_real_uvicorns_output(tmp_path: Path) -> Non
     )
     out = done.stdout + done.stderr
     assert done.returncode == 0, out
+    return out
+
+
+def test_the_app_namespace_reaches_a_real_uvicorns_output(tmp_path: Path) -> None:
+    """An ``app.*`` INFO record must arrive, level-tagged, under uvicorn's config.
+
+    The BEFORE half is the control, and it is the whole point: without the
+    wiring the INFO record is not merely unformatted, it produces no output at
+    all, so an assertion on the AFTER half alone would pass on a formatter that
+    was already there.
+
+    Level, not logger name: uvicorn's own formatter is ``%(levelprefix)s
+    %(message)s``, so app records read exactly like uvicorn's — which is the
+    same trade ``operator_logger`` already makes.
+    """
+    out = _container_output(_PROBE, tmp_path)
 
     assert "LIFESPAN-RAN" in out, out
     assert "BEFORE-INFO" not in out, out
     assert "INFO:     AFTER-INFO" in out, out
     assert "WARNING:  AFTER-WARNING" in out, out
+
+
+#: The same for beets' own lines. ``verbose: 2`` is what the operator can set, and
+#: a plugin's import stage then logs at DEBUG (``beets/plugins.py``), so the level
+#: is opened here as beets opens it.
+_BEETS_PROBE = """
+import logging.config
+from uvicorn.config import LOGGING_CONFIG
+
+logging.config.dictConfig(LOGGING_CONFIG)
+
+from beets import logging as beets_logging
+from fastapi.testclient import TestClient
+
+from app.beets import metadata_failures
+from app.main import app
+
+def log_lines(where):
+    for name in ("beets", "beets.fetchart"):
+        log = beets_logging.getLogger(name)
+        log.setLevel(beets_logging.DEBUG)
+        log.debug("{} debug from {}.", where, name)
+        log.info("{} info from {}.", where, name)
+        log.warning("{} warning from {}.", where, name)
+        log.error("{} error from {}.", where, name)
+
+for start in ("first", "second"):
+    with TestClient(app):
+        log_lines(start + " start, idle:")
+        with metadata_failures.watching(lambda source, reason: None):
+            log_lines(start + " start, importing:")
+"""
+
+
+def test_beets_warnings_reach_the_output_once_also_while_an_import_runs(tmp_path: Path) -> None:
+    """Nothing gives beets' logger a handler, so its lines got out through logging's
+    ``lastResort``, which steps back for ANY handler: also the one an import listens
+    with. A tag write that failed then left no trace anywhere.
+
+    Once and not twice, at WARNING and above only, as before there was a listener.
+    Started twice in one process, because a handler added again prints again.
+    """
+    out = _container_output(_BEETS_PROBE, tmp_path)
+
+    ours = [line for line in out.splitlines() if " start, " in line]
+    assert ours == [
+        f"{start} start, {where}: {level} from {name}."
+        for start in ("first", "second")
+        for where in ("idle", "importing")
+        for name in ("beets", "beets.fetchart")
+        for level in ("warning", "error")
+    ]
+
+
+def test_beets_output_is_left_alone_when_something_already_takes_it() -> None:
+    """A ``--log-config`` with a root handler prints beets' lines already."""
+    from beets import logging as beets_logging
+
+    from app.beets.log_output import wire_beets_log_output
+
+    logger = beets_logging.getLogger("beets")
+    before = list(logger.handlers)
+    taker = logging.NullHandler()
+    logging.getLogger().addHandler(taker)
+    try:
+        wire_beets_log_output()
+        assert logger.handlers == before
+    finally:
+        logging.getLogger().removeHandler(taker)

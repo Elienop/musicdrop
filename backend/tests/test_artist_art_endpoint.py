@@ -5,6 +5,7 @@ import pytest
 from beets.library import Library
 from fastapi.testclient import TestClient
 
+from app.activity.recorder import RunHandle
 from app.api.artists import get_artist_art_write_toggle
 from app.artwork.toggle import ArtistArtWriteToggle
 from app.main import app
@@ -238,3 +239,29 @@ def test_an_unmounted_library_still_starts_the_job_with_no_store(
     assert any("the Trash store is refused" in r.getMessage() for r in caplog.records), [
         r.getMessage() for r in caplog.records
     ]
+
+
+@pytest.mark.parametrize(("artist", "subject"), [(None, "All artists"), ("ABBA", "ABBA")])
+def test_starting_a_run_opens_its_history_entry(
+    monkeypatch: pytest.MonkeyPatch, artist: str | None, subject: str
+) -> None:
+    from types import SimpleNamespace
+
+    import app.api.artists as artists_mod
+    from app.activity import store
+    from app.artist_art_jobs.registry import ArtistArtBackfillRegistry
+    from app.config import settings
+
+    def fake_start(reg: object, lib: object, *, run: RunHandle, **kwargs: object) -> None:
+        run.close("done")
+
+    monkeypatch.setattr(artists_mod, "start_art_backfill", fake_start)
+    stub_app = SimpleNamespace(state=SimpleNamespace(settings=None))
+
+    artists_mod._start(stub_app, ArtistArtBackfillRegistry(), object(), force=False, artist=artist)
+
+    conn = store.open_store(Path(settings.activity_dir))
+    assert conn is not None
+    with store._LOCK:
+        rows = conn.execute("SELECT kind, trigger, subject, outcome FROM run").fetchall()
+    assert rows == [("artist_art", "manual", subject, "done")]

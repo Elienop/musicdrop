@@ -8,6 +8,8 @@ import logging
 from collections.abc import Callable
 from pathlib import Path
 
+from app.activity.pending import PendingRun
+from app.activity.recorder import NULL_RUN, RunHandle, RunOutcome
 from app.beets.disk_sync import run_disk_sync
 from app.beets.library import (
     LibraryHandle,
@@ -27,6 +29,7 @@ def sweep(
     *,
     playlists_dir: Path | None = None,
     on_complete: Callable[[], None] | None = None,
+    run: RunHandle = NULL_RUN,
 ) -> None:
     """Run the sync to completion. Never raises.
 
@@ -43,13 +46,20 @@ def sweep(
     every track looks missing, so re-exporting there would rewrite each `.m3u8`
     down to nothing — turning a mount blip into real data loss. A failed sync
     leaves the exports alone; the next successful run repairs them.
+
+    ``run`` is this sync in the activity history. It is closed here, on every way
+    out, and only once the library context has exited: a crash on that exit fails
+    a job that had already finished, and the history has to say the same.
     """
     removed_ids: set[int] = set()
+    ended: RunOutcome = "failed"
+    error: str | None = None
 
     def record(outcome: DiskSyncOutcome) -> None:
         if outcome.status == "removed" and outcome.item_id is not None:
             removed_ids.add(outcome.item_id)
         reg.record(outcome)
+        _record_history(run, outcome)
 
     try:
         with library_paths_context(handle):
@@ -61,15 +71,35 @@ def sweep(
             )
             reg.record_emptied(emptied)
             _reexport_playlists(reg, handle, removed_ids, playlists_dir)
-            reg.finish("stopped" if reg.should_stop() else "done")
+            ended = "stopped" if reg.should_stop() else "done"
+            reg.finish(ended)
     except LibraryRootUnavailableError as exc:
-        reg.fail(str(exc))
+        ended, error = "failed", str(exc)
+        reg.fail(error)
     except Exception as exc:  # any crash becomes a failed job, never a lost thread
         _log.exception("disk sync crashed")
-        reg.fail(str(exc) or exc.__class__.__name__)
+        ended, error = "failed", str(exc) or exc.__class__.__name__
+        reg.fail(error)
     finally:
+        run.close(ended, error=error)
         if on_complete is not None:
             on_complete()
+
+
+def _record_history(run: RunHandle, outcome: DiskSyncOutcome) -> None:
+    """One history line per changed or unreadable track; the rest only counted."""
+    if outcome.status == "unchanged":
+        run.count("unchanged")
+        return
+    run.item(
+        f"track:{outcome.item_id}",
+        kind="track",
+        label=outcome.label,
+        result="failed" if outcome.status == "read_error" else "ok",
+        status=outcome.status,
+        detail=outcome.error or ", ".join(outcome.fields) or None,
+        item_id=outcome.item_id,
+    )
 
 
 def _reexport_playlists(
@@ -99,12 +129,18 @@ def start_backfill(
     *,
     playlists_dir: Path | None = None,
     on_complete: Callable[[], None] | None = None,
+    run: PendingRun,
 ) -> None:
     """Spawn the sync on a daemon thread (non-blocking).
 
     Via ``reg.spawn_worker`` so a refused ``Thread.start()`` frees the slot
-    instead of wedging every library mutation (see SingleSlotRegistry)."""
+    instead of wedging every library mutation (see SingleSlotRegistry).
+
+    ``run`` is opened by the worker, since this runs on the event loop and opening
+    it writes. When the thread is refused this raises, and nothing was opened."""
     reg.spawn_worker(
-        lambda: sweep(reg, handle, playlists_dir=playlists_dir, on_complete=on_complete),
+        lambda: sweep(
+            reg, handle, playlists_dir=playlists_dir, on_complete=on_complete, run=run.begin()
+        ),
         name="musicdrop-disk-sync",
     )

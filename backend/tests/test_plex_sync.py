@@ -1,10 +1,18 @@
+import json
 import random
 import zlib
 from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
+from plexapi.exceptions import BadRequest, NotFound, Unauthorized
+from requests import Response
+from requests.exceptions import ConnectionError as ReqConnectionError
+from requests.exceptions import HTTPError, ReadTimeout
 
+from app.activity import store as activity_store
+from app.activity.recorder import get_recorder
+from app.config import settings
 from app.models.plex import MISSING_TRACKS_CAP, PlexTargetState
 from app.plex import sync
 from app.plex.config import PlexConfig
@@ -885,7 +893,7 @@ class _SwitchFailsServer(FakeServer):
     """Every connection as a user hits a transient network failure."""
 
     def switchUser(self, uid: str) -> FakeServer:
-        raise RuntimeError("transient network blip")
+        raise ReqConnectionError("transient network blip")
 
 
 class _FlakySwitchServer(FakeServer):
@@ -896,7 +904,7 @@ class _FlakySwitchServer(FakeServer):
 
     def switchUser(self, uid: str) -> FakeServer:
         if self.broken:
-            raise RuntimeError("transient network blip")
+            raise ReqConnectionError("transient network blip")
         if self.stand_in is None:
             return super().switchUser(uid)
         return self.stand_in
@@ -2392,3 +2400,356 @@ def test_an_id_no_account_has_fails_that_target_and_reaches_nobody(
     results = sync.delete_playlist_on_targets(CONFIG, {"999": None}, playlist_id="p1")
     assert results == {"999": "failed"}
     assert copy.deleted is False
+
+
+# --- What a sync writes to the activity history --------------------------------
+
+
+def _sql(statement: str) -> list[tuple[object, ...]]:
+    """One statement on the history's own connection; the store allows no second."""
+    conn = activity_store.open_store(Path(settings.activity_dir))
+    assert conn is not None
+    with activity_store._LOCK:
+        return conn.execute(statement).fetchall()
+
+
+def _history_items() -> list[tuple[object, ...]]:
+    return _sql("SELECT key, kind, label, result, status, detail, item_id FROM item ORDER BY id")
+
+
+def _recorded_fan_out(
+    specs: list[PlexTrackSpec], users: Sequence[str] = ("7",), *, include_owner: bool = True
+) -> tuple[dict[str, PlexTargetState], dict[str, int]]:
+    """Sync with an open history run, close it, and return the states and its counts."""
+    run = get_recorder().open_run("plex_sync", trigger="manual", subject="Mix")
+    states = sync.sync_playlist_to_targets(
+        CONFIG,
+        "Mix",
+        specs,
+        list(users),
+        playlist_id="p1",
+        priors={},
+        include_owner=include_owner,
+        run=run,
+    )
+    run.close("done")
+    ((counts,),) = _sql("SELECT counts_json FROM run")
+    return states, json.loads(str(counts))
+
+
+def _named(item_id: int, path: str, albumartist: str, title: str) -> PlexTrackSpec:
+    return PlexTrackSpec(
+        item_id=item_id,
+        path=path,
+        albumartist=albumartist,
+        album="",
+        title=title,
+        track=None,
+        length_seconds=None,
+    )
+
+
+def test_a_track_two_accounts_missed_is_one_item(monkeypatch: pytest.MonkeyPatch) -> None:
+    _patch(monkeypatch, _library(10))
+
+    _, counts = _recorded_fan_out(
+        [
+            _p("/m/10"),
+            _named(5, "/m/gone", "Nina Simone", "Sinnerman"),
+            _named(6, "/m/gone2", "", ""),
+        ]
+    )
+
+    assert _history_items() == [
+        (
+            "track:5",
+            "track",
+            "Nina Simone · Sinnerman",
+            "attention",
+            "not_matched",
+            "2 accounts",
+            5,
+        ),
+        ("track:6", "track", "Track 6", "attention", "not_matched", "2 accounts", 6),
+    ]
+    assert counts == {"matched": 1, "not_matched": 2}
+
+
+def test_a_track_one_account_missed_names_that_account(monkeypatch: pytest.MonkeyPatch) -> None:
+    _patch(monkeypatch, _library(10))
+
+    _recorded_fan_out([_p("/m/10"), _named(5, "/m/gone", "Nina Simone", "Sinnerman")], users=())
+
+    ((detail,),) = _sql("SELECT detail FROM item")
+    assert detail == "Owner's account"
+
+
+def test_a_hidden_track_is_not_shared_and_counts_the_accounts_it_is_hidden_from(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    server = _library(10, 20, 30)
+    server.switchUser("7").hidden.update([20, 30])
+    server.switchUser("8").hidden.update([30])
+    _patch(monkeypatch, server)
+
+    _, counts = _recorded_fan_out(_specs(10, 20, 30, 30), users=("7", "8"))
+
+    assert _sql("SELECT key, result, status, detail FROM item ORDER BY id") == [
+        (f"track:{_id(20)}", "attention", "not_shared", "Account 7"),
+        (f"track:{_id(30)}", "attention", "not_shared", "2 accounts"),
+    ]
+    assert counts == {"matched": 1, "not_shared": 2}
+
+
+def test_a_track_plex_keeps_once_of_two_listings_is_matched(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """It is in Plex and in the playlist, so neither miss word would be true of it."""
+    _patch(monkeypatch, _library(10, 20, duplicates="dedupe"))
+
+    states, counts = _recorded_fan_out(_specs(10, 20, 10))
+
+    assert _misses_of(states["admin"]) == [(_id(10), "duplicate_collapsed")]
+    assert _history_items() == []
+    assert counts == {"matched": 2}
+
+
+def test_misses_past_200_are_still_recorded(monkeypatch: pytest.MonkeyPatch) -> None:
+    _patch(monkeypatch, _library(10))
+    gone = [_named(i, f"/m/gone/{i}", "A", f"T{i}") for i in range(MISSING_TRACKS_CAP + 5)]
+
+    states, counts = _recorded_fan_out([_p("/m/10"), *gone])
+
+    assert _sql("SELECT item_id FROM item ORDER BY id") == [(spec.item_id,) for spec in gone]
+    assert counts == {"matched": 1, "not_matched": MISSING_TRACKS_CAP + 5}
+    assert states["admin"].missing == MISSING_TRACKS_CAP + 5
+    assert len(states["admin"].missing_tracks) == MISSING_TRACKS_CAP
+
+
+def test_hidden_tracks_past_200_are_still_recorded(monkeypatch: pytest.MonkeyPatch) -> None:
+    keys = list(range(1000, 1000 + MISSING_TRACKS_CAP + 5))
+    server = _library(*keys)
+    server.switchUser("7").hidden.update(keys)
+    _patch(monkeypatch, server)
+
+    # Not ``_specs``: its hashed ids collide over this many tracks.
+    states, counts = _recorded_fan_out([_named(key, f"/m/{key}", "A", f"T{key}") for key in keys])
+
+    assert counts == {"matched": 0, "not_shared": len(keys)}
+    assert _sql("SELECT DISTINCT detail FROM item") == [("Account 7",)]
+    assert len(states["7"].missing_tracks) == MISSING_TRACKS_CAP
+
+
+def test_an_account_error_is_a_connection_row_with_no_token_in_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The token becomes known where the sync fetches it, not by the test's hand."""
+    server = _library(10)
+    token = server.friends["7"].get_token(server.machineIdentifier)
+    assert token is not None
+
+    def _connect(base_url: str, used: str) -> object:
+        if used == token:
+            raise ReqConnectionError(f"Max retries exceeded with url: /?X-Plex-Token={used}")
+        return server
+
+    monkeypatch.setattr(sync.client, "connect", _connect)
+
+    states, counts = _recorded_fan_out([_p("/m/10"), _named(5, "/m/gone", "A", "T")])
+
+    reason = "ConnectionError"
+    assert _history_items() == [
+        ("conn:Plex", "connection", "Plex", "failed", "connection_failed", reason, None),
+        ("account:7", "account", "Account 7", "failed", "account_failed", reason, None),
+        ("track:5", "track", "A · T", "attention", "not_matched", "Owner's account", 5),
+    ]
+    assert counts == {"connection_failed": 1, "account_failed": 1, "matched": 1, "not_matched": 1}
+    assert states["7"].error == "Couldn't sync to this Plex account."
+    stored = [
+        path.read_bytes() for path in Path(settings.activity_dir).iterdir() if "wal" in path.name
+    ]
+    assert len(stored) == 1
+    assert reason.encode() in stored[0]  # the control: the rows are in these bytes
+    assert token.encode() not in stored[0]
+
+
+def _refused_by_plex() -> HTTPError:
+    """Nothing tells the masker these values, so masking cannot be what hides them."""
+    response = Response()
+    response.status_code = 503
+    url = "http://someuser:fakepass@plex/?X-Plex-Token=fake-unknown-token"
+    return HTTPError(f"503 Server Error for url: {url}", response=response)
+
+
+def test_a_failed_account_is_stored_as_the_status(monkeypatch: pytest.MonkeyPatch) -> None:
+    server = _library(10)
+
+    def _connect(base_url: str, token: str) -> object:
+        if token == "t":
+            return server
+        raise _refused_by_plex()
+
+    monkeypatch.setattr(sync.client, "connect", _connect)
+
+    _recorded_fan_out([_p("/m/10")])
+
+    assert _sql("SELECT kind, detail FROM item ORDER BY id") == [
+        ("connection", "HTTP 503"),
+        ("account", "HTTP 503"),
+    ]
+
+
+def test_a_plex_that_refuses_the_owner_is_stored_as_the_status(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _connect(base_url: str, token: str) -> object:
+        raise _refused_by_plex()
+
+    monkeypatch.setattr(sync.client, "connect", _connect)
+    specs = [_p("/m/10")]
+
+    with pytest.raises(PlexConnectionError, match=r"^Plex sync failed\.$"):
+        _recorded_fan_out(specs)
+
+    assert _sql("SELECT kind, detail FROM item") == [("connection", "HTTP 503")]
+
+
+def test_our_own_sentence_for_a_failed_account_is_stored_whole(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _no_token(base_url: str, token: str) -> object:
+        if token == "t":
+            return server
+        raise PlexConnectionError("Plex gave no access token for this account.")
+
+    server = _library(10)
+    monkeypatch.setattr(sync.client, "connect", _no_token)
+
+    _recorded_fan_out([_p("/m/10")])
+
+    sentence = "Plex gave no access token for this account."
+    assert _sql("SELECT kind, detail FROM item") == [("account", sentence)]
+
+
+@pytest.mark.parametrize(
+    ("error", "connection"),
+    [
+        (ReqConnectionError("down"), True),
+        (ReadTimeout("slow"), True),
+        # plexapi raises these itself, for an error status (``server.py:749-758``).
+        (BadRequest("(500) internal_server_error; http://plex/"), True),
+        (Unauthorized("(401) unauthorized; http://plex/"), True),
+        (NotFound("(404) not_found; http://plex/"), False),
+        (PlexConnectionError("Plex did not apply the playlist changes."), False),
+        (KeyError("a bug of ours"), False),
+    ],
+    ids=lambda value: type(value).__name__ if isinstance(value, Exception) else "",
+)
+def test_only_a_failed_request_is_a_connection_problem(
+    error: Exception, connection: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The account failed either way; "Connection problems" must not report an outage."""
+    server = _library(10)
+
+    def _connect(base_url: str, token: str) -> object:
+        if token == "t":
+            return server
+        raise error
+
+    monkeypatch.setattr(sync.client, "connect", _connect)
+
+    _recorded_fan_out([_p("/m/10")])
+
+    expected = ["connection", "account"] if connection else ["account"]
+    assert _sql("SELECT kind FROM item ORDER BY id") == [(kind,) for kind in expected]
+
+
+def test_an_account_plex_does_not_list_is_no_connection_problem(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _patch(monkeypatch, _library(10))
+
+    _recorded_fan_out([_p("/m/10")], users=("404",))
+
+    assert _sql("SELECT key, detail FROM item") == [("account:404", "NotFound")]
+
+
+def test_changes_plex_did_not_apply_are_no_connection_problem(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Through the reconcile itself: Plex answered every request and kept its own rows."""
+    server = _library(10, 20)
+    _patch(monkeypatch, server)
+    monkeypatch.setattr(FakePlaylist, "addItems", lambda _self, _items: None)
+    server._playlists.append(_marked(FakePlaylist("Mix", [FakeTrack(20, ["/m/20"])], 999)))
+
+    states, _ = _recorded_fan_out(_specs(10, 20), users=())
+
+    sentence = "Plex did not apply the playlist changes."
+    assert states["admin"].error == sentence
+    assert _sql("SELECT kind, detail FROM item") == [("account", sentence)]
+
+
+def test_two_failed_accounts_are_two_items_and_one_connection_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    server = _SwitchFailsServer([FakeTrack(10, ["/m/10"])])
+    server.add_friend("7")
+    server.add_friend("8")
+    _patch(monkeypatch, server)
+
+    _recorded_fan_out([_p("/m/10")], users=("7", "8"))
+
+    assert _sql("SELECT key, hits FROM item ORDER BY id") == [
+        ("conn:Plex", 2),
+        ("account:7", 1),
+        ("account:8", 1),
+    ]
+
+
+def test_misses_are_recorded_when_every_account_failed(monkeypatch: pytest.MonkeyPatch) -> None:
+    server = _SwitchFailsServer([FakeTrack(10, ["/m/10"])])
+    server.add_friend("7")
+    _patch(monkeypatch, server)
+
+    _recorded_fan_out([_named(5, "/m/gone", "A", "T")], include_owner=False)
+
+    assert ("track:5", "track", "A · T", "attention", "not_matched", None, 5) in _history_items()
+
+
+def test_an_error_with_no_text_is_recorded_by_its_type(monkeypatch: pytest.MonkeyPatch) -> None:
+    server = _library(10)
+
+    def _connect(base_url: str, token: str) -> object:
+        if token == "t":
+            return server
+        raise TimeoutError
+
+    monkeypatch.setattr(sync.client, "connect", _connect)
+
+    _recorded_fan_out([_p("/m/10")])
+
+    assert _sql("SELECT detail FROM item") == [("TimeoutError",), ("TimeoutError",)]
+
+
+def test_a_smart_playlist_is_a_failed_account_but_not_a_connection_problem(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Plex answered; the copy is one MusicDrop may not edit."""
+    server = _library(10)
+    server._playlists.append(_marked(FakePlaylist("Mix", [], 999, smart=True)))
+    _patch(monkeypatch, server)
+
+    _recorded_fan_out([_p("/m/10")], users=())
+
+    assert _history_items() == [
+        (
+            "account:admin",
+            "account",
+            "Owner's account",
+            "failed",
+            "account_failed",
+            "This Plex playlist is a smart playlist; MusicDrop can't update it in place.",
+            None,
+        )
+    ]

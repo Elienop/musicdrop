@@ -62,6 +62,7 @@ def _check(
 _D2_STORES = (
     ("playlists_export_dir", "MUSICDROP_PLAYLISTS_EXPORT_DIR", "the playlist exports"),
     ("bank_dir", "MUSICDROP_BANK_DIR", "the import bank"),
+    ("activity_dir", "MUSICDROP_ACTIVITY_DIR", "the activity history"),
     ("plex_settings_dir", "MUSICDROP_PLEX_SETTINGS_DIR", "the Plex settings store"),
     ("slskd_settings_dir", "MUSICDROP_SLSKD_SETTINGS_DIR", "the slskd settings store"),
     ("yubal_settings_dir", "MUSICDROP_YUBAL_SETTINGS_DIR", "the yubal settings store"),

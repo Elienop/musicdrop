@@ -27,6 +27,8 @@ from app.auth.session import SESSION_COOKIE_NAME, SESSION_MAX_AGE_SECONDS
 from app.main import app as real_app
 from tests.conftest import low_cost_stored_hash
 
+pytestmark = pytest.mark.usefixtures("beets_dir_in_tmp")
+
 _SETUP = "/api/auth/setup"
 _LOGIN = "/api/auth/login"
 _STATUS = "/api/auth/status"

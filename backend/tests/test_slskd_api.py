@@ -1,10 +1,12 @@
 from pathlib import Path
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
 from app.slskd import service
+from tests._activity_rows import item_rows, the_run
 
 
 def test_settings_round_trip_redacts_secrets(
@@ -89,3 +91,22 @@ def test_test_endpoint_unconfigured(client: TestClient) -> None:
     r = client.post("/api/slskd/test")
     assert r.status_code == 200
     assert r.json()["ok"] is False
+
+
+@pytest.mark.parametrize("status", [401, 500])
+def test_a_failed_slskd_test_writes_one_connection_run(
+    status: int, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(url: str, **_kwargs: object) -> httpx.Response:
+        return httpx.Response(status, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(httpx, "get", refuse)
+    client.put("/api/slskd/settings", json={"base_url": "http://slskd:5030", "token": "t"})
+
+    assert client.post("/api/slskd/test").json()["ok"] is False
+
+    run = the_run()
+    assert (run.kind, run.trigger, run.outcome) == ("connection", "manual", "failed")
+    assert run.subject == "slskd test"
+    [line] = item_rows()
+    assert (line.kind, line.label, line.detail) == ("connection", "slskd", f"HTTP {status}")

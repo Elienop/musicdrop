@@ -518,6 +518,74 @@ def close_bank_connections() -> Iterator[None]:
     close_connections()
 
 
+@pytest.fixture(autouse=True)
+def activity_store_in_tmp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Keep the activity store out of the dev checkout, and close it after each test.
+
+    Autouse, unlike ``inbox_bank_dir``: every job writes history, and the
+    suite's ``beets_dir`` is the cwd-relative default, so an unpinned test would
+    write ``backend/data/beets/activity/activity.db``.
+
+    A SIBLING of ``tmp_path``, because many tests use ``tmp_path`` itself as the
+    music library or the Trash, where a store inside it is a finding. Nothing is
+    created there until a test opens the store.
+
+    The env var too: a ``Settings()`` a test builds, or a server it starts as a
+    subprocess, reads that and not the patched singleton.
+    """
+    from app.activity.store import close_connections
+
+    close_connections()
+    activity_dir = str(tmp_path.with_name(f"{tmp_path.name}-activity"))
+    monkeypatch.setattr(settings, "activity_dir", activity_dir)
+    monkeypatch.setenv("MUSICDROP_ACTIVITY_DIR", activity_dir)
+    yield
+    close_connections()
+
+
+@pytest.fixture(autouse=True)
+def reset_recorder(activity_store_in_tmp: None) -> Iterator[None]:
+    """Drop the process-wide activity recorder around every test.
+
+    It is built on first use and keeps that test's activity folder. Dropped
+    before ``activity_store_in_tmp`` closes the file: a job thread a test left
+    running would otherwise log a failed write into the next one.
+    """
+    from app.activity import recorder
+
+    recorder.reset_recorder()
+    yield
+    recorder.reset_recorder()
+
+
+@pytest.fixture(autouse=True)
+def reset_masking() -> Iterator[None]:
+    """Forget the credentials the masker learned around every test.
+
+    Module-global, and a save or a lifespan fills it: one test's fake token
+    would be blanked out of the next test's text.
+    """
+    from app.activity import masking
+
+    masking.reset()
+    yield
+    masking.reset()
+
+
+@pytest.fixture
+def beets_dir_in_tmp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Point ``settings.beets_dir`` at this test's own tmp dir, without creating it.
+
+    For a test that stores a password without the ``client`` fixture: the save
+    refreshes the masker, which reads the saved Plex, slskd and yubal settings,
+    and the suite's ``beets_dir`` is the cwd-relative default. Without this it
+    would read the dev checkout's own.
+    """
+    beets_dir = tmp_path / "beets"
+    monkeypatch.setattr(settings, "beets_dir", str(beets_dir))
+    return beets_dir
+
+
 @pytest.fixture
 def inbox_bank_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Point the bank the inbox routes ask at this test's own tmp dir.

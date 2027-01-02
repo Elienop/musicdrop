@@ -10711,27 +10711,22 @@
       }
     },
     "/api/find/youtube-music": {
-      "get": {
+      "post": {
         "tags": [
           "find"
         ],
         "summary": "Find On Youtube Music",
-        "operationId": "find_on_youtube_music_api_find_youtube_music_get",
-        "parameters": [
-          {
-            "name": "q",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 200,
-              "description": "What to search for, 1 to 200 characters once trimmed.",
-              "title": "Q"
-            },
-            "description": "What to search for, 1 to 200 characters once trimmed."
-          }
-        ],
+        "operationId": "find_on_youtube_music_api_find_youtube_music_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/YoutubeMusicSearchRequest"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -10775,6 +10770,26 @@
           },
           "401": {
             "description": "Rejected by the session gate before the route ran: no valid MusicDrop session cookie was presented (missing, tampered with, or expired). Sign in at POST /api/auth/login.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Rejected by the cross-origin write guard before the route ran: the Origin header is not allowed to write (browser-CSRF protection; requests without an Origin pass).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Rejected by the body-size guard before the route ran: the declared Content-Length exceeds the limit.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11422,6 +11437,243 @@
           }
         }
       }
+    },
+    "/api/activity/summary": {
+      "get": {
+        "tags": [
+          "activity"
+        ],
+        "summary": "Activity Summary",
+        "operationId": "activity_summary_api_activity_summary_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivitySummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Rejected by the host guard before the route ran: the Host header (or X-Forwarded-Host, when present) is not an allowed name (DNS-rebinding allowlist; bare IP literals, localhost, and MUSICDROP_ALLOWED_HOSTS pass).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Rejected by the session gate before the route ran: no valid MusicDrop session cookie was presented (missing, tampered with, or expired). Sign in at POST /api/auth/login.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/activity/runs": {
+      "get": {
+        "tags": [
+          "activity"
+        ],
+        "summary": "Activity Runs",
+        "operationId": "activity_runs_api_activity_runs_get",
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 30,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "problems_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Problems Only"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivityRunPage"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Rejected by the host guard before the route ran: the Host header (or X-Forwarded-Host, when present) is not an allowed name (DNS-rebinding allowlist; bare IP literals, localhost, and MUSICDROP_ALLOWED_HOSTS pass).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Rejected by the session gate before the route ran: no valid MusicDrop session cookie was presented (missing, tampered with, or expired). Sign in at POST /api/auth/login.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/activity/runs/{run_id}/items": {
+      "get": {
+        "tags": [
+          "activity"
+        ],
+        "summary": "Activity Run Items",
+        "operationId": "activity_run_items_api_activity_runs__run_id__items_get",
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Run Id"
+            }
+          },
+          {
+            "name": "result",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": [
+                "ok",
+                "problem"
+              ],
+              "type": "string",
+              "description": "`problem` is every item that failed or needs attention.",
+              "title": "Result"
+            },
+            "description": "`problem` is every item that failed or needs attention."
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivityItemPage"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The history holds no such run.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Rejected by the host guard before the route ran: the Host header (or X-Forwarded-Host, when present) is not an allowed name (DNS-rebinding allowlist; bare IP literals, localhost, and MUSICDROP_ALLOWED_HOSTS pass).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Rejected by the session gate before the route ran: no valid MusicDrop session cookie was presented (missing, tampered with, or expired). Sign in at POST /api/auth/login.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -11553,6 +11805,264 @@
         ],
         "title": "ActiveImportStatus",
         "description": "Response of ``GET /api/imports/active``.\n\nA typed probe used two ways: the SettingsPage's Apply button polls\n``active`` to gate itself (an in-flight import would 409 an Apply), and the\nimport Start screen reads ``job_id`` to offer a \"Resume\" link back into a\nrunning import the user navigated away from.\n\n``job_id`` is the active job's id, or ``None`` when nothing is running;\n``active`` and ``job_id`` are always consistent (``active`` is ``True``\nexactly when ``job_id`` is non-null).\n\nA named model rather than a bare ``dict`` so the OpenAPI schema emits a\n``$ref`` and the generated TS type is a concrete ``ActiveImportStatus``\n(per CLAUDE.md rule 2: every endpoint returns a Pydantic model)."
+      },
+      "ActivityItem": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "At"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "result": {
+            "type": "string",
+            "title": "Result"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "hits": {
+            "type": "integer",
+            "title": "Hits"
+          },
+          "last_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last At"
+          },
+          "album_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Album Id"
+          },
+          "item_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "at",
+          "kind",
+          "label",
+          "result",
+          "status",
+          "detail",
+          "hits",
+          "last_at",
+          "album_id",
+          "item_id"
+        ],
+        "title": "ActivityItem",
+        "description": "What happened to one thing. ``result`` is ``ok``, or ``attention`` or\n``failed`` for a problem. A newer version may have stored another word in it\nor in ``kind``, so neither is a closed list.\n\n``hits`` and ``last_at`` are for a ``connection`` line: how often the service\ndid not answer, and when it last did not. ``at`` is then the first time.\n``album_id`` is null unless the library still holds that album. ``item_id`` is\nthe track's id when the line was written, which another track may have by now."
+      },
+      "ActivityItemPage": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ActivityItem"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total",
+          "items"
+        ],
+        "title": "ActivityItemPage",
+        "description": "One page of a job's items, in the order they happened."
+      },
+      "ActivityRun": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "trigger": {
+            "type": "string",
+            "title": "Trigger"
+          },
+          "subject": {
+            "type": "string",
+            "title": "Subject"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "outcome": {
+            "type": "string",
+            "title": "Outcome"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Counts"
+          },
+          "unlisted": {
+            "type": "integer",
+            "title": "Unlisted"
+          },
+          "problem_total": {
+            "type": "integer",
+            "title": "Problem Total"
+          },
+          "problems": {
+            "items": {
+              "$ref": "#/components/schemas/ActivityItem"
+            },
+            "type": "array",
+            "title": "Problems"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "trigger",
+          "subject",
+          "started_at",
+          "finished_at",
+          "outcome",
+          "error",
+          "counts",
+          "unlisted",
+          "problem_total",
+          "problems"
+        ],
+        "title": "ActivityRun",
+        "description": "One job, with its first problems.\n\n``outcome`` is ``running``, ``done``, ``failed``, ``stopped`` or\n``interrupted``. A newer version may have stored another word in it, in\n``kind`` or in ``trigger``, so none is a closed list.\n\n``counts`` is how many items ended in each status, plus totals of what the job\nonly counted; those are added when it ends. ``unlisted`` is how many items the\nhistory holds no line for, because the job had too many. ``problem_total`` is\nall its problems, ``problems`` the first 50 in the order they happened."
+      },
+      "ActivityRunPage": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/ActivityRun"
+            },
+            "type": "array",
+            "title": "Runs"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total",
+          "runs"
+        ],
+        "title": "ActivityRunPage",
+        "description": "One page of jobs, newest first. ``total`` is every job that matches."
+      },
+      "ActivitySummary": {
+        "properties": {
+          "available": {
+            "type": "boolean",
+            "title": "Available"
+          },
+          "failed_24h": {
+            "type": "integer",
+            "title": "Failed 24H"
+          },
+          "connection_problems_24h": {
+            "type": "integer",
+            "title": "Connection Problems 24H"
+          },
+          "waiting_for_review": {
+            "type": "integer",
+            "title": "Waiting For Review"
+          }
+        },
+        "type": "object",
+        "required": [
+          "available",
+          "failed_24h",
+          "connection_problems_24h",
+          "waiting_for_review"
+        ],
+        "title": "ActivitySummary",
+        "description": "The figures above the history.\n\n``failed_24h`` is how many items failed in the last 24 hours, plus one for\neach job that ended as failed in that time without listing a failed item.\n``connection_problems_24h`` is how many lines say a service did not answer in\nthat time; no line is in both. ``waiting_for_review`` is the Review page's\n\"Waiting for review\" count as it is now. ``available`` is false when the\nhistory cannot be read, and the two 24-hour figures are then 0."
       },
       "Album": {
         "properties": {
@@ -19932,7 +20442,23 @@
           "library_checked"
         ],
         "title": "YoutubeMusicResults",
-        "description": "GET /find/youtube-music: up to 10 songs and up to 10 albums, in YouTube Music's order.\n\n``library_checked`` is false when the library could not be read: the results\nstill come back, every ``library`` is null, and no row can be read as \"not\nin your library\"."
+        "description": "POST /find/youtube-music: up to 10 songs and up to 10 albums, in YouTube Music's order.\n\n``library_checked`` is false when the library could not be read: the results\nstill come back, every ``library`` is null, and no row can be read as \"not\nin your library\"."
+      },
+      "YoutubeMusicSearchRequest": {
+        "properties": {
+          "q": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Q"
+          }
+        },
+        "type": "object",
+        "required": [
+          "q"
+        ],
+        "title": "YoutubeMusicSearchRequest",
+        "description": "POST /find/youtube-music body: what to search for, 1 to 200 characters once trimmed.\n\nA POST, not a GET, so the cross-origin write guard covers it: a search that\nfails is written to the activity history."
       },
       "YoutubeMusicSong": {
         "properties": {

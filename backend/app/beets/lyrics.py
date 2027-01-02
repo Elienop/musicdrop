@@ -29,7 +29,7 @@ import errno
 import logging
 import os
 import stat
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -41,6 +41,7 @@ from beets.library import Library
 from beets.util.lyrics import INSTRUMENTAL_LYRICS, Lyrics
 from beetsplug._utils.requests import HTTPNotFoundError
 
+from app.activity.reasons import failure_reason
 from app.beets.edit import ForeignTrackError, _validate_track_ids
 from app.beets.library import (
     LibraryHandle,
@@ -678,7 +679,11 @@ def _apply_fetched_result(
     if result.text.strip():
         written = _store_lyrics(item, result, write=write)
         return ItemLyricsOutcome(
-            item_id=item_id, status="found", source=result.backend, written=written
+            item_id=item_id,
+            status="found",
+            source=result.backend,
+            written=written,
+            synced=result.synced,
         )
     return None
 
@@ -693,18 +698,18 @@ def _try_backend(
     length: int,
     item_id: int,
     write: bool,
-) -> tuple[ItemLyricsOutcome | None, bool]:
+) -> tuple[ItemLyricsOutcome | None, str | None]:
     """One backend's attempt for one (artist, title) pair.
 
-    Returns ``(outcome, failed)``: the outcome when this backend stored a
-    result (None keeps the search going) and whether the fetch itself failed:
-    a network error, or a reply the backend could not read (``fetch_failed``
+    Returns ``(outcome, error)``: the outcome when this backend stored a
+    result (None keeps the search going) and why the fetch itself failed, if it
+    did: a network error, or a reply the backend could not read (``fetch_failed``
     must NOT be marked ``lyrics_checked``).
     """
     try:
         result = backend.fetch(artist, title, album, length)
     except HTTPNotFoundError:
-        return None, False  # this pair/backend simply has nothing
+        return None, None  # this pair/backend simply has nothing
     except (requests.exceptions.RequestException, KeyError, TypeError) as exc:
         # KeyError/TypeError: beets' Genius reads ``response["meta"]``, which the
         # reply to a refused key lacks, and beets lets that through. Keep ValueError
@@ -722,43 +727,51 @@ def _try_backend(
             _backend_name(backend),
             exc,
         )
-        return None, True
+        return None, failure_reason(exc)
     if result is None:
-        return None, False
-    return _apply_fetched_result(item_id, item, result, write=write), False
+        return None, None
+    return _apply_fetched_result(item_id, item, result, write=write), None
+
+
+def _search_attempts(plugin: Any, item: Any) -> Iterator[tuple[Any, str, str]]:
+    """Every (backend, artist, title) to try, in order: each pair on every backend first."""
+    from beetsplug.lyrics import search_pairs
+
+    for artist, titles in search_pairs(item):
+        for title in titles:
+            for backend in plugin.backends:
+                yield backend, artist, title
 
 
 def _search_for_lyrics(
     plugin: Any, item: Any, *, item_id: int, write: bool
-) -> tuple[ItemLyricsOutcome | None, bool]:
+) -> tuple[ItemLyricsOutcome | None, dict[str, str]]:
     """Try every search pair across the plugin's backends.
 
-    Returns ``(outcome, failed)``: the outcome of the first stored result (or
-    None when nothing usable was found) and whether any backend's fetch failed
-    (``fetch_failed`` is transient and must NOT be marked ``lyrics_checked``).
+    Returns ``(outcome, errors)``: the outcome of the first stored result (or
+    None when nothing usable was found) and the first error of each backend whose
+    fetch failed, by backend name (``fetch_failed`` is transient and must NOT be
+    marked ``lyrics_checked``).
     """
-    from beetsplug.lyrics import search_pairs
-
     album = str(item.album or "")
     length = int(item.length or 0)
-    failed = False
-    for artist, titles in search_pairs(item):
-        for title in titles:
-            for backend in plugin.backends:
-                outcome, backend_failed = _try_backend(
-                    backend,
-                    item,
-                    artist=artist,
-                    title=title,
-                    album=album,
-                    length=length,
-                    item_id=item_id,
-                    write=write,
-                )
-                failed = failed or backend_failed
-                if outcome is not None:
-                    return outcome, failed
-    return None, failed
+    errors: dict[str, str] = {}
+    for backend, artist, title in _search_attempts(plugin, item):
+        outcome, error = _try_backend(
+            backend,
+            item,
+            artist=artist,
+            title=title,
+            album=album,
+            length=length,
+            item_id=item_id,
+            write=write,
+        )
+        if error is not None:
+            errors.setdefault(_backend_name(backend), error)
+        if outcome is not None:
+            return outcome, errors
+    return None, errors
 
 
 def fetch_item_lyrics(
@@ -778,7 +791,7 @@ def fetch_item_lyrics(
     ``force`` bypasses the skip gates and NOTHING else. It is not threaded to the
     sidecar layer, which is fill-gaps-only for every caller
     (:func:`write_lyric_sidecar`), and it has no production caller at any layer:
-    ``app/lyrics_jobs/runner.py:73`` hardcodes ``force=False`` and no endpoint or
+    ``sweep`` (``app/lyrics_jobs/runner.py``) hardcodes ``force=False``; no endpoint or
     UI control exposes it. **If force is ever surfaced**, giving it destructive
     file semantics needs two things first: the trigger must get this repo's
     destructive-action AlertDialog (the convention lives in
@@ -798,16 +811,24 @@ def fetch_item_lyrics(
     skip = _early_skip_outcome(item_id, item, force=force, recheck_misses=recheck_misses)
     if skip is not None:
         return skip
-    outcome, failed = _search_for_lyrics(plugin, item, item_id=item_id, write=write)
+    outcome, errors = _search_for_lyrics(plugin, item, item_id=item_id, write=write)
     if outcome is not None:
+        outcome.backend_errors = errors
         return outcome
-    if failed:
+    if errors:
         status: ItemLyricsStatus = "fetch_failed"  # transient — do NOT mark
     else:
         status = "not_found"
         item["lyrics_checked"] = 1  # searched, nothing found (DB-only bookkeeping)
         item.store()
-    return ItemLyricsOutcome(item_id=item_id, status=status, source=None, written=False)
+    return ItemLyricsOutcome(
+        item_id=item_id,
+        status=status,
+        source=None,
+        written=False,
+        error="; ".join(f"{name}: {error}" for name, error in errors.items()) or None,
+        backend_errors=errors,
+    )
 
 
 @dataclass
@@ -816,6 +837,7 @@ class LyricsSweepUnit:
 
     item: Any  # the beets Item itself — fetch_item_lyrics mutates + stores it
     label: str
+    album_id: int | None
 
 
 def _item_label(item: Any) -> str:
@@ -839,7 +861,10 @@ def collect_lyrics_units(
             items = list(album.items()) if album is not None else []
         else:
             items = list(lib.items())
-    return [LyricsSweepUnit(item=item, label=_item_label(item)) for item in items]
+    return [
+        LyricsSweepUnit(item=item, label=_item_label(item), album_id=item.album_id)
+        for item in items
+    ]
 
 
 def _album_scope_label(lib: Library, album_id: int) -> str:
@@ -871,6 +896,7 @@ def start_album_lyrics_op(
     from fastapi import HTTPException
     from fastapi import status as http_status
 
+    from app.activity.pending import PendingRun
     from app.library_busy import raise_if_library_busy
     from app.lyrics_jobs.registry import get_lyrics_backfill
     from app.lyrics_jobs.runner import start_backfill
@@ -895,6 +921,8 @@ def start_album_lyrics_op(
         ) from None
     app_settings = getattr(app.state, "settings", None)
     delay = float(getattr(app_settings, "lyrics_backfill_delay_seconds", 0.2))
+    # Opened by the worker: opening it here would write on the event loop.
+    run = PendingRun("lyrics", trigger="manual", subject=label)
     start_backfill(
         reg,
         handle,
@@ -903,6 +931,7 @@ def start_album_lyrics_op(
         album_id=album_id,
         recheck_misses=True,
         on_complete=on_complete,
+        run=run,
     )
     return reg.state()
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from beets.library import Library
@@ -9,7 +10,9 @@ from fastapi.testclient import TestClient
 
 from app.api.albums import get_library
 from app.beets.library import _require_id
+from app.lyrics_jobs.registry import LyricsBackfillRegistry, get_lyrics_backfill
 from app.main import app
+from tests._activity_rows import run_count, the_run
 from tests.conftest import beets_dir_for, make_test_handle
 
 
@@ -32,7 +35,7 @@ def test_album_fetch_starts_scoped_job(
     lyrics_client: TestClient, edit_lib: Library, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import app.lyrics_jobs.runner as runner_mod
-    from app.lyrics_jobs.registry import LyricsBackfillRegistry, reset_lyrics_backfill
+    from app.lyrics_jobs.registry import reset_lyrics_backfill
 
     reset_lyrics_backfill()
 
@@ -45,6 +48,7 @@ def test_album_fetch_starts_scoped_job(
         album_id: int | None = None,
         recheck_misses: bool = False,
         on_complete: object | None = None,
+        run: object = None,
     ) -> None:
         reg.set_total(0)
         reg.finish("done")
@@ -106,6 +110,7 @@ def test_backfill_start_status_stop(
         write: bool,
         recheck_misses: bool = False,
         on_complete: object | None = None,
+        run: object = None,
     ) -> None:
         reg.set_total(0)  # type: ignore[attr-defined]  # fake reg is the real registry
         reg.finish("done")  # type: ignore[attr-defined]
@@ -154,6 +159,7 @@ def test_library_backfill_passes_recheck_misses(
         write: bool,
         recheck_misses: bool = False,
         on_complete: object | None = None,
+        run: object = None,
     ) -> None:
         seen["recheck_misses"] = recheck_misses
         reg.set_total(0)  # type: ignore[attr-defined]
@@ -170,7 +176,7 @@ def test_album_fetch_forces_recheck_misses(
     lyrics_client: TestClient, edit_lib: Library, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import app.lyrics_jobs.runner as runner_mod
-    from app.lyrics_jobs.registry import LyricsBackfillRegistry, reset_lyrics_backfill
+    from app.lyrics_jobs.registry import reset_lyrics_backfill
 
     reset_lyrics_backfill()
     seen: dict[str, bool] = {}
@@ -184,6 +190,7 @@ def test_album_fetch_forces_recheck_misses(
         album_id: int | None = None,
         recheck_misses: bool = False,
         on_complete: object | None = None,
+        run: object = None,
     ) -> None:
         seen["recheck_misses"] = recheck_misses
         reg.set_total(0)
@@ -202,7 +209,7 @@ def test_album_fetch_threads_on_complete(
     """The per-album fetch must thread a non-None on_complete callback through to
     start_backfill so other tabs are notified when the scoped fetch finishes."""
     import app.lyrics_jobs.runner as runner_mod
-    from app.lyrics_jobs.registry import LyricsBackfillRegistry, reset_lyrics_backfill
+    from app.lyrics_jobs.registry import reset_lyrics_backfill
 
     reset_lyrics_backfill()
     captured: dict[str, object] = {}
@@ -216,6 +223,7 @@ def test_album_fetch_threads_on_complete(
         album_id: int | None = None,
         recheck_misses: bool = False,
         on_complete: object | None = None,
+        run: object = None,
     ) -> None:
         captured["on_complete"] = on_complete
         reg.set_total(0)
@@ -228,3 +236,42 @@ def test_album_fetch_threads_on_complete(
     assert on_complete is not None
     assert callable(on_complete)
     reset_lyrics_backfill()
+
+
+def _close_at_once(reg: LyricsBackfillRegistry, handle: object, **kwargs: Any) -> None:
+    """Stands in for ``start_backfill``: the outcome shows it was handed the run."""
+    kwargs["run"].close("stopped")
+
+
+def test_a_library_fetch_opens_a_run_in_the_history(
+    lyrics_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("app.api.lyrics.start_backfill", _close_at_once)
+
+    assert lyrics_client.post("/api/lyrics/backfill").status_code == 200
+
+    run = the_run()
+    assert (run.kind, run.trigger, run.subject) == ("lyrics", "manual", "Whole library")
+    assert run.outcome == "stopped"
+
+
+def test_an_album_fetch_opens_a_run_named_after_the_album(
+    lyrics_client: TestClient, edit_lib: Library, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("app.lyrics_jobs.runner.start_backfill", _close_at_once)
+
+    r = lyrics_client.post(f"/api/albums/{_aid(edit_lib)}/lyrics/fetch")
+
+    assert r.status_code == 200
+    run = the_run()
+    assert (run.kind, run.trigger, run.subject) == ("lyrics", "manual", "Radiohead - In Rainbows")
+    assert run.outcome == "stopped"
+
+
+def test_a_refused_start_leaves_no_run(lyrics_client: TestClient, edit_lib: Library) -> None:
+    get_lyrics_backfill().start(writes_enabled=False)
+
+    assert lyrics_client.post("/api/lyrics/backfill").status_code == 409
+    assert lyrics_client.post(f"/api/albums/{_aid(edit_lib)}/lyrics/fetch").status_code == 409
+
+    assert run_count() == 0

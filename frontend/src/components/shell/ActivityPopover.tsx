@@ -3,10 +3,12 @@
 // The topbar activity entry point (spec §2) — replaces the three deleted
 // app-wide banners as the ONE place running/failed/done jobs surface.
 // Finished rows (done or failed) persist here with an explicit dismiss (✕),
-// never as permanent chrome. Stop actions are deliberately absent in Phase 2:
+// never as permanent chrome. "See all" opens the history of every job
+// (Settings → Activity). Stop actions are deliberately absent in Phase 2:
 // the stop mutations stay on their settings panels until Phase 3, so
 // JobProgress's onStop simply isn't passed.
 import { useRef, useState } from "react";
+import { Link } from "react-router";
 
 import { useActivity, useActivityDismissals } from "@/api/useActivity";
 import { Activity, Close } from "@/components/icons";
@@ -170,6 +172,13 @@ export function ActivityButton() {
             ))}
           </ul>
         )}
+        <div className="border-t p-2">
+          <Button variant="ghost" size="sm" className="w-full" asChild>
+            <Link to="/settings/activity" aria-label="See all activity">
+              See all
+            </Link>
+          </Button>
+        </div>
       </PopoverContent>
     </Popover>
   );

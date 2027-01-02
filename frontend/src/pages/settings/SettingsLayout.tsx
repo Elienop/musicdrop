@@ -11,8 +11,9 @@ import { cn } from "@/lib/utils";
 
 // Ordered by what each section is ABOUT, widest first: the engine, then the
 // rules it files music by, then the metadata it fetches, then where music
-// comes from, then the services it talks to, then what it deleted. Account is last because it is the one section
-// about the operator rather than the library.
+// comes from, then the services it talks to, then what it deleted, then what its
+// jobs did. Account is last because it is the one section about the operator
+// rather than the library.
 const SETTINGS_SECTIONS = [
   { label: "Beets", to: "/settings/beets" },
   { label: "Naming", to: "/settings/naming" },
@@ -20,6 +21,7 @@ const SETTINGS_SECTIONS = [
   { label: "Sources", to: "/settings/sources" },
   { label: "Integrations", to: "/settings/integrations" },
   { label: "Trash", to: "/settings/trash" },
+  { label: "Activity", to: "/settings/activity" },
   { label: "Account", to: "/settings/account" },
 ] as const;
 

@@ -9,7 +9,7 @@ import respx
 from app.artwork.cache import ArtistImageCache
 from app.artwork.deezer import DeezerArtistImageSource
 from app.artwork.rate_limit import TokenBucketLimiter
-from app.artwork.service import ArtistImageService
+from app.artwork.service import ArtistImageService, ImageMiss
 from app.artwork.source import ResolvedImage
 
 SEARCH_URL = "https://api.deezer.com/search/artist"
@@ -418,3 +418,27 @@ async def test_limiter_slot_shares_the_bucket_the_resolve_chain_uses(
 
     assert blocked, "limiter_slot() acquired while the resolve chain held the only slot"
     assert manual_entered.is_set()  # and it is released, not deadlocked
+
+
+@pytest.mark.anyio
+@respx.mock
+@pytest.mark.parametrize(
+    ("answer", "reason"),
+    [
+        ({"return_value": httpx.Response(503)}, "Deezer search failed: HTTP 503"),
+        (
+            {"side_effect": httpx.ConnectTimeout("timed out")},
+            "Deezer search failed: ConnectTimeout",
+        ),
+        ({"return_value": httpx.Response(200, json=[])}, "Deezer search payload was not an object"),
+    ],
+    ids=["status", "no-answer", "our-own-words"],
+)
+async def test_a_miss_says_why_without_the_clients_text(
+    cache: ArtistImageCache, client: httpx.AsyncClient, answer: dict[str, Any], reason: str
+) -> None:
+    respx.get(SEARCH_URL).mock(**answer)
+
+    found = await _make_service(cache=cache, client=client).look_up("Fayrouz")
+
+    assert found == ImageMiss(error=reason)

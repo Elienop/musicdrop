@@ -10,6 +10,7 @@ from typing import Annotated, Final
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.concurrency import run_in_threadpool
 
+from app.activity.pending import PendingRun
 from app.beets.lyrics import lyrics_coverage, writes_enabled
 from app.events.emit import emit_library_changed
 from app.import_jobs.registry import get_registry
@@ -96,6 +97,8 @@ async def start_lyrics_backfill(
     # back to a default (the plan's intent — getattr default covers the absence).
     app_settings = getattr(app.state, "settings", None)
     delay = float(getattr(app_settings, "lyrics_backfill_delay_seconds", 0.2))
+    # Opened by the worker: opening it here would write on the event loop.
+    run = PendingRun("lyrics", trigger="manual", subject="Whole library")
     start_backfill(
         reg,
         handle,
@@ -103,6 +106,7 @@ async def start_lyrics_backfill(
         write=write,
         recheck_misses=recheck_misses,
         on_complete=lambda: emit_library_changed(app),
+        run=run,
     )
     return reg.state()
 

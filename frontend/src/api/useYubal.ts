@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { client } from "@/api/client";
 import { unwrap, unwrapLine } from "@/api/lib";
@@ -100,23 +100,51 @@ export function useSendToYubal() {
   });
 }
 
-/** Search YouTube Music for songs and albums. Runs only for a non-empty query;
- * the page sets `q` on submit, never per keystroke (each search is two YouTube
- * Music calls, about 2 s). One try: a failed search is the user's to repeat. */
-export function useYoutubeMusicSearch(q: string) {
-  return useQuery({
-    queryKey: ["find", "youtube-music", q],
+function youtubeMusicSearchQuery(q: string) {
+  return queryOptions({
+    queryKey: ["find", "youtube-music", q] as const,
     queryFn: () =>
       unwrapLine(
-        client.GET("/api/find/youtube-music", { params: { query: { q } } }),
+        client.POST("/api/find/youtube-music", { body: { q } }),
         "Couldn’t search YouTube Music. Try again.",
       ),
-    enabled: q.length > 0,
     retry: false,
-    // Results for a query don't move while you read them; a refocus should not
-    // spend another two seconds re-running the same search.
-    staleTime: 5 * 60_000,
+    // An answer is kept for the session and never goes stale with time, so a
+    // refocus, a reconnect or opening the page again sends nothing. Infinity,
+    // not "static": deleting an album or an artist invalidates every query, and
+    // that one still sends the search again, for its library badges.
+    staleTime: Infinity,
+    gcTime: Infinity,
   });
+}
+
+/** Search YouTube Music for songs and albums. Runs only for a non-empty query;
+ * the page sets `q` on submit, never per keystroke (each search is two YouTube
+ * Music calls, about 2 s).
+ *
+ * One try: a failed search is the user's to repeat, and each failure is a line
+ * in the activity history. TanStack counts a query with no data as stale
+ * whatever `staleTime` says, so a refocus, a reconnect, a remount or coming back
+ * to the query would each send it again; a failed search is disabled instead,
+ * which stops all four. `refetch` and {@link useRepeatYoutubeMusicSearch} still
+ * send it. */
+export function useYoutubeMusicSearch(q: string) {
+  return useQuery({
+    ...youtubeMusicSearchQuery(q),
+    enabled: (query) => q.length > 0 && query.state.status !== "error",
+  });
+}
+
+/** Send a search the user submitted, also one that failed before, which
+ * {@link useYoutubeMusicSearch} would only show the error of (TanStack counts a
+ * failed query as stale). One that was answered comes from the cache, and that
+ * hook joins one that is under way. */
+export function useRepeatYoutubeMusicSearch() {
+  const qc = useQueryClient();
+  return (q: string) => {
+    // The failure is the query's own error, which the page shows.
+    void qc.query(youtubeMusicSearchQuery(q)).catch(() => undefined);
+  };
 }
 
 /** One album's tracks from YouTube Music, by the album's playlist id

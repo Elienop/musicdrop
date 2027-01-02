@@ -12,6 +12,7 @@ from typing import Any
 from plexapi.exceptions import NotFound
 from plexapi.server import PlexServer
 
+from app.activity import masking
 from app.plex.errors import PlexConnectionError
 
 #: Why a shared account was not reached. Static on purpose: it rides out of the
@@ -64,6 +65,7 @@ def connect_as_user(admin: Any, base_url: str, user_id: str) -> Any:
     token = user.get_token(admin.machineIdentifier)
     if not token:
         raise PlexConnectionError(NO_USER_TOKEN_ERROR)
+    masking.note(str(token))
     return connect(base_url, str(token))
 
 

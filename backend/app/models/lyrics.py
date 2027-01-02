@@ -33,6 +33,11 @@ class ItemLyricsOutcome(BaseModel):
     status: ItemLyricsStatus
     source: str | None  # backend name (e.g. "lrclib") on found; else None
     written: bool  # try_write() ran (writes enabled AND found)
+    synced: bool | None = None  # on found: whether the lyrics carry timings
+    error: str | None = None  # on fetch_failed: each backend that raised, and why
+    # Backend name -> its first error. Set on a found track too, when one backend
+    # raised before another had the lyrics.
+    backend_errors: dict[str, str] = Field(default_factory=dict)
 
 
 class LyricsCoverage(BaseModel):

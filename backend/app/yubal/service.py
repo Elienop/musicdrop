@@ -16,6 +16,8 @@ from typing import Final
 import httpx
 from pydantic import ValidationError
 
+from app.activity.reasons import failure_reason
+from app.activity.recorder import get_recorder
 from app.models.yubal import YubalConnection, YubalJob, YubalJobStatus, YubalLive, YubalTotals
 from app.yubal import client as client  # explicit re-export: the patchable seam
 from app.yubal.config import YubalConfig
@@ -212,14 +214,21 @@ def test_connection(config: YubalConfig) -> YubalConnection:
     """Call yubal's ``/api/health``, or report one line why not.
 
     Catches every failure the client documents, so the route answers 200.
+    For the Test button only: a failure goes in the history as one.
     """
     if not config.base_url:
         return YubalConnection(ok=False, error=TEST_NOT_CONFIGURED)
     try:
         client.health(config.base_url)
-    except ValidationError:
+    except ValidationError as exc:
         # Before the ValueError arm: ValidationError is one.
+        _record_failed_test(exc)
         return YubalConnection(ok=False, error=NOT_YUBAL)
     except (httpx.HTTPError, httpx.InvalidURL, ValueError) as exc:
+        _record_failed_test(exc)
         return YubalConnection(ok=False, error=_failure_line(exc))
     return YubalConnection(ok=True)
+
+
+def _record_failed_test(exc: Exception) -> None:
+    get_recorder().note_connection("yubal", "yubal test", failure_reason(exc))

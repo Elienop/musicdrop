@@ -6,8 +6,8 @@ those two resolve decides whether "Empty Trash" removes a hundred albums or the
 library.
 
 ``M`` music library (``directory:``) · ``B`` beets data dir · ``T`` Trash · ``O``
-origin store · ``L`` ``library.db`` · eight app-owned stores (bank, plex, slskd,
-playlists, inbox, exports, artist-image cache, cover-thumbnail cache).
+origin store · ``L`` ``library.db`` · the app-owned stores
+(``config.APP_STORES``, the playlist exports and the image caches).
 :data:`_ROWS` IS the rule, a row per refusal with the loss it causes; its shape:
 
 * ``B`` and ``M`` may not be, or nest with, each other.

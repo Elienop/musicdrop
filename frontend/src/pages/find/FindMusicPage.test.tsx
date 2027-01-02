@@ -133,8 +133,8 @@ function serve({
       calls.jobs += 1;
       return HttpResponse.json({ jobs });
     }),
-    http.get(SEARCH, ({ request }) => {
-      calls.search.push(new URL(request.url).searchParams.get("q") ?? "");
+    http.post(SEARCH, async ({ request }) => {
+      calls.search.push(((await request.json()) as { q: string }).q);
       return HttpResponse.json({ songs, albums, library_checked: libraryChecked });
     }),
     http.get(TRACKS, ({ params }) => {
@@ -237,7 +237,7 @@ describe("FindMusicPage", () => {
     expect(button.querySelector(".animate-spin")).toBeNull();
 
     server.use(
-      http.get(SEARCH, async () => {
+      http.post(SEARCH, async () => {
         await new Promise<void>((resolve) => {
           release = resolve;
         });
@@ -566,7 +566,7 @@ describe("FindMusicPage", () => {
 
   test("a bodyless 502 from a proxy shows the fallback line, never a status", async () => {
     serve();
-    server.use(http.get(SEARCH, () => new HttpResponse(null, { status: 502 })));
+    server.use(http.post(SEARCH, () => new HttpResponse(null, { status: 502 })));
     renderPage("/find?q=linger");
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Couldn’t search YouTube Music. Try again.",
@@ -577,7 +577,7 @@ describe("FindMusicPage", () => {
   test("a search failure with a detail shows that line", async () => {
     serve();
     server.use(
-      http.get(SEARCH, () =>
+      http.post(SEARCH, () =>
         HttpResponse.json(
           { detail: "YouTube Music search failed. Try again in a moment." },
           { status: 502 },
@@ -592,12 +592,52 @@ describe("FindMusicPage", () => {
 
   test("a search that fails outright shows the fallback line, never the browser's words", async () => {
     serve();
-    server.use(http.get(SEARCH, () => HttpResponse.error()));
+    server.use(http.post(SEARCH, () => HttpResponse.error()));
     renderPage("/find?q=linger");
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Couldn’t search YouTube Music. Try again.",
     );
     expect(screen.queryByText(/fetch/i)).not.toBeInTheDocument();
+  });
+
+  test("a search that failed is sent again when it is searched for again, after another", async () => {
+    serve();
+    const sent: string[] = [];
+    server.use(
+      http.post(SEARCH, async ({ request }) => {
+        sent.push(((await request.json()) as { q: string }).q);
+        return new HttpResponse(null, { status: 502 });
+      }),
+    );
+    const user = userEvent.setup();
+    renderPage("/find?q=linger");
+    await screen.findByRole("alert");
+    const box = screen.getByRole("searchbox", { name: "Search YouTube Music" });
+    for (const [q, count] of [
+      ["zombie", 2],
+      ["linger", 3],
+    ] as const) {
+      await user.clear(box);
+      await user.type(box, `${q}{Enter}`);
+      await waitFor(() => expect(sent).toHaveLength(count));
+      expect(await screen.findByRole("alert")).toBeInTheDocument();
+    }
+    expect(sent).toEqual(["linger", "zombie", "linger"]);
+  });
+
+  test("a search that was answered comes from the cache when it is searched for again, after another", async () => {
+    const calls = serve();
+    const user = userEvent.setup();
+    renderPage("/find?q=linger");
+    await screen.findByRole("region", { name: "Songs" });
+    const box = screen.getByRole("searchbox", { name: "Search YouTube Music" });
+    for (const q of ["zombie", "linger"]) {
+      await user.clear(box);
+      await user.type(box, `${q}{Enter}`);
+      await screen.findByRole("region", { name: "Songs" });
+    }
+    await delay(20);
+    expect(calls.search).toEqual(["linger", "zombie"]);
   });
 
   // U+0085 survives JavaScript's trim, and pydantic strips it, so the route
@@ -606,7 +646,7 @@ describe("FindMusicPage", () => {
   test("FastAPI's own validation reply shows the fallback line, not its machine copy", async () => {
     serve();
     server.use(
-      http.get(SEARCH, () =>
+      http.post(SEARCH, () =>
         HttpResponse.json(
           {
             detail: [

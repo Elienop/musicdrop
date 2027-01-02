@@ -1,8 +1,11 @@
 import pytest
+import requests
 from fastapi.testclient import TestClient
+from plexapi.exceptions import Unauthorized
 
 from app.plex import service
 from app.plex.errors import PlexNotConfigured
+from tests._activity_rows import item_rows, run_count, the_run
 
 
 class _FakeUser:
@@ -189,3 +192,41 @@ def test_playlists_endpoint_409_when_unconfigured(
 
     monkeypatch.setattr("app.api.plex.playlists_pull.list_audio_playlists", _raise)
     assert client.get("/api/plex/playlists").status_code == 409
+
+
+def _refuse_plex(monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
+    def refuse(base_url: str, token: str) -> _FakeServer:
+        raise error
+
+    monkeypatch.setattr(service.client, "connect", refuse)
+
+
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [(requests.ConnectTimeout("slow"), "ConnectTimeout"), (Unauthorized("no"), "Unauthorized")],
+    ids=["no answer", "refused"],
+)
+def test_a_failed_plex_test_writes_one_connection_run(
+    error: Exception, reason: str, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _refuse_plex(monkeypatch, error)
+    client.put("/api/plex/settings", json={"base_url": "http://plex:32400", "token": "t"})
+
+    assert client.post("/api/plex/test").json()["ok"] is False
+
+    run = the_run()
+    assert (run.kind, run.trigger, run.outcome) == ("connection", "manual", "failed")
+    assert run.subject == "Plex test"
+    [line] = item_rows()
+    assert (line.kind, line.label, line.detail) == ("connection", "Plex", reason)
+
+
+@pytest.mark.parametrize("path", ["users", "sections", "playlists"])
+def test_the_plex_lists_a_page_loads_write_nothing(
+    path: str, client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _refuse_plex(monkeypatch, requests.ConnectTimeout("slow"))
+    client.put("/api/plex/settings", json={"base_url": "http://plex:32400", "token": "t"})
+
+    assert client.get(f"/api/plex/{path}").status_code == 502
+    assert run_count() == 0

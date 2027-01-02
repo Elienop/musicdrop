@@ -1,14 +1,23 @@
+import asyncio
 import json
 import os
+import threading
 from pathlib import Path
+from typing import Any
 
 import pytest
 from beets.library import Item
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from requests.exceptions import ConnectionError as ReqConnectionError
 
+from app.activity import store as activity_store
+from app.activity.pending import PendingRun
+from app.activity.recorder import Recorder, RunHandle
 from app.api import playlists as playlists_api
+from app.api.plex import get_plex_store
 from app.beets.library import LibraryHandle, _require_id
+from app.config import settings
 from app.models.playlist import PendingTrack, Playlist, PlaylistDetail
 from app.models.plex import PlexTargetState
 from app.playlists import store
@@ -1545,3 +1554,251 @@ def test_an_unconfigured_plex_is_a_409_even_with_only_a_copy_to_remove(
     assert r.status_code == 409
     assert r.json()["detail"] == "Connect Plex first"
     assert client.get(f"/api/playlists/{pid}").json()["plex"]["admin"]["rating_key"] == "500"
+
+
+# --- A sync writes one run to the activity history -----------------------------
+
+
+def _history(statement: str) -> list[tuple[object, ...]]:
+    """One statement on the history's own connection; the store allows no second."""
+    conn = activity_store.open_store(Path(settings.activity_dir))
+    assert conn is not None
+    with activity_store._LOCK:
+        return conn.execute(statement).fetchall()
+
+
+def _runs() -> list[tuple[object, ...]]:
+    return _history("SELECT kind, trigger, subject, outcome, error FROM run ORDER BY id")
+
+
+def test_a_sync_is_one_finished_run_named_after_the_playlist(
+    client: TestClient, beets_library: LibraryHandle, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pid, _ = _synced_to_owner(client, beets_library, monkeypatch)
+    gone = _add_track(beets_library, "Beta")
+    client.post(f"/api/playlists/{pid}/tracks", json={"track_ids": [gone]})
+
+    assert client.post(f"/api/playlists/{pid}/sync").status_code == 200
+
+    assert _runs() == [("plex_sync", "manual", "Mix", "done", None)] * 2
+    assert _history("SELECT run_id, key, label, status, detail FROM item") == [
+        (2, f"track:{gone}", "Art · Beta", "not_matched", "Owner's account")
+    ]
+
+
+def test_an_unreachable_plex_is_a_failed_run_with_no_token_in_it(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def _down(base_url: str, token: str) -> object:
+        raise ReqConnectionError(f"no route to /?X-Plex-Token={token}")
+
+    monkeypatch.setattr(plex_sync.client, "connect", _down)
+    client.put(
+        "/api/plex/settings", json={"base_url": "http://plex:32400", "token": "fake-owner-token"}
+    )
+    pid = client.post("/api/playlists", json={"name": "Mix"}).json()["id"]
+
+    assert client.post(f"/api/playlists/{pid}/sync").status_code == 502
+
+    assert _runs() == [("plex_sync", "manual", "Mix", "failed", "Plex sync failed.")]
+    assert _history("SELECT key, detail FROM item") == [("conn:Plex", "ConnectionError")]
+
+
+def test_unreadable_library_files_are_a_failed_run(
+    client: TestClient, beets_library: LibraryHandle, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pid, _ = _synced_to_owner(client, beets_library, monkeypatch)
+
+    def _unreadable(*args: object) -> object:
+        raise OSError("stale file handle")
+
+    monkeypatch.setattr(playlists_api, "_plex_specs_for", _unreadable)
+    assert client.post(f"/api/playlists/{pid}/sync").status_code == 502
+
+    assert _runs()[1][3:] == ("failed", "Couldn't read the library files.")
+
+
+def test_a_result_that_cannot_be_saved_is_a_failed_run(
+    client: TestClient, beets_library: LibraryHandle, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pid, _ = _synced_to_owner(client, beets_library, monkeypatch)
+
+    def _full(*args: object) -> object:
+        raise OSError("no space left on device")
+
+    monkeypatch.setattr(store, "replace_plex_states", _full)
+    assert client.post(f"/api/playlists/{pid}/sync").status_code == 500
+
+    assert _runs()[1][3:] == ("failed", "Failed to record sync state.")
+
+
+def test_a_playlist_deleted_during_its_sync_is_a_failed_run(
+    client: TestClient, beets_library: LibraryHandle, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pid, _ = _synced_to_owner(client, beets_library, monkeypatch)
+    monkeypatch.setattr(store, "replace_plex_states", lambda *args: None)
+
+    assert client.post(f"/api/playlists/{pid}/sync").status_code == 404
+
+    assert _runs()[1][3:] == ("failed", "Playlist not found")
+
+
+def test_an_unexpected_error_still_closes_the_run(
+    client: TestClient, beets_library: LibraryHandle, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pid, _ = _synced_to_owner(client, beets_library, monkeypatch)
+
+    def _bug(*args: object, **kwargs: object) -> object:
+        raise KeyError("a bug")
+
+    monkeypatch.setattr(plex_sync, "sync_playlist_to_targets", _bug)
+    with pytest.raises(KeyError):
+        client.post(f"/api/playlists/{pid}/sync")
+
+    assert _runs()[1][3:] == ("failed", "'a bug'")
+
+
+def test_a_sync_that_syncs_to_no_account_writes_no_run(
+    client: TestClient, beets_library: LibraryHandle, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One that only removes copies, and one refused because there is nothing to do."""
+    pid, _ = _synced_to_owner(client, beets_library, monkeypatch)
+    client.patch(f"/api/playlists/{pid}", json={"sync_to_owner": False})
+
+    assert client.post(f"/api/playlists/{pid}/sync").status_code == 200
+    assert client.post(f"/api/playlists/{pid}/sync").status_code == 409
+
+    assert len(_runs()) == 1  # the first sync, to the owner
+
+
+@pytest.mark.parametrize("library_readable", [True, False])
+def test_the_run_of_a_sync_is_opened_off_the_event_loop(
+    library_readable: bool,
+    client: TestClient,
+    beets_library: LibraryHandle,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Opening it waits for the store's lock, which a job or a slow disk can hold.
+
+    Also for a sync that fails before it writes a line: closing would open it then.
+    """
+    pid, _ = _synced_to_owner(client, beets_library, monkeypatch)
+    on_loop: list[bool] = []
+    open_run = Recorder.open_run
+
+    def watched(recorder: Recorder, *args: Any, **kwargs: Any) -> RunHandle:
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            on_loop.append(False)
+        else:
+            on_loop.append(True)
+        return open_run(recorder, *args, **kwargs)
+
+    monkeypatch.setattr(Recorder, "open_run", watched)
+    if not library_readable:
+
+        def _unreadable(*args: object) -> object:
+            raise OSError("stale file handle")
+
+        monkeypatch.setattr(playlists_api, "_plex_specs_for", _unreadable)
+
+    answer = client.post(f"/api/playlists/{pid}/sync")
+    assert answer.status_code == (200 if library_readable else 502)
+
+    assert on_loop == [False]
+
+
+class _Held:
+    """Holds a sync's thread at one step until its request is cancelled."""
+
+    def __init__(self) -> None:
+        self._reached = threading.Event()
+        self._cancelled = threading.Event()
+
+    def wait(self) -> None:
+        self._reached.set()
+        assert self._cancelled.wait(10)
+
+    def sync(self, playlist_id: str, handle: LibraryHandle) -> None:
+        async def request() -> None:
+            sync = asyncio.create_task(
+                playlists_api.sync_playlist_endpoint(playlist_id, _dir(), handle, get_plex_store())
+            )
+            assert await asyncio.to_thread(self._reached.wait, 10)
+            sync.cancel()
+            self._cancelled.set()
+            with pytest.raises(asyncio.CancelledError):
+                await sync
+
+        asyncio.run(request())
+
+
+def test_a_cancelled_sync_closes_its_run(
+    client: TestClient, beets_library: LibraryHandle, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pid, _ = _synced_to_owner(client, beets_library, monkeypatch)
+    held = _Held()
+
+    def syncing(*_args: object, **_kwargs: object) -> dict[str, PlexTargetState]:
+        held.wait()
+        return {}
+
+    monkeypatch.setattr(plex_sync, "sync_playlist_to_targets", syncing)
+    held.sync(pid, beets_library)
+
+    assert _runs()[1:] == [("plex_sync", "manual", "Mix", "failed", "CancelledError")]
+
+
+def test_a_sync_cancelled_while_its_run_is_being_opened_still_closes_it(
+    client: TestClient, beets_library: LibraryHandle, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The thread opens the run after the request has gone, and nobody else knows of it."""
+    pid, _ = _synced_to_owner(client, beets_library, monkeypatch)
+    held = _Held()
+    open_run = Recorder.open_run
+
+    def opening(recorder: Recorder, *args: Any, **kwargs: Any) -> RunHandle:
+        held.wait()
+        return open_run(recorder, *args, **kwargs)
+
+    monkeypatch.setattr(Recorder, "open_run", opening)
+    held.sync(pid, beets_library)
+
+    assert _runs()[1:] == [("plex_sync", "manual", "Mix", "failed", "CancelledError")]
+
+
+@pytest.mark.parametrize(
+    ("ended_by", "closed"),
+    [
+        (None, ("done", None)),
+        (
+            HTTPException(status_code=502, detail="Plex sync failed."),
+            ("failed", "Plex sync failed."),
+        ),
+        (KeyError("a bug"), ("failed", "'a bug'")),
+        (asyncio.CancelledError(), ("failed", "CancelledError")),
+    ],
+    ids=["finished", "answered-with-an-error", "crashed", "cancelled"],
+)
+def test_the_run_of_a_sync_is_closed_once_however_the_sync_ends(
+    ended_by: BaseException | None,
+    closed: tuple[str, str | None],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The history keeps the first close only, so there a second one would not show."""
+    seen: list[tuple[str, str | None]] = []
+    monkeypatch.setattr(
+        PendingRun, "close", lambda _run, outcome, *, error=None: seen.append((outcome, error))
+    )
+    passed_on: BaseException | None = None
+
+    try:
+        with playlists_api._closing(PendingRun("plex_sync", trigger="manual", subject="Mix")):
+            if ended_by is not None:
+                raise ended_by
+    except BaseException as exc:
+        passed_on = exc
+
+    assert seen == [closed]
+    assert passed_on is ended_by

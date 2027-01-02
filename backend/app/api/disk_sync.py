@@ -10,6 +10,7 @@ from typing import Annotated, Final
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.concurrency import run_in_threadpool
 
+from app.activity.pending import PendingRun
 from app.api.albums import get_library
 from app.beets.disk_sync import plan_disk_sync
 from app.beets.library import LibraryHandle, LibraryRootUnavailableError
@@ -84,11 +85,14 @@ async def start_disk_sync(
         raise HTTPException(status.HTTP_409_CONFLICT, "A disk sync is already running") from None
     app = request.app
     handle = app.state.beets_library
+    # Opened by the worker: opening it here would write on the event loop.
+    run = PendingRun("disk_sync", trigger="manual", subject="Whole library")
     start_backfill(
         reg,
         handle,
         playlists_dir=playlists_dir,
         on_complete=lambda: emit_library_changed(app),
+        run=run,
     )
     return reg.state()
 

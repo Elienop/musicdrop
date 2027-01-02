@@ -40,6 +40,8 @@ from app.auth.source import (
     write_password_hash,
 )
 
+pytestmark = pytest.mark.usefixtures("beets_dir_in_tmp")
+
 _ENV_HASH = "scrypt$1024$8$1$c2FsdA==$ZmFrZS1lbnY="
 _FILE_HASH = "scrypt$1024$8$1$c2FsdA==$ZmFrZS1maWxl"
 

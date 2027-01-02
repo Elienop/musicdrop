@@ -260,6 +260,11 @@ class AlbumOutcome(BaseModel):
     # outcome (same album_index) and attached to the feed row without touching
     # its status. None on every other outcome.
     note: str | None = None
+    # How many files the album has in the folder being imported.
+    track_count: int | None = None
+    # Why an album was ``skipped`` without anyone asking for it: no metadata
+    # source offered a release. None on every other outcome.
+    reason: Literal["no_match"] | None = None
 
 
 class ImportAction(StrEnum):

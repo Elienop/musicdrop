@@ -19,11 +19,14 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from app.activity.pending import PendingRun
+from app.activity.recorder import RunOutcome
 from app.beets.import_mapping import embedded_art
 from app.beets.import_session import ImportBridge, album_folder_under_source, source_as_walked
 from app.beets.store_layout import SourceRows, source_rows
 from app.config import Settings
 from app.events.broker import EventBroker
+from app.import_jobs.history import JobHistory
 from app.import_jobs.runner import BeetsImportRunner, ImportRunner
 from app.models.bank import BankApplyDirective
 from app.models.import_api import (
@@ -152,6 +155,11 @@ class ImportJob:
     # What was actually aborted is the bridge's own signal
     # (:meth:`ImportJobRegistry.job_aborted`).
     stopped: bool = False
+    # Where each album's outcome is written for the activity history.
+    history: JobHistory = field(default_factory=JobHistory)
+    # A sweep's newest album, the only one whose outcome can still change. Worker
+    # thread only; the sweep keeps no other album in memory.
+    sweep_newest: _FeedAlbum | None = None
 
     def stop_clock(self) -> None:
         """Freeze the elapsed clock at the FIRST terminal transition.
@@ -346,6 +354,7 @@ class ImportJobRegistry:
         options: ImportOptions | None = None,
         origin: ImportOrigin = "manual",
         directive: BankApplyDirective | None = None,
+        run: PendingRun | None = None,
     ) -> str:
         """Start an import; raise RuntimeError if one is already active or refused.
 
@@ -361,6 +370,13 @@ class ImportJobRegistry:
         surfaced on the job state + the active probe. ``directive`` is the
         bank apply runner's translated decision, threaded to the session so
         the one-folder run answers every hook from it (None everywhere else).
+
+        ``run`` is where the import writes its activity history. Whoever opened
+        it closes it. Left out, the registry opens one for an ACCEPTED start and
+        closes it on every way out: finished, stopped, failed, or never spawned.
+        Given, the registry writes the albums into it and never closes it, not
+        even when this raises. Its last line is in before the job reads
+        finished, so the caller may close it as soon as ``state`` is terminal.
         """
         self.raise_if_refused()
         paths = [source] if isinstance(source, str) else list(source)
@@ -387,15 +403,7 @@ class ImportJobRegistry:
         ):
             if self._job is not None and self._job.phase in _ACTIVE_PHASES:
                 raise RuntimeError("an import is already running")
-            job = ImportJob(
-                id=uuid.uuid4().hex,
-                bridge=ImportBridge(),
-                origin=origin,
-                path=paths[0] if len(paths) == 1 else None,
-                sources=tuple(paths),
-                sweep=SweepStatus() if origin == "sweep" else None,
-                directive_astracks=directive is not None and directive.action == "astracks",
-            )
+            job = self._new_job(paths, options=options, origin=origin, directive=directive)
             self._job = job
 
         # After the slot claim and the busy check, so the record is about a
@@ -410,6 +418,19 @@ class ImportJobRegistry:
                 forgiven,
             )
 
+        # After the locks, and only for a start that was accepted: one refused
+        # above never ran, and has nothing to tell.
+        if run is None:
+            own = PendingRun(
+                "sweep" if origin == "sweep" else "import",
+                trigger="manual",
+                subject=_subject(paths),
+            )
+            own.begin()
+            job.history.begin(own, ours=True)
+        else:
+            job.history.begin(run, ours=False)
+
         try:
             runner.run(
                 paths,
@@ -419,7 +440,7 @@ class ImportJobRegistry:
                 options=options,
                 directive=directive,
             )
-        except Exception:
+        except Exception as exc:
             # ``run`` builds the session and spawns the worker synchronously. If
             # it raises (a session-build error, or Thread.start() refused under
             # exhaustion) no worker and no callback will ever fire, so the slot
@@ -433,10 +454,114 @@ class ImportJobRegistry:
                 # today, but keep the invariant explicit).
                 if self._job is job:
                     self._job = None
+            job.history.close("failed", error=str(exc) or exc.__class__.__name__)
             raise
         return job.id
 
+    def _new_job(
+        self,
+        paths: list[str],
+        *,
+        options: ImportOptions | None,
+        origin: ImportOrigin,
+        directive: BankApplyDirective | None,
+    ) -> ImportJob:
+        """The job of an accepted start, wired to its history. Records nothing yet."""
+        history = JobHistory(
+            as_is=directive is not None and directive.action in ("asis", "astracks"),
+            # The opposite of the session's own ``unattended``, which decides
+            # whether it parks or banks. Not ``origin``: "inbox" is also the
+            # Review page's start of a folder by hand.
+            attended=directive is None
+            and (options is None or not (options.unattended or options.sweep)),
+        )
+        job = ImportJob(
+            id=uuid.uuid4().hex,
+            bridge=ImportBridge(
+                # ``job`` is the one being built: no outcome can come before
+                # ``runner.run`` in :meth:`start`.
+                on_outcome=lambda outcome: self._record_outcome(job, outcome),
+                on_known_skip=history.known_skip,
+                on_source_failure=history.source_failed,
+                on_failed_request=history.failed_request,
+            ),
+            origin=origin,
+            path=paths[0] if len(paths) == 1 else None,
+            sources=tuple(paths),
+            sweep=SweepStatus() if origin == "sweep" else None,
+            directive_astracks=directive is not None and directive.action == "astracks",
+            history=history,
+        )
+        return job
+
+    # ----- the activity history -----
+    #
+    # Lock order: ``job.history.writing``, then ``self._lock``. The recorder is
+    # only called with ``self._lock`` released, and its own lock is a leaf.
+
+    def _record_outcome(self, job: ImportJob, outcome: AlbumOutcome) -> None:
+        """Write one album's history as its outcome is decided (worker thread).
+
+        Takes the outcome into the feed itself and writes what the row then says,
+        so the history waits for no browser to read and has no merge of its own.
+        """
+        if job.sweep is not None:
+            self._record_sweep_outcome(job, outcome)
+            return
+        with job.history.writing:
+            with self._lock:
+                self._drain_outcomes_locked(job)
+                line = job.history.line(job.albums[outcome.album_index])
+            job.history.write(line)
+
+    def _record_sweep_outcome(self, job: ImportJob, outcome: AlbumOutcome) -> None:
+        """The same for a sweep, which has no feed rows (worker thread).
+
+        Each of its outcomes is a whole account of its album, so the row is made
+        from that one. The next album's first outcome settles the one before it:
+        the session reports an added album's id before choosing the next.
+        """
+        newest = job.sweep_newest
+        if newest is not None and newest.outcome.album_index != outcome.album_index:
+            self._settle_sweep(job)
+        row = _FeedAlbum(outcome=outcome, status=_OUTCOME_STATUS[outcome.status])
+        job.sweep_newest = row
+        job.history.write(job.history.line(row))
+
+    def _settle_sweep(self, job: ImportJob) -> None:
+        row, job.sweep_newest = job.sweep_newest, None
+        if row is not None and self._did_not_land(row):
+            job.history.write(job.history.line(row, did_not_land=True))
+
+    def _settle_history(
+        self, job_id: str, outcome: RunOutcome, *, error: str | None = None
+    ) -> None:
+        """Give each album its last word, then end the run (worker thread).
+
+        Before the job reads finished: see ``run`` in :meth:`start`. Only a line
+        the verdict changes is written again: an album that was ``importing`` did
+        not land, or it landed in a shape that never gets an album id.
+        """
+        job = self.get(job_id)
+        if job is None:
+            return
+        if job.sweep is not None:
+            self._settle_sweep(job)
+        else:
+            with job.history.writing:
+                with self._lock:
+                    not_landed = set(self._not_landed(job, terminal=True))
+                    lines = []
+                    for index, row in sorted(job.albums.items()):
+                        line = job.history.line(row, did_not_land=index in not_landed)
+                        if line != job.history.line(row):
+                            lines.append(line)
+                for line in lines:
+                    job.history.write(line)
+        job.history.close(outcome, error=error)
+
     def _on_finish(self, job_id: str) -> None:
+        self._settle_history(job_id, "stopped" if self.job_aborted(job_id) else "done")
         finished = False
         landed: list[str] = []
         with self._lock:
@@ -511,6 +636,7 @@ class ImportJobRegistry:
             )
 
     def _on_error(self, job_id: str, message: str) -> None:
+        self._settle_history(job_id, "failed", error=message)
         matched = False
         with self._lock:
             if self._job is not None and self._job.id == job_id:
@@ -646,6 +772,27 @@ class ImportJobRegistry:
                 next_landed=landed.get(index + 1),
             )
         return landed
+
+    @staticmethod
+    def _not_landed(job: ImportJob, *, terminal: bool) -> list[int]:
+        """The albums that did not land, in order: the page, the counts and the
+        activity history all read this.
+
+        Only asserted on a ``terminal`` job — mid-run a landed row's follow-up id
+        can trail by one drain — except on a NOTED row, which says itself that
+        nothing was imported and can gain no id.
+        """
+        landed = ImportJobRegistry._landing_map(job, terminal=terminal)
+        return [
+            index
+            for index in sorted(job.albums)
+            if (terminal or job.albums[index].outcome.note is not None)
+            and ImportJobRegistry._did_not_land(
+                job.albums[index],
+                astracks_directive=job.directive_astracks,
+                next_landed=landed.get(index + 1),
+            )
+        ]
 
     @staticmethod
     def _is_set_aside(row: _FeedAlbum) -> bool:
@@ -923,19 +1070,23 @@ class ImportJobRegistry:
         """
         self.drain(job_id)
         job = self._require(job_id)
-        with self._lock:
-            # The worker is unblocked from HERE, whatever the action was, and the
-            # push is what marks its slot answered — so ``awaiting_decision``
-            # falls with this call rather than with the drain that follows it.
-            job.bridge.push_choice(index, choice)  # non-blocking; KeyError/RuntimeError bubble
-            row = job.albums.get(index)
-            # A `search` is a re-lookup request, not a decision: the worker
-            # re-parks the album in place, so leave the row needs_review. Marking
-            # it decided would transiently miscount it as skipped (search is not in
-            # _APPLY_ACTIONS) until the re-park flips it back.
-            if row is not None and choice.action is not ImportAction.search:
-                row.status = ImportAlbumStatus.decided
-                row.decided_action = choice.action
+        line = None
+        with job.history.writing:
+            with self._lock:
+                # The worker is unblocked from HERE, whatever the action was, and the
+                # push is what marks its slot answered — so ``awaiting_decision``
+                # falls with this call rather than with the drain that follows it.
+                job.bridge.push_choice(index, choice)  # non-blocking; KeyError/RuntimeError bubble
+                row = job.albums.get(index)
+                # A `search` is a re-lookup request, not a decision: the worker
+                # re-parks the album in place, so leave the row needs_review. Marking
+                # it decided would transiently miscount it as skipped (search is not in
+                # _APPLY_ACTIONS) until the re-park flips it back.
+                if row is not None and choice.action is not ImportAction.search:
+                    row.status = ImportAlbumStatus.decided
+                    row.decided_action = choice.action
+                    line = job.history.line(row)
+            job.history.write(line)
 
     def duplicate_prompt(self, job_id: str, index: int) -> DuplicatePrompt:
         """Return the stored DuplicatePrompt at ``index`` (KeyError if none).
@@ -982,12 +1133,16 @@ class ImportJobRegistry:
         """
         self.drain(job_id)
         job = self._require(job_id)
-        with self._lock:
-            job.bridge.push_duplicate_decision(index, decision)  # unblocks + marks answered
-            row = job.albums.get(index)
-            if row is not None:
-                row.status = ImportAlbumStatus.decided
-                row.duplicate_action = decision.action
+        line = None
+        with job.history.writing:
+            with self._lock:
+                job.bridge.push_duplicate_decision(index, decision)  # unblocks + marks answered
+                row = job.albums.get(index)
+                if row is not None:
+                    row.status = ImportAlbumStatus.decided
+                    row.duplicate_action = decision.action
+                    line = job.history.line(row)
+            job.history.write(line)
 
     def request_stop(self, job_id: str) -> None:
         """Stop the active import at the album it is on — any origin.
@@ -1039,7 +1194,6 @@ class ImportJobRegistry:
         self.drain(job_id)
         job = self._require(job_id)
         with self._lock:
-            astracks = job.directive_astracks
             # Only assert "did not land" on a terminal job — mid-run a landed
             # row's follow-up id can still be one drain behind. The applied count
             # shares the same guard so a just-applied idless row still counts
@@ -1047,7 +1201,7 @@ class ImportJobRegistry:
             # wait: its note says nothing was imported and no id can follow.
             terminal = job.phase in (ImportPhase.done, ImportPhase.failed)
             # One backwards pass, because a merge row's verdict is the next
-            # row's (see _did_not_land). Both counts read it.
+            # row's (see _did_not_land).
             landed = self._landing_map(job, terminal=terminal)
             applied = sum(1 for verdict in landed.values() if verdict)
             needs_review = sum(
@@ -1055,14 +1209,7 @@ class ImportJobRegistry:
             )
             skipped = sum(1 for a in job.albums.values() if self._is_skipped(a))
             set_aside = sum(1 for a in job.albums.values() if self._is_set_aside(a))
-            not_landed = sum(
-                1
-                for index, a in job.albums.items()
-                if (terminal or a.outcome.note is not None)
-                and self._did_not_land(
-                    a, astracks_directive=astracks, next_landed=landed.get(index + 1)
-                )
-            )
+            not_landed = len(self._not_landed(job, terminal=terminal))
             return ImportJobState(
                 job_id=job.id,
                 phase=job.phase,
@@ -1188,11 +1335,8 @@ class ImportJobRegistry:
 
     @staticmethod
     def _summaries(job: ImportJob) -> list[ImportAlbumSummary]:
-        # did_not_land is only asserted on a terminal job (mid-run a landed
-        # row's follow-up id can trail by one drain) — except on a NOTED row,
-        # which says itself that nothing was imported and can gain no id.
         terminal = job.phase in (ImportPhase.done, ImportPhase.failed)
-        landed = ImportJobRegistry._landing_map(job, terminal=terminal)
+        not_landed = set(ImportJobRegistry._not_landed(job, terminal=terminal))
         rows: list[ImportAlbumSummary] = []
         for index in sorted(job.albums):
             row = job.albums[index]
@@ -1208,15 +1352,17 @@ class ImportJobRegistry:
                     status=row.status,
                     album_id=outcome.album_id,
                     note=outcome.note,
-                    did_not_land=(terminal or outcome.note is not None)
-                    and ImportJobRegistry._did_not_land(
-                        row,
-                        astracks_directive=job.directive_astracks,
-                        next_landed=landed.get(index + 1),
-                    ),
+                    did_not_land=index in not_landed,
                 )
             )
         return rows
+
+
+def _subject(paths: list[str]) -> str:
+    """What the activity history calls an import of ``paths``."""
+    if len(paths) != 1:
+        return f"{len(paths)} folders"
+    return Path(paths[0]).name or paths[0]
 
 
 # Process-global single-slot registry. The router imports this instance; the

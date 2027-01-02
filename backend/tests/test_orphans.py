@@ -254,6 +254,7 @@ def test_ignore_dirs_excludes_the_trash_origin_store(tmp_path: Path) -> None:
 #: store from that table fails here instead of silently losing an exclusion.
 _STORES_UNDER_THE_LIBRARY = (
     ("bank_dir", "Bank"),
+    ("activity_dir", "Activity"),
     ("plex_settings_dir", "Plex"),
     ("slskd_settings_dir", "Slskd"),
     ("yubal_settings_dir", "Yubal"),
@@ -269,7 +270,7 @@ _STORES_UNDER_THE_LIBRARY = (
 def test_the_ignore_list_names_every_app_store_the_guard_protects(
     tmp_path: Path, field: str, leaf: str
 ) -> None:
-    """Each of the nine, configured directly under the music root.
+    """Each of them, configured directly under the music root.
 
     The layout rule allows this on purpose — it constrains the Trash and the
     origin store, not where a store may sit — so the sweep is what has to spare

@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Final, Literal
+from typing import Annotated, Final, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, StringConstraints
 
 #: The longest search query accepted, after trimming; both sources share it.
 MAX_QUERY_LENGTH: Final = 200
@@ -14,6 +14,18 @@ MAX_QUERY_LENGTH: Final = 200
 #: ``other_version`` matches only once bracketed text is dropped (a live,
 #: session, remaster or deluxe of something already there).
 LibraryPresence = Literal["in_library", "other_version", "not_in_library"]
+
+
+class YoutubeMusicSearchRequest(BaseModel):
+    """POST /find/youtube-music body: what to search for, 1 to 200 characters once trimmed.
+
+    A POST, not a GET, so the cross-origin write guard covers it: a search that
+    fails is written to the activity history.
+    """
+
+    q: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_QUERY_LENGTH)
+    ]
 
 
 class YoutubeMusicSong(BaseModel):
@@ -65,7 +77,7 @@ class YoutubeMusicAlbum(BaseModel):
 
 
 class YoutubeMusicResults(BaseModel):
-    """GET /find/youtube-music: up to 10 songs and up to 10 albums, in YouTube Music's order.
+    """POST /find/youtube-music: up to 10 songs and up to 10 albums, in YouTube Music's order.
 
     ``library_checked`` is false when the library could not be read: the results
     still come back, every ``library`` is null, and no row can be read as "not

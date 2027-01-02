@@ -33,6 +33,8 @@ from app.auth.session import SESSION_COOKIE_NAME
 from app.main import app as real_app
 from tests.conftest import low_cost_stored_hash
 
+pytestmark = pytest.mark.usefixtures("beets_dir_in_tmp")
+
 _CHANGE = "/api/auth/password"
 _LOGIN = "/api/auth/login"
 _GATED = "/openapi.json"

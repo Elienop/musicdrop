@@ -17,12 +17,26 @@ Each artist costs at most one network resolution until its marker expires.
 
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass
 
+import httpx
 from fastapi.concurrency import run_in_threadpool
 
+from app.activity.reasons import wrapped_reason
 from app.artwork.cache import NEGATIVE, ArtistImageCache, CachedImage
 from app.artwork.rate_limit import TokenBucketLimiter
 from app.artwork.source import ArtistImageSource, TransientSourceError
+
+
+@dataclass(frozen=True)
+class ImageMiss:
+    """Why :meth:`ArtistImageService.look_up` has no image. By default: nothing found."""
+
+    #: False when a miss cached earlier was still fresh, so no source was asked. The
+    #: marker does not say whether that miss was a no-match or a source error.
+    asked: bool = True
+    #: Set when a source did not answer, so "nothing found" is not known.
+    error: str | None = None
 
 
 class ArtistImageService:
@@ -67,9 +81,19 @@ class ArtistImageService:
     async def get_artist_image(
         self, name: str, *, get_mbid: Callable[[], str | None] | None = None
     ) -> tuple[bytes, str] | None:
+        """The image, or ``None`` for every kind of miss and when fetching is off."""
         if not self._is_enabled():
             return None
+        found = await self.look_up(name, get_mbid=get_mbid)
+        return None if isinstance(found, ImageMiss) else found
 
+    async def look_up(
+        self, name: str, *, get_mbid: Callable[[], str | None] | None = None
+    ) -> tuple[bytes, str] | ImageMiss:
+        """:meth:`get_artist_image` for a caller that reports WHY there is no image.
+
+        Does not ask :meth:`is_enabled`: the caller has its own gate.
+        """
         # The cache read is a blocking disk read (up to 10 MB); offload it so a
         # cache hit never stalls the event loop. The network resolve below stays
         # on the loop (it is already async).
@@ -77,7 +101,7 @@ class ArtistImageService:
         if isinstance(cached, CachedImage):
             return (cached.data, cached.content_type)
         if cached is NEGATIVE:
-            return None
+            return ImageMiss(asked=False)
 
         # Cache miss: resolve the MBID lazily (only now), then resolve under the
         # limiter. get_mbid runs a synchronous beets query, so offload it too.
@@ -85,13 +109,17 @@ class ArtistImageService:
         try:
             async with self._limiter.slot():
                 resolved = await self._source.resolve(name, mbid=mbid)
-        except TransientSourceError:
+        except TransientSourceError as exc:
             self._cache.store_negative(name, ttl_seconds=self._transient_ttl_seconds)
-            return None
+            # Our own words, unless a request failed: then ``exc`` quotes the client's.
+            cause = exc.__cause__
+            return ImageMiss(
+                error=wrapped_reason(exc, cause) if isinstance(cause, httpx.HTTPError) else str(exc)
+            )
 
         if resolved is None:
             self._cache.store_negative(name, ttl_seconds=self._negative_ttl_seconds)
-            return None
+            return ImageMiss()
 
         self._cache.store_positive(name, resolved.data, resolved.content_type)
         return (resolved.data, resolved.content_type)

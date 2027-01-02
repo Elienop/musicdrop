@@ -8,6 +8,7 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
 
+from app.activity.pending import PendingRun
 from app.api.albums import get_library
 from app.api.http_cache import (
     NO_SNIFF,
@@ -1193,6 +1194,10 @@ def _start(
 ) -> None:
     app_settings: Settings = getattr(app.state, "settings", None) or _module_settings  # type: ignore[attr-defined]  # app is duck-typed (object) so tests can pass a stub
     delay = float(getattr(app_settings, "lyrics_backfill_delay_seconds", 0.2))
+    # Opened by the worker: opening it here would write on the event loop.
+    run = PendingRun(
+        "artist_art", trigger="manual", subject="All artists" if artist is None else artist
+    )
     start_art_backfill(
         reg,
         lib,
@@ -1212,6 +1217,7 @@ def _start(
         # a sweep repaints many artists, and even a single-artist run cannot use a
         # display name as an asset identity (see the override handlers above).
         on_complete=lambda: emit_art_changed(app),
+        run=run,
     )
 
 

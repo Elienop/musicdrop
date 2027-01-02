@@ -96,6 +96,7 @@ def _layout(
     fields = {
         "beets_dir": str(beets),
         "bank_dir": "",
+        "activity_dir": "",
         "plex_settings_dir": "",
         "slskd_settings_dir": "",
         "yubal_settings_dir": "",

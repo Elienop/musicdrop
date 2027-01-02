@@ -46,6 +46,7 @@ from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap
 from ruamel.yaml.resolver import VersionedResolver
 
+from app.activity import masking
 from app.beets.config_check import (
     NOT_A_MAPPING,
     STORE_LAYOUT,
@@ -987,7 +988,9 @@ def _rebuild_beets_handle(old: LibraryHandle, read: BeetsConfigRead) -> LibraryH
     :func:`_restore_beets_handle` (owner ruling 2026-09-23).
     """
     reset_beets_globals(old, keep_config=True)
-    return open_beets(read)
+    handle = open_beets(read)
+    masking.refresh()
+    return handle
 
 
 def _restore_beets_handle(running: BeetsConfigRead) -> LibraryHandle:
@@ -999,7 +1002,12 @@ def _restore_beets_handle(running: BeetsConfigRead) -> LibraryHandle:
     old library is already closed.
     """
     reset_beets_globals(keep_config=True)
-    return open_beets(running)
+    try:
+        return open_beets(running)
+    finally:
+        # Also when it raised: the config the failed rebuild installed may be
+        # the one left running, and its credentials are new.
+        masking.refresh()
 
 
 async def _rebuild_or_restore(

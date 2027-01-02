@@ -11,15 +11,19 @@ from __future__ import annotations
 import logging
 from typing import Annotated, Final
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query
+from fastapi import APIRouter, Depends, HTTPException, Path
 from fastapi.concurrency import run_in_threadpool
-from pydantic import StringConstraints
 
 from app.api.albums import get_library
+from app.api.by_hand import record_failure
 from app.beets.library import LibraryHandle
 from app.beets.library_presence import mark_library_presence
 from app.models.errors import ErrorDetail
-from app.models.find import MAX_QUERY_LENGTH, YoutubeMusicAlbumTracks, YoutubeMusicResults
+from app.models.find import (
+    YoutubeMusicAlbumTracks,
+    YoutubeMusicResults,
+    YoutubeMusicSearchRequest,
+)
 from app.youtube_music import album, search
 
 logger = logging.getLogger(__name__)
@@ -46,19 +50,16 @@ _TRACKS_FAILED_RESPONSE: Final = {
 _ALBUM_PLAYLIST_ID: Final = r"^OLAK5uy_[A-Za-z0-9_-]{1,120}$"
 
 
-@router.get("/find/youtube-music", responses={502: _SEARCH_FAILED_RESPONSE})
+@router.post("/find/youtube-music", responses={502: _SEARCH_FAILED_RESPONSE})
 async def find_on_youtube_music(
+    body: YoutubeMusicSearchRequest,
     handle: Annotated[LibraryHandle, Depends(get_library)],
-    q: Annotated[
-        str,
-        StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_QUERY_LENGTH),
-        Query(description="What to search for, 1 to 200 characters once trimmed."),
-    ],
 ) -> YoutubeMusicResults:
     try:
         # ytmusicapi is blocking (requests): never on the event loop.
-        results = await run_in_threadpool(search.search_youtube_music, q)
+        results = await run_in_threadpool(search.search_youtube_music, body.q)
     except search.YoutubeMusicSearchError as exc:
+        await record_failure("YouTube Music", "YouTube Music search", exc)
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     try:
         return await run_in_threadpool(mark_library_presence, handle, results)
@@ -66,7 +67,7 @@ async def find_on_youtube_music(
         # Deliberately broad: the library only adds a badge, so no failure of
         # it (a locked, missing or damaged database) may cost the search. The
         # results go out with ``library_checked`` false; the log keeps why.
-        logger.warning("Find music: the library check for %r failed", q, exc_info=True)
+        logger.warning("Find music: the library check for %r failed", body.q, exc_info=True)
         return results
 
 

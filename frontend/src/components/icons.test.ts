@@ -34,6 +34,7 @@ const CONCEPTS = [
   "Warning",
   "Error",
   "Info",
+  "Disconnected",
   "Online",
   // Domain
   "MusicFallback",
