@@ -243,8 +243,9 @@ _SETUP_RESPONSES: Final[dict[int | str, dict[str, object]]] = {
         ),
     },
     422: validation_or_detail_422(
-        "The password was empty or only whitespace. There is deliberately no "
-        "other policy — no minimum length, no character classes."
+        "The password was empty or only whitespace, or has a character that cannot "
+        "be stored. There is deliberately no other policy — no minimum length, no "
+        "character classes."
     ),
     429: {"model": ErrorDetail, "description": _BUSY_429_DESCRIPTION},
     503: {
@@ -276,8 +277,9 @@ _CHANGE_PASSWORD_RESPONSES: Final[dict[int | str, dict[str, object]]] = {
         ),
     },
     422: validation_or_detail_422(
-        "The new password was empty or only whitespace. There is deliberately no "
-        "other policy — no minimum length, no character classes."
+        "The new password was empty or only whitespace, or has a character that cannot "
+        "be stored. There is deliberately no other policy — no minimum length, no "
+        "character classes."
     ),
     429: {"model": ErrorDetail, "description": _BUSY_429_DESCRIPTION},
     503: {

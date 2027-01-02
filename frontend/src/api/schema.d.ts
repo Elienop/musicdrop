@@ -6793,7 +6793,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorDetail"];
                 };
             };
-            /** @description The password was empty or only whitespace. There is deliberately no other policy — no minimum length, no character classes. */
+            /** @description The password was empty or only whitespace, or has a character that cannot be stored. There is deliberately no other policy — no minimum length, no character classes. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -6889,7 +6889,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorDetail"];
                 };
             };
-            /** @description The new password was empty or only whitespace. There is deliberately no other policy — no minimum length, no character classes. */
+            /** @description The new password was empty or only whitespace, or has a character that cannot be stored. There is deliberately no other policy — no minimum length, no character classes. */
             422: {
                 headers: {
                     [name: string]: unknown;
