@@ -102,6 +102,7 @@ function LogPages({
     );
   }
   const available = pages.every((page) => page.available);
+  const linesLost = pages.some((page) => page.write_failed);
   return (
     <>
       {!available && (
@@ -111,12 +112,13 @@ function LogPages({
           </span>
         </StatusBanner>
       )}
-      {pages.some((page) => page.write_failed) && (
+      {linesLost && (
         <StatusBanner tone="warning" icon={Warning}>
           Some lines could not be saved. Check free space.
         </StatusBanner>
       )}
-      {available && lines.length === 0 && (
+      {/* Not when lines were lost: those may be the problems. */}
+      {available && !linesLost && lines.length === 0 && (
         <EmptyState
           icon={problemsOnly ? Success : Activity}
           title={problemsOnly ? "No problems" : "Nothing logged yet."}
@@ -159,6 +161,7 @@ function LogPages({
 /** One record: its level, time and logger, then its text as it was written. */
 function LogLine({ line }: Readonly<{ line: ActivityLogLine }>) {
   const [open, setOpen] = useState(false);
+  const metaId = useId();
   const textId = useId();
   const level = LEVELS[line.level];
   const all = line.text.split("\n");
@@ -167,7 +170,10 @@ function LogLine({ line }: Readonly<{ line: ActivityLogLine }>) {
   const text = long && !open ? `${all[0]}\n${all.at(-1)}` : line.text;
   return (
     <>
-      <p className="text-muted-foreground text-xs wrap-anywhere tabular-nums">
+      <p
+        id={metaId}
+        className="text-muted-foreground text-xs wrap-anywhere tabular-nums"
+      >
         <span className={level.tone}>{level.word}</span>
         {SEGMENT_SEP}
         <time dateTime={line.at} className="whitespace-nowrap">
@@ -176,30 +182,35 @@ function LogLine({ line }: Readonly<{ line: ActivityLogLine }>) {
         {SEGMENT_SEP}
         {line.logger}
       </p>
+      {long && (
+        // Above what it opens, so "Hide" does not pull a long text from under
+        // the reader. As the successes' "Show" on the history: `xs`, the caret
+        // at 16px, pulled out by its own padding so the words start at the
+        // text's edge, and the line's tone, since a ghost button sets none.
+        <div className="text-muted-foreground flex">
+          <Button
+            variant="ghost"
+            size="xs"
+            aria-expanded={open}
+            aria-controls={textId}
+            aria-describedby={metaId}
+            className="-ml-1.5"
+            onClick={() => setOpen(!open)}
+          >
+            {open ? "Hide" : `Show all (${countText(all.length)} lines)`}
+            <Expand
+              aria-hidden="true"
+              className={cn("size-4 transition-transform", open && "rotate-180")}
+            />
+          </Button>
+        </div>
+      )}
       <p
         id={textId}
         className="font-mono text-xs wrap-anywhere whitespace-pre-wrap"
       >
         {text}
       </p>
-      {long && (
-        // As the successes' "Show" on the history: `xs`, the caret at 16px, and
-        // pulled out by its own padding so the words start at the text's edge.
-        <Button
-          variant="ghost"
-          size="xs"
-          aria-expanded={open}
-          aria-controls={textId}
-          className="-ml-1.5 self-start"
-          onClick={() => setOpen(!open)}
-        >
-          {open ? "Hide" : `Show all (${countText(all.length)} lines)`}
-          <Expand
-            aria-hidden="true"
-            className={cn("size-4 transition-transform", open && "rotate-180")}
-          />
-        </Button>
-      )}
     </>
   );
 }

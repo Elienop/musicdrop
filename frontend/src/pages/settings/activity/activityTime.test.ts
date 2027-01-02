@@ -51,13 +51,8 @@ test("lineTime is the time alone today, and the day with it on any other day", (
   const before = new Date(2027, 0, 1, 23, 59, 58);
   expect(lineTime(today, now)).toBe(clockSeconds(today));
   expect(lineTime(before.toISOString(), now)).toBe(
-    before.toLocaleString(undefined, {
-      month: "short",
-      day: "numeric",
-      hour: "numeric",
-      minute: "2-digit",
-      second: "2-digit",
-    }),
+    // The history's own date, with the second.
+    before.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" }),
   );
   expect(lineTime(before.toISOString(), now)).not.toBe(
     clockSeconds(before.toISOString()),

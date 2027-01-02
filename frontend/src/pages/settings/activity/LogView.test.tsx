@@ -88,6 +88,15 @@ describe("a line", () => {
 
     const show = within(row!).getByRole("button", { name: `Show all (${count} lines)` });
     expect(show).toHaveAttribute("aria-expanded", "false");
+    // Which record it opens, for someone moving from button to button.
+    expect(show).toHaveAccessibleDescription(/^Info.*app\.main$/);
+    // Above what it opens, so Hide does not pull the page from under the
+    // reader; and in the small line's tone, as the app's other Show / Hide.
+    const text = row!.querySelector(".font-mono")!;
+    expect(
+      show.compareDocumentPosition(text) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(show.parentElement).toHaveClass("text-muted-foreground");
     await user.click(show);
     expect(textOf(row)).toBe(all.join("\n"));
 
@@ -349,6 +358,20 @@ describe("states", () => {
       alert.compareDocumentPosition(row!) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
   });
+
+  test.each(["/?view=log", "/?view=log&problems=1"])(
+    "%s with nothing in it and lines lost says only that lines were lost",
+    async (route) => {
+      serveLog([], { write_failed: true });
+      renderLog(route);
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        /^Some lines could not be saved\. Check free space\.$/,
+      );
+      // The lines that are missing may be the problems.
+      expect(screen.queryByText("No problems")).not.toBeInTheDocument();
+      expect(screen.queryByText("Nothing logged yet.")).not.toBeInTheDocument();
+    },
+  );
 
   test.each([
     ["/?view=log", "Nothing logged yet."],

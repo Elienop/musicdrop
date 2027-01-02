@@ -11,16 +11,13 @@ export function clockSeconds(iso: string): string {
   return new Date(iso).toLocaleTimeString(undefined, { timeStyle: "medium" });
 }
 
-/** When a log line was written: the time alone today, and the day with it on
- * any other day, since the log can hold several. */
+/** When a log line was written: the time alone today, and on any other day
+ * the date with it, written as `formatTimestamp` writes one. */
 export function lineTime(iso: string, now: Date = new Date()): string {
   if (daysAgo(Date.parse(iso), now) === 0) return clockSeconds(iso);
   return new Date(iso).toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-    second: "2-digit",
+    dateStyle: "medium",
+    timeStyle: "medium",
   });
 }
 
