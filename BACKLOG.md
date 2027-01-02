@@ -932,6 +932,15 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     confirmed" does not say which album; in the full view it sits among the job's successes
     in time order, at the end of a long sweep (UI seat: listing those lines first is one
     sort term on the server).
+  - **A job's problems open ten at first** (owner, 2027-01-02), then fifty per *Show more*.
+    The server still sends the first fifty with the job, because the successes line reads
+    the status words of all of them. Left as built: the first press reads from the server
+    although rows 11 to 50 are already on the page, so a failed read says "Couldn’t load
+    more." about rows the browser holds (one path; the next press retries). A job with 11
+    problems shows *Show more (1 left)*. There is no *Show fewer*. The button shows "Show
+    more (111 left)" and is named "Show more problems (111 left)": the visible words are not
+    in the name in one piece, which voice control can miss (UI seat, WCAG 2.5.3; the jobs and
+    successes buttons are named the same way, so one change covers all three).
   - **One stored reason can paint our words backwards.** Each stored text sits in a `<bdi>`,
     which holds a bare override character but not an isolate closer followed by one. On a
     connection line our "· 2 times" follows the stored reason, so such a text reverses it
