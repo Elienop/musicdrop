@@ -143,18 +143,17 @@ def _log(*, before: str | None, limit: int, problems_only: bool) -> ActivityLogP
         return ActivityLogPage(available=False, write_failed=False, lines=[], older=None)
     try:
         page = read_log(handler, before=before, limit=limit, problems_only=problems_only)
-    except OSError as exc:
+        lines = [
+            ActivityLogLine.model_validate({**row._asdict(), "at": row.id}) for row in page.rows
+        ]
+    # ValueError: a time no clock gave, in a file changed by hand.
+    except (OSError, ValueError) as exc:
         logger.warning("Activity: the log could not be read (%r)", exc)
         return ActivityLogPage(
             available=False, write_failed=handler.write_failed, lines=[], older=None
         )
     return ActivityLogPage(
-        available=True,
-        write_failed=handler.write_failed,
-        lines=[
-            ActivityLogLine.model_validate({**row._asdict(), "at": row.id}) for row in page.rows
-        ],
-        older=page.older,
+        available=True, write_failed=handler.write_failed, lines=lines, older=page.older
     )
 
 

@@ -261,6 +261,14 @@ def test_a_traceback_is_one_record(handler: LogFile) -> None:
     assert _texts(_page(handler).rows) == ["after", expected, "before"]
 
 
+def test_a_text_that_ends_in_line_breaks_ends_at_its_last_word(handler: LogFile) -> None:
+    """A traceback logged as an argument ends in one, and the page shows a long
+    record as its first and its last line."""
+    _write(handler, "Traceback\n  File x\n\nValueError: bad\n\n")
+
+    assert _texts(_page(handler).rows) == ["Traceback\n  File x\n\nValueError: bad"]
+
+
 def test_a_forged_head_inside_a_message_stays_inside_it(handler: LogFile) -> None:
     text = f"no such album: x\n{_STAMP} ERROR app.x: everything is lost"
     _write(handler, text)

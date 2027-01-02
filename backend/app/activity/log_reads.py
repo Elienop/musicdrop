@@ -52,7 +52,8 @@ def read_log(handler: LogFile, *, before: str | None, limit: int, problems_only:
     rows = found[:limit]
     return LogPage(
         # Again, for a credential that was not known when the line was written.
-        rows=[row._replace(text=clean(row.text)) for row in rows],
+        # A text can end in line breaks, as a traceback logged as an argument does.
+        rows=[row._replace(text=clean(row.text).rstrip("\n")) for row in rows],
         older=rows[-1].id if len(found) > limit else None,
     )
 

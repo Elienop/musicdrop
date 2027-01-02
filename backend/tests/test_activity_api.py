@@ -895,6 +895,22 @@ def test_a_log_that_cannot_be_read_answers_200_unavailable(
     assert "IsADirectoryError" in warnings[0]
 
 
+def test_a_line_with_a_time_no_clock_gave_answers_200_unavailable(
+    client: TestClient, log: LogFile, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Only a file changed by hand holds one."""
+    logging.getLogger("app.x").info("a line")
+    live = Path(settings.activity_dir) / LOG_DIR_NAME / LOG_FILE_NAME
+    with live.open("a", encoding="utf-8") as by_hand:
+        by_hand.write("2027-13-01T00:00:00.000000000Z INFO app.x: month thirteen\n")
+
+    assert _get(client, _LOG) == _NO_LOG
+
+    warnings = _warnings(caplog)
+    assert len(warnings) == 1
+    assert "log could not be read" in warnings[0]
+
+
 def test_a_failed_write_shows_on_the_page(
     client: TestClient, log: LogFile, monkeypatch: pytest.MonkeyPatch
 ) -> None:

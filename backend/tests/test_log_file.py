@@ -320,6 +320,19 @@ def test_closing_twice_or_unopened_is_quiet(activity_dir: Path) -> None:
     assert _read(activity_dir) == ""
 
 
+def test_closing_a_log_whose_file_is_already_closed_is_quiet(activity_dir: Path) -> None:
+    """A rollover whose ``close()`` raised leaves the closed file on the handler."""
+    open_log_file(activity_dir)
+    handler = log_file()
+    assert handler is not None
+    assert handler.stream is not None
+    handler.stream.close()
+
+    close_log_file()
+
+    assert log_file() is None
+
+
 def test_closing_on_a_full_disk_is_quiet(
     activity_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

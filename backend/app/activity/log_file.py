@@ -24,8 +24,8 @@ operator_logger = logging.getLogger("uvicorn.error")
 
 LOG_DIR_NAME: Final = "log"
 LOG_FILE_NAME: Final = "musicdrop.log"
-#: One file's size. The handler counts characters, so a file of mostly non-ASCII
-#: text can be larger.
+#: One file's size. A file can end about 60 KB over it: the handler counts the
+#: record it is about to write in characters, not bytes.
 MAX_BYTES: Final = 2_000_000
 #: The older files beside the one being written.
 BACKUP_COUNT: Final = 4
@@ -145,7 +145,8 @@ def close_log_file() -> None:
     # First: a closed handler opens its file again for the next record.
     for logger in _loggers():
         logger.removeHandler(handler)
-    with contextlib.suppress(OSError):
+    # ValueError: a rollover whose ``close()`` raised left the closed file on it.
+    with contextlib.suppress(OSError, ValueError):
         handler.close()
 
 
