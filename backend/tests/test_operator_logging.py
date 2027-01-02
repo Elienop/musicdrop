@@ -38,7 +38,9 @@ from pathlib import Path
 
 import pytest
 
+from app.activity.log_file import LOG_DIR_NAME, LOG_FILE_NAME
 from app.activity.log_safety import protect_container_output, safe_record
+from app.config import settings
 
 APP = Path(__file__).resolve().parent.parent / "app"
 
@@ -103,6 +105,7 @@ def test_the_walk_can_actually_see_the_calls_it_is_judging() -> None:
 #: The loggers outside ``app.*`` that app code may name, each with its reason.
 _ALLOWED_LOGGERS = {
     "app": "the family's own root, which ``main.wire_app_log_namespace`` wires",
+    "uvicorn": "its server lines belong in the log file, and a handler there gets them",
     "uvicorn.error": "the operator's boot logger: it prints before that wiring has run",
 }
 
@@ -367,6 +370,33 @@ def test_without_the_protection_every_line_prints_the_credential(tmp_path: Path)
 
     assert out.count(_SECRET) == len(_LINES), out
     assert "***" not in out
+
+
+def _log_file_bytes() -> bytes:
+    """What the probe's app kept. It reads the activity folder from this test's environment."""
+    return (Path(settings.activity_dir) / LOG_DIR_NAME / LOG_FILE_NAME).read_bytes()
+
+
+def test_a_known_credential_is_not_in_the_log_file(tmp_path: Path) -> None:
+    """And giving beets' logger a second handler took none of its lines from the output."""
+    out = _container_output(_secret_probe(_LOG_THE_SECRET, protected=True), tmp_path)
+
+    kept = _log_file_bytes()
+    assert _SECRET.encode() not in kept, kept
+    for line in ("LINE-app", "LINE-uvicorn", "LINE-beets"):
+        assert kept.count(line.encode()) == 1, kept
+        assert out.count(line) == 1, out
+
+
+def test_page_requests_and_httpx_stay_out_of_the_file(tmp_path: Path) -> None:
+    """In a subprocess: uvicorn's own config is what keeps its access lines apart."""
+    out = _container_output(_secret_probe(_LOG_THE_SECRET, protected=True), tmp_path)
+
+    kept = _log_file_bytes()
+    assert b"LINE-app" in kept, kept
+    for line in ("LINE-access", "LINE-httpx"):
+        assert line in out, out
+        assert line.encode() not in kept, kept
 
 
 _LOG_A_FORGED_LINE = r"""

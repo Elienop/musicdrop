@@ -13,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app import library_busy
 from app.activity import masking
+from app.activity.log_file import close_log_file, open_log_file
 from app.activity.log_safety import protect_container_output
 from app.activity.recorder import get_recorder, reset_recorder
 from app.activity.store import close_connections
@@ -58,7 +59,13 @@ from app.beets.log_output import wire_beets_log_output
 from app.beets.setup import CONFIG_ERRORS, setup_beets
 from app.beets.store_layout import StoreLayoutError, checked_store_dirs
 from app.body_limit import BodySizeLimitMiddleware
-from app.config import resolve_artist_image_cache_dir, resolve_cover_thumb_cache_dir, settings
+from app.config import (
+    ACTIVITY_STORE,
+    resolve_artist_image_cache_dir,
+    resolve_cover_thumb_cache_dir,
+    settings,
+    store_dir,
+)
 from app.events.emit import emit_art_changed
 from app.host_guard import HostGuardMiddleware, resolve_allowed_hosts
 from app.openapi_overlay import overlay_middleware_responses
@@ -291,6 +298,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         close_library(handle.lib)
         raise
 
+    # Before the history, so a warning about that one is kept.
+    open_log_file(store_dir(settings, ACTIVITY_STORE, Path(settings.beets_dir)))
     # Before any job can start, so every run still open belongs to the process
     # before this one. Neither call raises: the app runs without a history.
     recorder = get_recorder()
@@ -551,6 +560,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # ``with TestClient(app)`` would run against a gate with no key and 401.
         if created_session_secret:
             del app.state.session_secret
+        # Last, so what the lines above log is kept.
+        close_log_file()
 
 
 class App(FastAPI):
