@@ -240,8 +240,8 @@ describe("the jobs", () => {
     expect(within(section).queryByText("Album 1")).not.toBeInTheDocument();
   });
 
-  test("a job shows its first ten problems, and each Show more adds fifty", async () => {
-    const problems = Array.from({ length: 120 }, (_, i) =>
+  test("a job shows its first ten problems, and each Show more adds twenty", async () => {
+    const problems = Array.from({ length: 75 }, (_, i) =>
       makeItem({
         label: `Problem ${i + 1}`,
         result: "attention",
@@ -252,9 +252,9 @@ describe("the jobs", () => {
       runs: [
         makeRun({
           id: 9,
-          counts: { sent_to_review: 120 },
+          counts: { sent_to_review: 75 },
           problems: problems.slice(0, 50),
-          problem_total: 120,
+          problem_total: 75,
         }),
       ],
       items: () => problems,
@@ -263,7 +263,7 @@ describe("the jobs", () => {
     renderPage();
 
     const section = await findRun(/^Import/);
-    expect(section).toHaveTextContent("120 problems");
+    expect(section).toHaveTextContent("75 problems");
     const shown = () =>
       within(section)
         .getAllByRole("listitem")
@@ -273,39 +273,35 @@ describe("the jobs", () => {
     expect(shown()).toEqual(first(10));
     expect(asked.items).toEqual([]);
 
-    await user.click(
-      within(section).getByRole("button", {
-        name: "Show more problems (110 left)",
-      }),
-    );
-    expect(await within(section).findByText("Problem 60")).toBeInTheDocument();
-    expect(shown()).toEqual(first(60));
-    expect(within(section).getByText("Problem 11").closest("li")).toHaveFocus();
-
-    await user.click(
-      within(section).getByRole("button", {
-        name: "Show more problems (60 left)",
-      }),
-    );
-    expect(await within(section).findByText("Problem 110")).toBeInTheDocument();
-    expect(shown()).toEqual(first(110));
-    expect(within(section).getByText("Problem 61").closest("li")).toHaveFocus();
-
-    await user.click(
-      within(section).getByRole("button", {
-        name: "Show more problems (10 left)",
-      }),
-    );
-    expect(await within(section).findByText("Problem 120")).toBeInTheDocument();
+    // Past the fifty that came with the job, and to the end.
+    for (const [left, rows, focused] of [
+      [65, 30, 11],
+      [45, 50, 31],
+      [25, 70, 51],
+      [5, 75, 71],
+    ]) {
+      await user.click(
+        within(section).getByRole("button", {
+          name: `Show more problems (${left} left)`,
+        }),
+      );
+      expect(
+        await within(section).findByText(`Problem ${rows}`),
+      ).toBeInTheDocument();
+      expect(shown()).toEqual(first(rows));
+      expect(
+        within(section).getByText(`Problem ${focused}`).closest("li"),
+      ).toHaveFocus();
+    }
     expect(
       within(section).queryByRole("button", { name: /Show more/ }),
     ).not.toBeInTheDocument();
-    expect(within(section).getByText("Problem 111").closest("li")).toHaveFocus();
     // One read per press, and none for the list the page then shows.
     expect(asked.items).toEqual([
-      "9 problem 0+60",
-      "9 problem 0+110",
-      "9 problem 0+160",
+      "9 problem 0+30",
+      "9 problem 0+50",
+      "9 problem 0+70",
+      "9 problem 0+90",
     ]);
   });
 
@@ -1212,7 +1208,7 @@ describe("a running job", () => {
     await user.click(more);
     expect(await within(section).findByText("Problem 14")).toBeInTheDocument();
     expect(within(section).getByText("Problem 11").closest("li")).toHaveFocus();
-    expect(asked.items).toEqual(["7 problem 0+60"]);
+    expect(asked.items).toEqual(["7 problem 0+30"]);
 
     // The last read, for the job's end, fails: what came with the job is left.
     let failed = 0;

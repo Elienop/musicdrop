@@ -37,7 +37,9 @@ import { useFocusFirstNew } from "@/pages/settings/activity/useFocusFirstNew";
 
 /** Problems a job shows at first. The server sends more of them with the job. */
 const FIRST_PROBLEMS = 10;
-/** Successes shown at first, and lines a press adds to either list. */
+/** Problems a press adds: about one screen. */
+const MORE_PROBLEMS = 20;
+/** Successes shown at first, and added per press. */
 const LINES = 50;
 
 /** How one result looks. The words beside it always say the same. */
@@ -315,7 +317,7 @@ export function RunProblems({ run }: Readonly<{ run: ActivityRun }>) {
   // these rows, and would offer a row that is not there yet.
   const total = query.data?.total ?? run.problem_total;
   const left = total - items.length;
-  const next = items.length + LINES;
+  const next = items.length + MORE_PROBLEMS;
 
   if (items.length === 0) return null;
   return (

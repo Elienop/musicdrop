@@ -932,7 +932,7 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     confirmed" does not say which album; in the full view it sits among the job's successes
     in time order, at the end of a long sweep (UI seat: listing those lines first is one
     sort term on the server).
-  - **A job's problems open ten at first** (owner, 2027-01-02), then fifty per *Show more*.
+  - **A job's problems open ten at first** (owner, 2027-01-02), then twenty per *Show more*.
     The server still sends the first fifty with the job, because the successes line reads
     the status words of all of them. Left as built: the first press reads from the server
     although rows 11 to 50 are already on the page, so a failed read says "Couldn’t load
