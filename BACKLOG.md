@@ -902,31 +902,36 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     measured). Zero-width characters are left in place. The test that walks the logger names
     does not see a name passed to `getLogger` through a tuple.
   - **Anything that can reach the port can write lines without signing in, and so push older
-    lines out.** Security seat, measured on a sealed scratch server. Three ways are left. A
-    refused websocket handshake with an 8,000-character address adds about 20 KB, because
-    uvicorn logs it with the address and the sign-in, host and origin guards look at http
-    requests only; about 500 of them replace the whole log in under a second. A malformed
-    request adds an 85-byte warning, and one that asks to upgrade to anything but a
-    websocket adds 83 bytes. Two more were closed on this branch and log nothing now:
-    a page address too long for the file system, and a sign-in whose password cannot be
-    encoded (not re-measured for speed after that). The container output gets every line,
-    but Docker keeps it only until the container is recreated, and `docker-compose.yml`
-    sets no size limit on it (`logging:` with `max-size` and `max-file` would; the seat
-    measured about 23 MB a second). uvicorn's own `--ws none` closes the websocket half
-    only: a handshake then costs 271 bytes with none of the caller's text (MusicDrop has no
-    websocket route), at the cost of two warnings per handshake. It changes how the image
-    starts, so it waits for the owner's word.
-  - **Beside the Log, older than it (security seat, 2027-01-02; none built).** The page
-    route (`app/static_files.py`) is `async def`, so it asks the disk on the event loop: a
-    folder that does not answer (a sleeping network share) holds every other request while
-    it waits. Simulated with a folder taking 2 s per question, the health check waited 4 s;
-    Starlette's own `/assets` asks in a worker thread, and a plain `def` would too, at the
-    cost of one worker thread per page request. A symlink loop on the disk under an address
-    ends in a 500, because Python 3.12's `resolve()` raises `RuntimeError` for it. Saving
-    slskd or Plex settings with a lone surrogate answers 500 (signed in; nothing typed is
-    logged and nothing is saved). FastAPI now has `app.frontend()` for a built frontend; it
-    is not a drop-in, since it sends the page only to requests that accept HTML and sets no
-    `no-cache`.
+    lines out.** Security seat, measured on a sealed scratch server; re-measured 2027-01-02
+    under the image's start command. Two ways are left. A request that asks to upgrade, to a
+    websocket or anything else, adds 271 bytes in two warnings with none of the caller's
+    text, since the image starts uvicorn with `--ws none` (before, a handshake with an
+    8,000-character address added about 20 KB and about 500 replaced the whole log in under
+    a second). That slows it and does not stop it: about 37,000 of them still replace the
+    log, in 23 s from one client on loopback. A malformed request adds an 85-byte warning.
+    Both warnings show under *Problems only*, and the second advises installing a WebSocket
+    library, which is not needed. Two more ways were closed on this branch and log nothing
+    now: a page address too long for the file system, and a sign-in whose password cannot
+    be encoded. The container output gets every line, a handshake's address included
+    (uvicorn's request line prints it, as it does any page request's), but Docker keeps it
+    only until the container is recreated, and `docker-compose.yml` sets no size limit on it
+    (`logging:` with `max-size` and `max-file` would; the seat measured about 23 MB a
+    second).
+  - **Beside the Log, older than it (security seat, 2027-01-02).** The page route
+    (`app/static_files.py`) asks the disk in a worker thread since this branch, so one
+    folder that does not answer (a sleeping network share) no longer holds the other
+    requests. Forty such page requests at once, which need no sign-in, take the whole thread
+    pool: then only `/api/health`, `/api/version` and the event stream answer, and the
+    image's health check stays green (measured with a simulated silent folder). Only an
+    address that names a folder outside the build gets there; a normal page address is
+    looked up inside the build only. Starlette cleans the path before it asks the disk
+    (`starlette/staticfiles.py`, `lookup_path`); the page route could too, and a few odd
+    addresses would then answer differently. Not built. A symlink loop on the disk under
+    an address ends in a 500, because Python 3.12's `resolve()` raises `RuntimeError` for
+    it. Saving slskd or Plex settings with a lone surrogate answers 500 (signed in; nothing
+    typed is logged and nothing is saved). FastAPI now has `app.frontend()` for a built
+    frontend; it is not a drop-in, since it sends the page only to requests that accept
+    HTML and sets no `no-cache`.
   - **The command-line hasher.** `python -m app.auth.hash_password` ends in a traceback,
     with no hash printed, when the password is not valid UTF-8 text (measured 2027-01-02
     with one stray byte, under a UTF-8 and a C locale; terminal only, and older than this
@@ -953,8 +958,7 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     say when it was read). "Couldn't load more." stays after a later good Refresh. Focus drops
     to the page body when Show older finds its place rotated away, and on Retry of the load
     error (that one is app-wide: `ErrorState` gives way to `PageSkeleton`). The fold counts
-    line breaks, so one very long line never folds, and a folded record marks the gap between
-    its first and last line only with the button above them. No download, and no "Show in
+    line breaks, so one very long line never folds. No download, and no "Show in
     log" from a failed job.
 
 - **What the Activity history leaves open (2027-01-01, `feat/activity-history`, from the writers
@@ -2503,6 +2507,8 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   a regression) and bounding it means a 503 on two polled GETs — a contract change plus new UI
   handling. Fix shape if taken: `anyio.move_on_after(~5s)` around the acquire, mirroring
   `import_start_admission`, with a short sentence naming the share.
+  Since 2027-01-02 forty stuck page requests take the same pool, with no sign-in: the page
+  route asks the disk in a worker thread ("Beside the Log" under *What the Log leaves open*).
   Search words: anyio, thread limiter, 40 tokens, saturation, healthcheck lies, liveness.
 - **`POST /api/acquisition/review-inbox` reports an UNREADABLE inbox as "nothing to review".**
   `app/acquisition/inbox.py:219-222` (`settled_folders`) and `:154-157` (`count_pending`) both
@@ -6948,7 +6954,9 @@ Added by the 2026-08-28 sweeps:
   the `app` namespace. Three requests no longer end in a logged traceback: a body that is
   neither UTF-8 nor labelled as JSON (the traceback quoted the whole body, a typed
   password included), a page address too long for the file system, and a password that
-  cannot be encoded. What it leaves open is under Open bugs.
+  cannot be encoded. The image starts uvicorn with `--ws none`, so a refused websocket
+  handshake costs the Log 271 bytes and none of the caller's text, and the page route asks
+  the disk in a worker thread. What it leaves open is under Open bugs.
 
 - **Settings → Activity: a history of what each job did (PR #313, 2027-01-02).** The first
   half of Next up 9. One entry per job, newest first, for imports (by hand, the slskd inbox,
