@@ -31,7 +31,7 @@ function toShown(value: string | null): number {
   return Math.ceil(count / JOBS) * JOBS;
 }
 
-/** Settings → Activity: what every job did, newest first, problems open. */
+/** Settings → Activity: what every job did, newest first, its first problems open. */
 export function SettingsActivityPage() {
   return (
     <section aria-label="Activity" className="flex flex-col gap-6">

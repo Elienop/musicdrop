@@ -1230,6 +1230,38 @@ describe("a running job", () => {
     expect(rows()).toHaveLength(14);
   });
 
+  test("an opened problems list counts what is left from its own read", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const problems = Array.from({ length: 14 }, (_, i) =>
+      makeItem({ label: `Problem ${i + 1}`, result: "failed", status: "failed" }),
+    );
+    const run = makeRun({
+      id: 7,
+      outcome: "running",
+      finished_at: null,
+      problems,
+      problem_total: 14,
+    });
+    const runs = [run];
+    serve({ runs, items: () => problems });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    renderPage();
+    const section = await findRun(/^Import/);
+    await user.click(
+      within(section).getByRole("button", { name: "Show more problems (4 left)" }),
+    );
+    expect(await within(section).findByText("Problem 14")).toBeInTheDocument();
+
+    // The jobs' read already counts a fifteenth problem; the list's read does not.
+    runs[0] = { ...run, problem_total: 15 };
+    await act(() => vi.advanceTimersByTimeAsync(3_000));
+    await waitFor(() => expect(section).toHaveTextContent("15 problems"));
+    expect(within(section).getAllByRole("listitem")).toHaveLength(14);
+    expect(
+      within(section).queryByRole("button", { name: /^Show more problems/ }),
+    ).not.toBeInTheDocument();
+  });
+
   test("a running job reads Running and is polled", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const run = makeRun({

@@ -167,7 +167,7 @@ function ConnectionRun({
   );
 }
 
-/** One job: its header, its error if it failed as a whole, its problems open,
+/** One job: its header, its error if it failed as a whole, its first problems open,
  * and its successes folded into one line. `problemsOnly` leaves that line out,
  * but for the albums nothing confirmed. */
 export function RunSection({

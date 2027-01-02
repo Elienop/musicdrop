@@ -311,7 +311,10 @@ export function RunProblems({ run }: Readonly<{ run: ActivityRun }>) {
   const items =
     (longer ? query.data?.rows : undefined) ?? run.problems.slice(0, limit);
   const { listRef, expectMore } = useFocusFirstNew(items.length);
-  const left = run.problem_total - items.length;
+  // The list's own total once it is read: the job's can be one read ahead of
+  // these rows, and would offer a row that is not there yet.
+  const total = query.data?.total ?? run.problem_total;
+  const left = total - items.length;
   const next = items.length + LINES;
 
   if (items.length === 0) return null;
