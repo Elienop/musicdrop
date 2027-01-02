@@ -69,8 +69,9 @@ def main() -> int:
     except UnicodeError:
         # A byte that is not UTF-8. A terminal prompt cannot decode it; piped input can
         # carry it as a lone surrogate, which ``hash_password`` cannot encode. The error
-        # holds the password, so it is not printed.
-        print(_UNENCODABLE_REFUSAL, file=sys.stderr)
+        # holds the password, so it is not printed. The line break first: ``getpass``
+        # ends the prompt's line only after a read that worked.
+        print(f"\n{_UNENCODABLE_REFUSAL}", file=sys.stderr)
         return 2
     # stderr for the guidance, stdout for the value alone, so
     # `... > hash.txt` and `MUSICDROP_PASSWORD_HASH=$(...)` both do the

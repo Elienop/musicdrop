@@ -368,7 +368,8 @@ def test_the_cli_refuses_a_password_that_is_not_utf_8(io_encoding: str) -> None:
     assert out.returncode == 2
     assert out.stdout == ""
     # The web routes' sentence, last.
-    assert out.stderr.endswith(f"{_UNENCODABLE_PASSWORD_DETAIL}\n")
+    # On a line of its own: the prompt before it has no line break yet.
+    assert out.stderr.endswith(f"\n{_UNENCODABLE_PASSWORD_DETAIL}\n")
     assert "Traceback" not in out.stderr
     assert "made-up" not in out.stderr
 
