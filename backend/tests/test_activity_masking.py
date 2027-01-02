@@ -312,6 +312,12 @@ def test_a_new_password_hash_is_masked_as_soon_as_it_is_written() -> None:
     assert is_masked("scrypt$fake-stored-hash")
 
 
+def _push_out_what_was_only_noted() -> None:
+    """Opening beets notes its keys in the bounded list; a refresh keeps them for good."""
+    for n in range(masking.MAX_NOTED):
+        masking.note(f"fake-noted-{n:04}")
+
+
 def test_a_changed_beets_key_is_masked_after_apply(
     client: TestClient, beets_library_config_path: Path
 ) -> None:
@@ -321,6 +327,7 @@ def test_a_changed_beets_key_is_masked_after_apply(
 
     assert client.post("/api/config/apply").status_code == 200
 
+    _push_out_what_was_only_noted()
     assert is_masked("fake-google-key")
 
 
@@ -383,6 +390,8 @@ def test_a_key_apply_installed_before_it_failed_is_masked(
     monkeypatch.setattr(setup, "_install_config", install_once)
 
     assert client.post("/api/config/apply").status_code == 500
+
+    _push_out_what_was_only_noted()
     assert is_masked("fake-google-key")
 
 
@@ -457,7 +466,11 @@ def test_keys_that_cannot_be_read_do_not_stop_beets(
     ]
 
 
-def test_boot_loads_the_credentials(tmp_path: Path, beets_dir_in_tmp: Path) -> None:
+def test_boot_loads_the_credentials(
+    tmp_path: Path, beets_dir_in_tmp: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Opening beets tells the masker beets' own keys; only the refresh reads this one.
+    monkeypatch.setattr(settings, "plex_token", "fake-plex-token")
     beets_dir_in_tmp.mkdir()
     (beets_dir_in_tmp / "config.yaml").write_text(
         f"directory: {tmp_path / 'music'}\nlibrary: library.db\nplugins: []\n"
@@ -466,6 +479,7 @@ def test_boot_loads_the_credentials(tmp_path: Path, beets_dir_in_tmp: Path) -> N
     )
     with TestClient(app):
         assert is_masked("fake-google-key")
+        assert is_masked("fake-plex-token")
 
 
 def test_a_user_token_is_known_before_it_is_used(monkeypatch: pytest.MonkeyPatch) -> None:

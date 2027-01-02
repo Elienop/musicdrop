@@ -134,6 +134,9 @@ _WRONG_CURRENT_PASSWORD_DETAIL: Final = "The current password is incorrect."
 _BUSY_DETAIL: Final = "Another sign-in is already in progress. Try again in a moment."
 _NO_SECRET_DETAIL: Final = "The session signing secret is unavailable."
 _BLANK_PASSWORD_DETAIL: Final = "A password cannot be empty or only whitespace."
+_UNENCODABLE_PASSWORD_DETAIL: Final = (
+    "The password has a character that cannot be stored. Choose another one."
+)
 _ENV_ALREADY_CONFIGURED_DETAIL: Final = (
     "A password is already configured on this server from "
     "MUSICDROP_PASSWORD_HASH. Unset that variable and restart MusicDrop to let "
@@ -466,9 +469,15 @@ async def _hash_serialised(password: str) -> str:
     the same n=2**17), so running it outside the limiter would re-open the
     memory ceiling the limiter exists to enforce — a change-password request
     spends two of these turns, one after the other, never nested.
+
+    Both callers store the hash afterwards, so the 422 leaves nothing written.
     """
     async with _one_derive_at_a_time():
-        return await anyio.to_thread.run_sync(hash_password, password)
+        try:
+            return await anyio.to_thread.run_sync(hash_password, password)
+        except UnicodeEncodeError:
+            # ``from None``: the error holds the whole password.
+            raise HTTPException(status_code=422, detail=_UNENCODABLE_PASSWORD_DETAIL) from None
 
 
 @router.post("/auth/login", responses=_LOGIN_RESPONSES)

@@ -25,7 +25,7 @@ from fastapi.testclient import TestClient
 from app.auth.passwords import verify_password
 from app.auth.session import SESSION_COOKIE_NAME, SESSION_MAX_AGE_SECONDS
 from app.main import app as real_app
-from tests.conftest import low_cost_stored_hash
+from tests.conftest import low_cost_stored_hash, served_as_uvicorn_does
 
 pytestmark = pytest.mark.usefixtures("beets_dir_in_tmp")
 
@@ -329,6 +329,31 @@ def test_a_blank_password_is_refused(blank: str, password_hash_file: Path) -> No
 
     assert resp.status_code == 422
     assert not password_hash_file.exists()
+
+
+def test_a_password_that_cannot_be_encoded_is_refused(
+    password_hash_file: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A lone surrogate, which JSON can spell. Nobody could type it again to sign in."""
+    client = served_as_uvicorn_does(real_app)
+    client.cookies.clear()
+
+    with caplog.at_level(logging.WARNING):
+        resp = client.post(
+            _SETUP,
+            content=b'{"password": "made-up-typed-word\\ud800"}',
+            headers={"content-type": "application/json"},
+        )
+
+    assert caplog.text == ""
+    assert resp.status_code == 422
+    assert resp.json() == {
+        "detail": "The password has a character that cannot be stored. Choose another one."
+    }
+    assert "set-cookie" not in resp.headers
+    assert not password_hash_file.exists()
+    # The turn was given back, and setup is still open.
+    assert client.post(_SETUP, json={"password": _PASSWORD}).status_code == 200
 
 
 @pytest.mark.parametrize(

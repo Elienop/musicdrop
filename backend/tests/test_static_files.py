@@ -13,7 +13,9 @@ import pytest
 from fastapi import APIRouter, FastAPI
 from fastapi.testclient import TestClient
 
+from app.auth.gate import SessionGateMiddleware
 from app.static_files import mount_static
+from tests.conftest import TEST_SESSION_SECRET, served_as_uvicorn_does
 
 
 def _dist(tmp_path: Path) -> Path:
@@ -127,3 +129,39 @@ def test_literal_index_html_gets_no_cache(tmp_path: Path) -> None:
     resp = client.get("/index.html")
     assert resp.status_code == 200
     assert resp.headers["cache-control"] == "no-cache"
+
+
+@pytest.mark.parametrize("signed_in", [True, False], ids=["session", "no-session"])
+@pytest.mark.parametrize("length", [300, 20_000])
+def test_an_address_too_long_for_the_file_system_is_not_an_error(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, length: int, signed_in: bool
+) -> None:
+    """300 is over the limit for one name, 20,000 over the limit for a whole path."""
+    app = _app(tmp_path)
+    app.add_middleware(SessionGateMiddleware)
+    app.state.session_secret = TEST_SESSION_SECRET
+    client = served_as_uvicorn_does(app)
+    if not signed_in:
+        client.cookies.clear()
+
+    with caplog.at_level(logging.WARNING):
+        resp = client.get("/" + "a" * length)
+
+    assert caplog.text == ""
+    # 404 while ``Path.is_file`` raises for it, as in Python 3.12. The page is as good.
+    assert resp.status_code in (200, 404)
+
+
+def test_a_long_non_ascii_artist_address_opens_the_page(tmp_path: Path) -> None:
+    resp = TestClient(_app(tmp_path)).get("/artists/" + "\u97f3" * 90)
+    assert resp.status_code == 200
+    assert 'id="root"' in resp.text
+
+
+@pytest.mark.parametrize("address", ["/..%2Foutside.txt", "/%2F{folder}/outside.txt"])
+def test_a_file_outside_the_build_is_never_served(tmp_path: Path, address: str) -> None:
+    """By a parent segment, and by an absolute path, which ``root / path`` becomes."""
+    (tmp_path / "outside.txt").write_text("outside")
+    resp = TestClient(_app(tmp_path)).get(address.format(folder=tmp_path))
+    assert resp.status_code == 200
+    assert 'id="root"' in resp.text

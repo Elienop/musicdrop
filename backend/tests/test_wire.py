@@ -264,6 +264,52 @@ def test_a_malformed_JSON_body_keeps_its_ctx_and_still_drops_the_echo() -> None:
     assert set(row["ctx"]) == {"error"}, row
 
 
+@pytest.mark.parametrize(
+    ("method", "path", "fields", "signed_in"),
+    [
+        ("POST", "/api/auth/setup", ["password"], False),
+        ("POST", "/api/auth/login", ["password"], False),
+        ("POST", "/api/auth/password", ["current_password", "new_password"], True),
+        ("PUT", "/api/slskd/settings", ["token"], True),
+        ("PUT", "/api/plex/settings", ["token"], True),
+    ],
+)
+def test_a_body_that_is_not_utf8_is_a_422_and_what_was_typed_is_not_logged(
+    method: str,
+    path: str,
+    fields: list[str],
+    signed_in: bool,
+    beets_dir_in_tmp: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """``curl -d`` from a Latin-1 terminal: form-encoded, so FastAPI keeps the raw bytes.
+
+    Encoding the echo before dropping it raised inside the handler, and uvicorn's
+    traceback quotes the whole body.
+    """
+    from app.main import app
+    from tests.conftest import served_as_uvicorn_does
+
+    typed = "made-up-typed-word"
+    body = json.dumps({field: f"{typed}\u00e9" for field in fields}, ensure_ascii=False)
+    client = served_as_uvicorn_does(app)
+    if not signed_in:
+        client.cookies.clear()
+
+    with caplog.at_level(logging.DEBUG):
+        resp = client.request(
+            method,
+            path,
+            content=body.encode("latin-1"),
+            headers={"content-type": "application/x-www-form-urlencoded"},
+        )
+
+    assert typed not in caplog.text
+    assert typed not in resp.text
+    assert resp.status_code == 422
+    assert [row["loc"] for row in resp.json()["detail"]] == [["body"]]
+
+
 # ----- resolve_display_path (the inverse, for names the client sends back) -----
 
 

@@ -81,14 +81,16 @@ def mount_static(app: FastAPI, static_dir: str) -> None:
             raise HTTPException(status_code=404)
         try:
             candidate = (root / path).resolve()
+            is_build_file = candidate.is_relative_to(root) and candidate.is_file()
         except (ValueError, OSError):
-            # Malformed path (embedded NUL etc.) — a 404, never a 500.
+            # Malformed path (embedded NUL, a name too long to look up, etc.) — a
+            # 404, never a 500.
             raise HTTPException(status_code=404) from None
         # Root-level build files (favicon.svg, robots.txt…) are served as
         # themselves; resolve() containment rejects ../ traversal. index.html
         # is deliberately EXCLUDED so its literal URL gets the same no-cache
         # policy as / (a cached shell would point at vanished hashed chunks).
-        if path and path != "index.html" and candidate.is_file() and candidate.is_relative_to(root):
+        if path and path != "index.html" and is_build_file:
             return FileResponse(candidate)
         # Everything else is a client-side route: hand over index.html and
         # never let browsers cache it (it references hashed assets).

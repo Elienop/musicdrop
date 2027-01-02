@@ -50,6 +50,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.auth.session import SESSION_COOKIE_NAME, mint_session_token
 from app.auth.source import effective_password, password_hash_path
@@ -163,6 +164,23 @@ def answer_before_a_fifo_blocks(call: Callable[[], T], fifo: Path) -> T:
     if raised:
         raise raised[0]
     return answered[0]
+
+
+def served_as_uvicorn_does(app: ASGIApp) -> TestClient:
+    """A client that answers 500 and logs the traceback when ``app`` raises.
+
+    As uvicorn does (``uvicorn/protocols/http/h11_impl.py``, ``run_asgi``). The
+    plain client raises into the test instead, so nothing would be logged.
+    """
+
+    async def logging_app(scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await app(scope, receive, send)
+        except Exception:
+            logging.getLogger("uvicorn.error").exception("Exception in ASGI application\n")
+            raise
+
+    return TestClient(logging_app, raise_server_exceptions=False)
 
 
 def _install_session_cookie_on_every_test_client() -> None:

@@ -280,6 +280,20 @@ def test_a_forged_head_inside_a_message_stays_inside_it(handler: LogFile) -> Non
     assert page.rows[0].id != _STAMP
 
 
+def test_a_logger_name_with_a_space_starts_its_own_record(handler: LogFile) -> None:
+    """A beets plugin can name itself so. The name ends at the first colon and space."""
+    _write(handler, "before", logging.INFO)
+    handler.handle(
+        logging.LogRecord(
+            "beets.my plugin", logging.ERROR, __file__, 1, "it failed: badly", None, None
+        )
+    )
+
+    problem = ("ERROR", "beets.my plugin", "it failed: badly")
+    assert [row[1:] for row in _page(handler).rows] == [problem, ("INFO", "app.x", "before")]
+    assert [row[1:] for row in _page(handler, problems_only=True).rows] == [problem]
+
+
 def _by_hand(handler: LogFile, content: bytes) -> None:
     Path(handler.baseFilename).write_bytes(content)
 

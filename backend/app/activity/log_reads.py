@@ -16,7 +16,7 @@ from app.activity.log_file import LINE_ID, LogFile
 from app.activity.log_safety import INDENT, clean
 
 _HEAD: Final = re.compile(
-    rf"(?P<id>{LINE_ID}) (?P<level>INFO|WARNING|ERROR|CRITICAL) (?P<logger>\S+): "
+    rf"(?P<id>{LINE_ID}) (?P<level>INFO|WARNING|ERROR|CRITICAL) (?P<logger>.+?): "
 )
 
 
