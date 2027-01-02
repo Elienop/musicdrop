@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
+
+#: ``min_length=0`` bounds nothing: it makes Pydantic refuse a lone surrogate, as in
+#: ``app/models/slskd.py``.
+_SettingText = Annotated[str, StringConstraints(min_length=0)]
 
 
 class PlexSettings(BaseModel):
@@ -19,10 +23,10 @@ class PlexSettings(BaseModel):
 class PlexSettingsUpdate(BaseModel):
     """PUT body — any omitted field is left unchanged; token is write-only."""
 
-    base_url: str | None = None
-    library_path: str | None = None
-    library_section: str | None = None
-    token: str | None = None
+    base_url: _SettingText | None = None
+    library_path: _SettingText | None = None
+    library_section: _SettingText | None = None
+    token: _SettingText | None = None
 
 
 class PlexSectionInfo(BaseModel):

@@ -12,6 +12,11 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, StringConstraints
 
+#: ``min_length=0`` bounds nothing: with a length limit Pydantic refuses a lone surrogate
+#: (422). Saved as the webhook secret, one would make every webhook call answer 500.
+#: ``strip_whitespace`` refuses it too, but changes what is saved.
+_SettingText = Annotated[str, StringConstraints(min_length=0)]
+
 
 class SlskdSettings(BaseModel):
     """GET /slskd/settings — secrets are never returned, only ``has_*`` flags.
@@ -48,11 +53,11 @@ class SlskdSettings(BaseModel):
 class SlskdSettingsUpdate(BaseModel):
     """PUT body — any omitted field is left unchanged; token/secret are write-only."""
 
-    base_url: str | None = None
-    downloads_prefix: str | None = None
+    base_url: _SettingText | None = None
+    downloads_prefix: _SettingText | None = None
     auto_import: bool | None = None
-    token: str | None = None
-    webhook_secret: str | None = None
+    token: _SettingText | None = None
+    webhook_secret: _SettingText | None = None
 
 
 class SlskdConnection(BaseModel):
