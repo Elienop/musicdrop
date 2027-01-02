@@ -932,9 +932,15 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     HTML and sets no `no-cache`.
     **Closed 2027-01-02 on `fix/small-cleanup`:** a symlink loop under a page address
     answered 500 (Python 3.12's `resolve()` raises `RuntimeError` for one); the route now
-    uses `os.path.realpath`, as Starlette does, and such an address gets the page. Saving
-    slskd or Plex settings with a lone surrogate answered 500; the eight text fields of
-    those two bodies now refuse it with a 422 and nothing is saved.
+    uses `os.path.realpath(..., strict=True)` and such an address gets the page. The strict
+    lookup also closes an older gap the security seat found: on Python 3.12 `realpath`
+    leaves what follows a loop unresolved, so an address that stepped back over a loop
+    (`/loop/..%2Flink`) was served a file outside the build, with no sign-in, when the
+    build folder held a link pointing out of it. The image's build has no such link; only
+    a hand-made static folder was exposed. One answer changed with it: a name too long to
+    look up now gets the page, was a 404. Saving slskd or Plex settings with a lone
+    surrogate answered 500; the eight text fields of those two bodies now refuse it with a
+    422 and nothing is saved.
     What that leaves:
     - The 422 shows Pydantic's own sentence (*Input should be a valid string, unable to
       parse raw data as a unicode string*), as yubal's address and a Folder source's name
@@ -944,15 +950,24 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
       the character only on a field with a length, pattern or trimming rule, and accepts
       it on a plain `str` (measured). That is its behaviour, not a promise found in its
       docs; the eight tests fail if it changes.
-    - A webhook secret set in the ENVIRONMENT with a byte that is not UTF-8 still makes
-      every slskd settings save and every webhook call answer 500 (writer, measured by
-      seeding the store). It needs a broken byte in the container's own environment.
-    - The acquisition ledger also writes with `model_dump_json`; not measured.
+    - A slskd or Plex setting given in the ENVIRONMENT with a byte that is not UTF-8
+      makes a save that leaves that field alone answer 500, until one save replaces that
+      field; once a settings file exists the environment value is no longer used. For the
+      webhook secret every webhook call answers 500 until then too (refused, nobody gets
+      in). Remedy: type the value on the page. A settings file edited by hand to hold
+      such a byte makes every route of that service answer 500 until the file is fixed
+      (both seats, measured for slskd; Plex shares the loading code, read).
+    - Three odd disk states still end a page request in a 500 (security seat, measured
+      before the strict lookup): a chain of 1,200 links, a loop inside `/assets`
+      (Starlette's own code), and a build file the app may not read. A visitor can create
+      none of them.
   - ~~**The command-line hasher.**~~ **Closed 2027-01-02 on `fix/small-cleanup`.**
     `python -m app.auth.hash_password` ended in a traceback, with no hash printed, for a
     password that is not valid UTF-8 text. It now prints the web routes' sentence on
     stderr, nothing on stdout, and exits 2 (checked on a real pseudo terminal under a
-    UTF-8 and a C locale, and with piped input).
+    UTF-8 and a C locale, and with piped input). Left: Ctrl-D at the prompt still ends in
+    an `EOFError` traceback (older; it shows no password), and with stderr closed
+    (`2>&-`) the messages land on stdout, as the older ones already did.
   - **Size and modes.** Five files are at most about 10.3 MB: the size check counts the new
     record in characters, so a file can end about 60 KB over. The files take the process's
     umask (0644 under the usual one) inside a folder created 0700; a `log/` folder that
@@ -2161,9 +2176,11 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   8 or 16: two *Show more* tests in `SettingsActivityPage.test.tsx`, on Testing Library's
   1,000 ms wait for a row. Not changed: one test at a time is not the answer there. What
   works today is running the coverage step with fewer workers when the machine is busy
-  (`--maxWorkers=6` passed everything at load 45). Making the coverage target choose its
-  worker count from the load is a new mechanism and is not built. CI has never failed this
-  way.
+  (`--maxWorkers=6` passed everything at load 45, where the plain run had 11 failures in 10
+  files and none of them in the Soulseek file). Making the coverage target choose its
+  worker count from the load is a new mechanism and is not built. No CI log still
+  available shows a vitest timeout (code seat: the last 100 failed runs searched, about 30
+  of those logs gone).
 - **Frontend test environment: jsdom waits for vitest again** (2026-12-29, measured on
   Dependabot's frontend group of 16 updates). jsdom 31.3.0 renamed `lib/generated/idl/utils.js`
   to `webidl2js-api.js`; vitest 5.1.2 loads the old name by path (its `dist/chunks/index.*.js`),
@@ -3212,6 +3229,19 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   closed when no secret is set. It is filed now because slice 1 changed its *role*: it
   used to be one lock among many equals, and is now the single exception in a locked
   house.
+
+- **Low, likelier than it sounds: a Plex token pasted with an invisible character is saved,
+  then Test and the lists answer 500** (2027-01-02, security seat on `fix/small-cleanup`,
+  measured; older than that branch). A zero-width space or curly quotes are valid text,
+  so the save answers 200. Python's `http/client.py` then cannot put the token in a
+  header (`UnicodeEncodeError`, a `ValueError`), and Test plus the users, sections and
+  playlists lists each answer 500 with a traceback; the token is not in the log. slskd
+  shows its normal "Couldn't reach" line for the same token, because its code catches
+  `ValueError` (`app/slskd/service.py`). Seat's remedy, tried on a private copy (314 Plex
+  tests passed): add `ValueError` to the six `except (PlexApiException,
+  RequestException)` lines in `app/plex/service.py` and `app/plex/playlists_pull.py`.
+  Not taken on that branch: a Plex SYNC with such a token was not tested, so six lines
+  may not be all of it. Same family as the entry below.
 
 - **`POST /api/plex/test` reports success for a server that sent nothing, and 500s on one
   that sent the wrong thing (2026-08-30, found while re-deriving the auth justifications
@@ -6978,7 +7008,9 @@ Added by the 2026-08-28 sweeps:
   during the Log work now answer properly: a page address that runs into a symlink loop
   gets the page (was 500); the command-line password hasher refuses a password that is not
   UTF-8 in one line (was a traceback); slskd and Plex settings that hold a lone surrogate
-  are refused with a 422 (was 500). The 1,001-row Soulseek test has a 15 s limit of its own.
+  are refused with a 422 (was 500). The page route's lookup is strict, which also stops an
+  address that steps back over a symlink loop from reaching a link that points outside
+  the build. The 1,001-row Soulseek test has a 15 s limit of its own.
   What is left is under "What the Log leaves open" and the load entry in Open bugs.
 - **Settings → Activity: the Log (PR #314 = v0.65.0, 2027-01-02).** The second half of
   Next up 9. What MusicDrop wrote to its log, newest first, 50 lines a page, with *Problems
