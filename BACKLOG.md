@@ -869,7 +869,8 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   seats).** Recorded, not built. One operator behind one password; the text that is not
   theirs is what another service or a download's tags put into a line.
   - **Output that never passes through logging is printed as it is:** a plugin's own `print`,
-    an error nothing caught, a program a plugin starts. The inbox thread's uncaught error is
+    an error that ends a background thread, a program a plugin starts (an uncaught error in
+    a request goes through uvicorn's log, so it is blanked and in the Log). The inbox thread's uncaught error is
     printed by Python and never logged (`backend/app/acquisition/queue.py:233-237`; one line,
     no input known).
   - **A handler anywhere but uvicorn's loggers, `app` and `lastResort` prints unmasked.** It
@@ -878,9 +879,11 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     root (security seat, measured with a one-line plugin; the file is not affected). A
     `--log-config` that lets `uvicorn.access` propagate puts page requests in the file. Off
     uvicorn, `app` and `uvicorn` warnings reach the file and no longer the container output.
-  - **Lines outside the file.** A refused start, a beets plugin that failed to load and
-    uvicorn's last two shutdown lines are in the container output only, as are `asyncio`,
-    `httpx` and `ytmusicapi` warnings. Lines before the lifespan are unmasked. While beets
+  - **Lines outside the file.** A start refused before the log opens (`config.yaml`, the
+    library, the folder layout), a beets plugin that failed to load at start and uvicorn's
+    last two shutdown lines are in the container output only, as are `asyncio`, `httpx` and
+    `ytmusicapi` warnings. A start refused after it opens (the import bank) and a plugin that
+    fails to load on an Apply are in the file too. Lines before the lifespan are unmasked. While beets
     opens, only beets' own credentials are known, not Plex's, slskd's, yubal's or the
     environment's.
   - **What the mask cannot see.** Part of a known credential can be printed when a reply from
@@ -899,13 +902,23 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     measured). Zero-width characters are left in place. The test that walks the logger names
     does not see a name passed to `getLogger` through a tuple.
   - **Anything that can reach the port can write lines without signing in, and so push older
-    lines out.** Security seat, measured on a sealed scratch server: one refused websocket
-    handshake with an 8,000-character address adds about 20 KB, because uvicorn logs it with
-    the address and the sign-in, host and origin guards look at http requests only. About 500
-    of them replace the whole log in under a second; the container output keeps every line.
-    uvicorn's own `--ws none` cuts a handshake to 271 bytes with none of the caller's text
-    (MusicDrop has no websocket route), at the cost of two warnings per handshake. It changes
-    how the image starts, so it waits for the owner's word.
+    lines out.** Security seat, measured on a sealed scratch server. Two ways are left. A
+    refused websocket handshake with an 8,000-character address adds about 20 KB, because
+    uvicorn logs it with the address and the sign-in, host and origin guards look at http
+    requests only; about 500 of them replace the whole log in under a second. A malformed
+    request adds an 85-byte warning. Two more were closed on this branch and log nothing now:
+    a page address too long for the file system, and a sign-in whose password cannot be
+    encoded (not re-measured for speed after that). The container output gets every line,
+    but Docker keeps it only until the container is recreated, and `docker-compose.yml`
+    sets no size limit on it (`logging:` with `max-size` and `max-file` would; the seat
+    measured about 23 MB a second). uvicorn's own `--ws none` closes the websocket half
+    only: a handshake then costs 271 bytes with none of the caller's text (MusicDrop has no
+    websocket route), at the cost of two warnings per handshake. It changes how the image
+    starts, so it waits for the owner's word.
+  - **The command-line hasher.** `python -m app.auth.hash_password` ends in a traceback,
+    with no hash printed, when the password is not valid UTF-8 text (measured 2027-01-02
+    with one stray byte, under a UTF-8 and a C locale; terminal only, and older than this
+    branch). The two web routes answer 422 for the same password since this branch.
   - **Size and modes.** Five files are at most about 10.3 MB: the size check counts the new
     record in characters, so a file can end about 60 KB over. The files take the process's
     umask (0644 under the usual one) inside a folder created 0700; a `log/` folder that
@@ -938,8 +951,8 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   - **What the credential masker does not know.** A settings file replaced on disk by hand,
     until the next save in the app. A credential under 6 characters. Subsonic's hex form of a
     password, and any encoding other than percent-encoding. A URL password holding `#`, `?` or
-    `/`: the part after that character stays (the history stores no such URL; the Log keeps
-    any line that quotes one). Token files a plugin keeps, `smartplaylist.uri_format`, and a third-party plugin's
+    `/` that MusicDrop does not know stays whole (security seat, measured 2027-01-02; the
+    history stores no such URL, the Log keeps any line that quotes one). Token files a plugin keeps, `smartplaylist.uri_format`, and a third-party plugin's
     own secrets.
   - **A stricter shape, not built:** the recorder taking the exception itself, so no caller can
     store an HTTP client's sentence by mistake. Today each call site applies the rule (a failed
@@ -949,8 +962,9 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     address. It is one more copy of what is already there: beets' own `Error searching ...`
     lines quote the full address, password included, on every failed lookup, and did before
     this branch (security seat, measured on a made-up mirror). A source's reply can also put
-    control characters into those lines. The Log masks both kinds of line and shows a control
-    character as a visible escape (built 2027-01-02).
+    control characters into those lines. Since 2027-01-02 the container output and the Log
+    both blank known credentials in those lines and show a control character as a visible
+    escape.
   - **The file.** Deleted jobs stay readable in `activity.db` until SQLite reuses their pages.
     Another program holding the file at start costs 5 s, then no history until the next
     start. Worst case size is about 860 MB (every line 500 four-byte characters); ordinary
@@ -1464,7 +1478,11 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     out of both paths). Code option for our line, tested in a scratch copy: log the error type
     and status instead of its text (key-bearing lines 24 to 0, same warnings, same outcomes);
     the cost is that a network failure no longer says why. It would also close the LRCLib
-    password on that line. Search words: API key in log, docker logs, CWE-532, lyrics.
+    password on that line. **The log line is closed 2027-01-02 (`feat/activity-log`)**
+    without that cost: known credentials are blanked by value in every line MusicDrop's
+    handlers print and in the log file (code seat, measured under uvicorn's own logging
+    config: key and password each printed once before, neither after). The redacted pane and
+    the lyrics rows are unchanged. Search words: API key in log, docker logs, CWE-532, lyrics.
   - **Upstream, read only: `%aunique{}` fills a shared table and reads it back**
     (`beets/library/models.py`), and every `store()` empties it; a `store()` from another
     thread in between could file an album without its disambiguator. Not measured.
@@ -2527,7 +2545,12 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   folder is exactly the one the sentence must survive; the only honest predicate found was "a later
   listing gained a row it did not have while the refusal stood", which over-clears when an
   unrelated download lands. Search words: refusal, expiry, dismiss, stale sentence.
-- **`logger.exception`'s traceback re-opens log injection for beets' own errors.**
+- ~~**`logger.exception`'s traceback re-opens log injection for beets' own errors.**~~
+  **Closed 2027-01-02 (`feat/activity-log`)**: every later line of a record is indented four
+  spaces in the container output and in the log file, and control characters are shown as
+  escapes, so a forged line cannot start at column 0 (code seat, measured: a forged
+  `WARNING:` line at column 0 before, indented after). A crash traceback is now also kept in
+  the log file under `/data`. The original record:
   `app/bank/apply_runner.py` — all three `item.folder` sites now use `%r`, and `str(OSError)`
   renders `filename` with `%r` so a newline is escaped there. But `str(beets.util.FilesystemError)`
   interpolates the path RAW, so a folder named `Album\n<forged record>` produces a complete forged
@@ -6904,6 +6927,17 @@ Added by the 2026-08-28 sweeps:
 
 ## Recently shipped
 
+- **Settings → Activity: the Log (`feat/activity-log`, 2027-01-02).** The second half of
+  Next up 9. What MusicDrop wrote to its log, newest first, 50 lines a page, with *Problems
+  only*, *Refresh* and long records folded to their first and last line. Kept in five files
+  of about 2 MB under the activity folder. Known credentials are blanked in those files, on
+  the page and in the log lines of the container output, and text from other services is
+  shown with its control characters escaped. With it: the five `musicdrop.*` loggers joined
+  the `app` namespace. Three requests no longer end in a logged traceback: a body that is
+  neither UTF-8 nor labelled as JSON (the traceback quoted the whole body, a typed
+  password included), a page address too long for the file system, and a password that
+  cannot be encoded. What it leaves open is under Open bugs.
+
 - **Settings → Activity: a history of what each job did (PR #313, 2027-01-02).** The first
   half of Next up 9. One entry per job, newest first, for imports (by hand, the slskd inbox,
   review decisions), lyrics, artist art, reorganize, Disk sync and Plex sync; a search,
@@ -6912,7 +6946,7 @@ Added by the 2026-08-28 sweeps:
   and *Problems only* hides the clean jobs. Kept 90 days in `activity.db`; a failed request
   is stored as its status or the kind of error, and known credentials are blanked out. With
   it: the YouTube Music search became a POST, and an answered search is kept for the
-  session. The Log tab is next. What it leaves open is under Open bugs.
+  session. The Log followed (the entry above). What it leaves open is under Open bugs.
 
 - **A track with a lyrics file beside it counts as having lyrics (PR #311, 2026-12-31).** Next up 16
   is built as presence: an import records the file on the track as it carries it, and the
