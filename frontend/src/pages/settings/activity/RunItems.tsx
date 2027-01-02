@@ -231,7 +231,8 @@ function ItemList({
 }
 
 /**
- * "Show more (70 left)", named for what it adds.
+ * "Show more (70 left)", named for what it adds. Without `left` it is "Show
+ * older", for a list whose length the server does not say.
  *
  * It reads the longer list first and only then calls `onRead`, so a read that
  * fails changes nothing on screen: the rows, this button and the focus on it
@@ -240,6 +241,9 @@ function ItemList({
  *
  * The line never moves the button: the page's own (`default`) is centred, so
  * the line goes under it; a job's (`sm`) is at the left, so it goes beside it.
+ *
+ * `onRead` is for a list that grows only when told to. One that grows with the
+ * read itself is ready for it in `read`, which gets the pressed button too.
  *
  * Give it another `key` when the list it belongs to becomes another view:
  * TanStack drops `onRead` once this is unmounted, and a late answer must not
@@ -254,17 +258,20 @@ export function ShowMore({
   onRead,
 }: Readonly<{
   noun: string;
-  left: number;
+  left?: number;
   size: "default" | "sm";
-  /** The rows on screen are still another view's, and so is `left`. */
+  /** Not now: the rows on screen are still another view's, and so is `left`, or
+   * the list is being read again. */
   disabled?: boolean;
-  read: () => Promise<unknown>;
-  onRead: (button: HTMLElement) => void;
+  read: (button: HTMLElement) => Promise<unknown>;
+  onRead?: (button: HTMLElement) => void;
 }>) {
   const reading = useMutation({
-    mutationFn: (_button: HTMLElement) => read(),
+    mutationFn: (button: HTMLElement) => read(button),
   });
   const busy = disabled || reading.isPending;
+  const words = left === undefined ? "Show older" : "Show more";
+  const count = left === undefined ? "" : ` (${countText(left)} left)`;
   return (
     <div
       className={cn(
@@ -275,17 +282,17 @@ export function ShowMore({
       <Button
         variant="outline"
         size={size}
-        aria-label={`Show more ${noun} (${countText(left)} left)`}
+        aria-label={`${words} ${noun}${count}`}
         aria-disabled={busy || undefined}
         className="aria-disabled:opacity-50"
         onClick={(event) => {
           if (busy) return;
           reading.mutate(event.currentTarget, {
-            onSuccess: (_, button) => onRead(button),
+            onSuccess: (_, button) => onRead?.(button),
           });
         }}
       >
-        {`Show more (${countText(left)} left)`}
+        {`${words}${count}`}
       </Button>
       {reading.isError && (
         <p role="alert" className="text-destructive text-sm">

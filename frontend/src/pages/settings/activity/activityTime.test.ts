@@ -3,6 +3,7 @@ import { describe, expect, test } from "vitest";
 import { formatTimestamp } from "@/lib/format";
 import { elapsedLabel } from "@/pages/import/importStatus";
 import {
+  clockSeconds,
   clockTime,
   elapsed,
   formatElapsed,
@@ -32,6 +33,13 @@ test("clockTime is the browser's hour and minute, not the wire's", () => {
   const at = new Date(2027, 0, 1, 14, 2);
   expect(clockTime(at.toISOString())).toBe(
     at.toLocaleTimeString(undefined, { timeStyle: "short" }),
+  );
+});
+
+test("clockSeconds adds the second", () => {
+  const at = new Date(2027, 0, 1, 14, 2, 7);
+  expect(clockSeconds(at.toISOString())).toBe(
+    at.toLocaleTimeString(undefined, { timeStyle: "medium" }),
   );
 });
 

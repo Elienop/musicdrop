@@ -1,4 +1,3 @@
-import { useId } from "react";
 import { useSearchParams } from "react-router";
 
 import {
@@ -11,12 +10,14 @@ import { EmptyState } from "@/components/system/EmptyState";
 import { ErrorState } from "@/components/system/ErrorState";
 import { PageSkeleton } from "@/components/system/PageSkeleton";
 import { StatusBanner } from "@/components/system/StatusBanner";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Switch } from "@/components/ui/switch";
 import {
   ActivitySummary,
   ActivitySummaryBones,
 } from "@/pages/settings/activity/ActivitySummary";
+import { LogView } from "@/pages/settings/activity/LogView";
+import { ProblemsSwitch } from "@/pages/settings/activity/ProblemsSwitch";
 import { ShowMore } from "@/pages/settings/activity/RunItems";
 import { RunSection } from "@/pages/settings/activity/RunSection";
 import { useFocusFirstNew } from "@/pages/settings/activity/useFocusFirstNew";
@@ -31,17 +32,58 @@ function toShown(value: string | null): number {
   return Math.ceil(count / JOBS) * JOBS;
 }
 
-/** Settings → Activity: what every job did, newest first, its first problems open. */
+const VIEWS = [
+  { value: "history", label: "History" },
+  { value: "log", label: "Log" },
+];
+
+/**
+ * Settings → Activity: what every job did, newest first, its first problems
+ * open; or, with `?view=log`, what MusicDrop wrote to its log.
+ *
+ * Only the view on screen reads anything, so the Log works while the history
+ * cannot be opened.
+ */
 export function SettingsActivityPage() {
+  const [params, setParams] = useSearchParams();
+  const view = params.get("view") === "log" ? "log" : "history";
+
+  function showView(next: string) {
+    if (next === view) return;
+    // Pushed, so Back returns to the other view. `shown` counts jobs, and the
+    // view starts at its top.
+    setParams((was) => {
+      const copy = new URLSearchParams(was);
+      if (next === "log") copy.set("view", "log");
+      else copy.delete("view");
+      copy.delete("shown");
+      return copy;
+    });
+  }
+
   return (
     <section aria-label="Activity" className="flex flex-col gap-6">
-      <div className="flex flex-col gap-1">
-        <h2 className="text-lg font-semibold">Activity</h2>
-        <p className="text-muted-foreground text-sm">
-          What each job did, kept for 90 days.
-        </p>
+      {/* By the section's own width, not by what fits: the two lines differ in
+          length, and the switch must not move when it is pressed. */}
+      <div className="@container">
+        <div className="flex flex-col gap-3 @lg:flex-row @lg:items-start @lg:justify-between">
+          <div className="flex min-w-0 flex-col gap-1">
+            <h2 className="text-lg font-semibold">Activity</h2>
+            <p className="text-muted-foreground text-sm">
+              {view === "log"
+                ? "What MusicDrop wrote to its log, newest first."
+                : "What each job did, kept for 90 days."}
+            </p>
+          </div>
+          <SegmentedControl
+            aria-label="View"
+            options={VIEWS}
+            value={view}
+            onChange={showView}
+          />
+        </div>
       </div>
-      <History />
+      {view === "log" ? <LogView /> : <History />}
     </section>
   );
 }
@@ -58,7 +100,6 @@ function History() {
   const [params, setParams] = useSearchParams();
   const problemsOnly = params.get("problems") === "1";
   const shown = toShown(params.get("shown"));
-  const switchId = useId();
 
   const list = useActivityRuns({ limit: shown, problemsOnly });
   const runs = list.data?.rows ?? [];
@@ -165,16 +206,7 @@ function History() {
       />
       <div className="flex flex-col gap-3">
         {(problemsOnly || runs.length > 0) && (
-          <div className="flex items-center gap-2">
-            <Switch
-              id={switchId}
-              checked={problemsOnly}
-              onCheckedChange={showProblems}
-            />
-            <label htmlFor={switchId} className="text-sm">
-              Problems only
-            </label>
-          </div>
+          <ProblemsSwitch checked={problemsOnly} onChange={showProblems} />
         )}
         {renderList()}
       </div>
