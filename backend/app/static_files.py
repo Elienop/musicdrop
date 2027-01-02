@@ -75,7 +75,9 @@ def mount_static(app: FastAPI, static_dir: str) -> None:
             }
         },
     )
-    async def spa_fallback(path: str) -> FileResponse:
+    # Plain ``def``: FastAPI runs it in a worker thread, so a disk that does not answer
+    # (a sleeping network share) holds this request and not every other one.
+    def spa_fallback(path: str) -> FileResponse:
         # /api is API territory — unmatched API paths must stay JSON 404s.
         if path == "api" or path.startswith("api/"):
             raise HTTPException(status_code=404)
@@ -83,7 +85,8 @@ def mount_static(app: FastAPI, static_dir: str) -> None:
             candidate = (root / path).resolve()
             # Starlette's own containment check (``StaticFiles.lookup_path``).
             # ``is_relative_to`` builds every parent of the path, which is
-            # quadratic in the number of parts, and this runs on the event loop.
+            # quadratic in the number of parts: seconds of processor time for one
+            # long address.
             in_build = os.path.commonpath([candidate, root]) == str(root)
             is_build_file = in_build and candidate.is_file()
         except (ValueError, OSError):

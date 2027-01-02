@@ -6,10 +6,14 @@ checks the real app: with static_dir unset (the test default), no SPA
 catch-all is registered.
 """
 
+import asyncio
 import logging
+import os
+import threading
 import time
 from pathlib import Path
 
+import httpx
 import pytest
 from fastapi import APIRouter, FastAPI
 from fastapi.testclient import TestClient
@@ -154,7 +158,7 @@ def test_an_address_too_long_for_the_file_system_is_not_an_error(
 
 
 def test_an_address_of_many_short_parts_is_answered_quickly(tmp_path: Path) -> None:
-    """The page route runs on the event loop, so its time is every other request's wait.
+    """One long address must not cost seconds of processor time.
 
     A containment check that builds each parent folder grows with the square of the
     number of parts. Processor time, so a busy machine does not fail this.
@@ -167,6 +171,41 @@ def test_an_address_of_many_short_parts_is_answered_quickly(tmp_path: Path) -> N
 
     assert resp.status_code in (200, 404)
     assert spent < 1
+
+
+@pytest.mark.anyio
+async def test_a_page_lookup_that_waits_does_not_hold_another_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A folder that does not answer, such as a sleeping network share.
+
+    ``woken`` is set only once the other request has its answer, so a lookup that
+    holds the event loop always gives up waiting instead, however fast the machine is.
+    """
+    app = _app(tmp_path)
+    asked, woken = threading.Event(), threading.Event()
+    woken_in_time: list[bool] = []
+    real_lstat = os.lstat
+
+    def lstat(path: str, *, dir_fd: int | None = None) -> os.stat_result:
+        if os.path.basename(path) == "sleeping":
+            asked.set()
+            woken_in_time.append(woken.wait(timeout=10))
+        return real_lstat(path, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "lstat", lstat)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        page = asyncio.create_task(client.get("/sleeping"))
+        await asyncio.to_thread(asked.wait, 10)
+        other = await client.get("/api/ping")
+        woken.set()
+        answer = await page
+
+    assert other.json() == {"pong": "ok"}
+    assert woken_in_time == [True]
+    assert 'id="root"' in answer.text
 
 
 def test_a_long_non_ascii_artist_address_opens_the_page(tmp_path: Path) -> None:
