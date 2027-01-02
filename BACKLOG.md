@@ -927,16 +927,32 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
     looked up inside the build only. Starlette refuses an absolute address before it asks
     the disk (`starlette/staticfiles.py`, `lookup_path`), but still looks up one that starts
     with `..%2F`, so copying it closes half (code seat, measured by recording the lookups);
-    `/assets` has that half too. Not built. A symlink loop on the disk under
-    an address ends in a 500, because Python 3.12's `resolve()` raises `RuntimeError` for
-    it. Saving slskd or Plex settings with a lone surrogate answers 500 (signed in; nothing
-    typed is logged and nothing is saved). FastAPI now has `app.frontend()` for a built
+    `/assets` has that half too. Not built. FastAPI now has `app.frontend()` for a built
     frontend; it is not a drop-in, since it sends the page only to requests that accept
     HTML and sets no `no-cache`.
-  - **The command-line hasher.** `python -m app.auth.hash_password` ends in a traceback,
-    with no hash printed, when the password is not valid UTF-8 text (measured 2027-01-02
-    with one stray byte, under a UTF-8 and a C locale; terminal only, and older than this
-    branch). The two web routes answer 422 for the same password since this branch.
+    **Closed 2027-01-02 on `fix/small-cleanup`:** a symlink loop under a page address
+    answered 500 (Python 3.12's `resolve()` raises `RuntimeError` for one); the route now
+    uses `os.path.realpath`, as Starlette does, and such an address gets the page. Saving
+    slskd or Plex settings with a lone surrogate answered 500; the eight text fields of
+    those two bodies now refuse it with a 422 and nothing is saved.
+    What that leaves:
+    - The 422 shows Pydantic's own sentence (*Input should be a valid string, unable to
+      parse raw data as a unicode string*), as yubal's address and a Folder source's name
+      already did. A sentence of ours would need a validator function.
+    - The refusal comes from giving the field a length limit of zero
+      (`StringConstraints(min_length=0)`, `app/models/slskd.py`): Pydantic 2.13.4 refuses
+      the character only on a field with a length, pattern or trimming rule, and accepts
+      it on a plain `str` (measured). That is its behaviour, not a promise found in its
+      docs; the eight tests fail if it changes.
+    - A webhook secret set in the ENVIRONMENT with a byte that is not UTF-8 still makes
+      every slskd settings save and every webhook call answer 500 (writer, measured by
+      seeding the store). It needs a broken byte in the container's own environment.
+    - The acquisition ledger also writes with `model_dump_json`; not measured.
+  - ~~**The command-line hasher.**~~ **Closed 2027-01-02 on `fix/small-cleanup`.**
+    `python -m app.auth.hash_password` ended in a traceback, with no hash printed, for a
+    password that is not valid UTF-8 text. It now prints the web routes' sentence on
+    stderr, nothing on stdout, and exits 2 (checked on a real pseudo terminal under a
+    UTF-8 and a C locale, and with piped input).
   - **Size and modes.** Five files are at most about 10.3 MB: the size check counts the new
     record in characters, so a file can end about 60 KB over. The files take the process's
     umask (0644 under the usual one) inside a folder created 0700; a `log/` folder that
@@ -2137,6 +2153,17 @@ Dispositions with per-item evidence: the vault note `plex-143-review-minors`.
   plexapi exposes an account's share filter as an opaque string, `MyPlexUser.filterMusic`
   (`myplex.py:1236`; `app/plex/service.py` already loads `account.users()`). Display only: the
   sync must keep asking Plex as the user rather than evaluating the filter itself.
+- **Low: under heavy load the frontend suite fails in more than one place** (2027-01-02,
+  frontend writer on `fix/small-cleanup`, measured with busy loops on a 32-core machine). The
+  Soulseek test that draws 1,001 rows took 3 s in a quiet coverage run and up to 10 s with
+  24 cores taken, so it has its own 15 s limit since that branch (it was the one that
+  stopped a scan's coverage step on 2026-12-31). Next to fall, at 24 cores taken and not at
+  8 or 16: two *Show more* tests in `SettingsActivityPage.test.tsx`, on Testing Library's
+  1,000 ms wait for a row. Not changed: one test at a time is not the answer there. What
+  works today is running the coverage step with fewer workers when the machine is busy
+  (`--maxWorkers=6` passed everything at load 45). Making the coverage target choose its
+  worker count from the load is a new mechanism and is not built. CI has never failed this
+  way.
 - **Frontend test environment: jsdom waits for vitest again** (2026-12-29, measured on
   Dependabot's frontend group of 16 updates). jsdom 31.3.0 renamed `lib/generated/idl/utils.js`
   to `webidl2js-api.js`; vitest 5.1.2 loads the old name by path (its `dist/chunks/index.*.js`),
@@ -6947,6 +6974,12 @@ Added by the 2026-08-28 sweeps:
 
 ## Recently shipped
 
+- **Small cleanup after Activity (`fix/small-cleanup`, 2027-01-02).** Three crashes recorded
+  during the Log work now answer properly: a page address that runs into a symlink loop
+  gets the page (was 500); the command-line password hasher refuses a password that is not
+  UTF-8 in one line (was a traceback); slskd and Plex settings that hold a lone surrogate
+  are refused with a 422 (was 500). The 1,001-row Soulseek test has a 15 s limit of its own.
+  What is left is under "What the Log leaves open" and the load entry in Open bugs.
 - **Settings → Activity: the Log (PR #314 = v0.65.0, 2027-01-02).** The second half of
   Next up 9. What MusicDrop wrote to its log, newest first, 50 lines a page, with *Problems
   only*, *Refresh* and long records folded to their first and last line. Kept in five files
